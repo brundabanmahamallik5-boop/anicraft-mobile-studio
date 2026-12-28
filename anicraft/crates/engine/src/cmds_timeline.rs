@@ -32,7 +32,7 @@ pub fn specs() -> Vec<CommandSpec> {
             true,
             set_keep_area,
         ),
-        c("timeline.set_label", "Frame Label", "", None, "{label, layer?, frame?}", true, set_label),
+        c("timeline.set_label", "Frame Label", "", None, "{label?, kind?: name|comment|anchor, layer?, frame?}", true, set_label),
         c("timeline.goto", "Go to Frame", "", None, "{frame}", false, goto),
         c("timeline.next_frame", "Next Frame", "Control", Some("."), "{} (on the last frame it stays there)", false, |s, _| step(s, 1)),
         c("timeline.prev_frame", "Previous Frame", "Control", Some(","), "{} (on the first frame it stays there)", false, |s, _| step(s, -1)),
@@ -914,10 +914,21 @@ fn set_easing(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn set_label(s: &mut Session, p: &Value) -> Result<Value> {
-    let label = str_req(p, "label")?.chars().take(256).collect::<String>();
+    let label = opt_str(p, "label")?.map(|l| l.chars().take(256).collect::<String>());
+    let kind = opt_str(p, "kind")?
+        .map(|k| anicraft_doc::LabelKind::from_key(k).ok_or_else(|| EngineError::Param(format!("param 'kind' must be name, comment or anchor, not '{k}'"))))
+        .transpose()?;
+    if label.is_none() && kind.is_none() {
+        return Err(EngineError::Param("pass 'label' and/or 'kind' (name, comment or anchor)".into()));
+    }
     let k = keyframe_mut(s, p)?;
-    k.label = label;
-    Ok(json!({"label": k.label}))
+    if let Some(l) = label {
+        k.label = l;
+    }
+    if let Some(kind) = kind {
+        k.label_kind = kind;
+    }
+    Ok(json!({"label": k.label, "kind": k.label_kind.key()}))
 }
 
 fn goto(s: &mut Session, p: &Value) -> Result<Value> {

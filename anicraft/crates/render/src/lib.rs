@@ -109,7 +109,7 @@ pub fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, Rende
 /// Encodes straight-alpha RGBA8 as RGB JPEG (compositing any alpha over white).
 pub fn encode_jpeg(width: u32, height: u32, rgba: &[u8], quality: u8) -> Result<Vec<u8>, RenderError> {
     let mut rgb = Vec::with_capacity((rgba.len() / 4) * 3);
-    for px in rgba.chunks_exact(4) {
+    for px in rgba.as_chunks::<4>().0 {
         let a = u16::from(px[3]);
         let inv = 255 - a;
         let blend = |c: u8| ((u16::from(c) * a + 255 * inv + 127) / 255) as u8;

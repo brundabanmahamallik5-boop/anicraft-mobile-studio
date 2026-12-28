@@ -805,6 +805,9 @@ impl<'a> Bake<'a> {
                 SoundFormat::Wav => "audio/wav",
                 SoundFormat::Ogg => "audio/ogg",
                 SoundFormat::Mp3 => "audio/mpeg",
+                SoundFormat::Aiff => "audio/aiff",
+                SoundFormat::Flac => "audio/flac",
+                SoundFormat::Aac => "audio/mp4",
             };
             self.sounds.push(json!({"name": s.name, "mime": mime, "data": base64_encode(&s.data)}));
         }

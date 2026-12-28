@@ -119,6 +119,7 @@ fn still(src: &Keyframe, start: u32, len: u32, carry: &mut bool) -> Keyframe {
     k.hints.clear();
     if !std::mem::take(carry) {
         k.label.clear();
+        k.label_kind = anicraft_doc::LabelKind::Name;
         (k.sound, k.script) = (None, None);
     }
     k

@@ -59,6 +59,83 @@ pub fn base_row_h(short: bool) -> f32 {
     if short { SHORT_ROW_H } else { ROW_H }
 }
 
+/// Bounded keyframe thumbnail cache for `Frame View › Preview` (`P-050`): keeps at most 64
+/// small (≤ 32 px) textures so mobile VRAM stays tight, and clears itself when disabled.
+#[derive(Default)]
+pub struct ThumbCache {
+    entries: std::collections::HashMap<(LayerId, u32, anicraft_engine::StateId, usize), Option<egui::TextureHandle>>,
+    order: std::collections::VecDeque<(LayerId, u32, anicraft_engine::StateId, usize)>,
+}
+
+impl ThumbCache {
+    const MAX_ENTRIES: usize = 64;
+
+    pub fn clear(&mut self) {
+        if !self.entries.is_empty() {
+            self.entries.clear();
+            self.order.clear();
+        }
+    }
+
+    fn get_or_build(
+        &mut self,
+        ctx: &egui::Context,
+        s: &anicraft_engine::Session,
+        layer: &Layer,
+        start: u32,
+        budget: &mut u8,
+    ) -> Option<egui::TextureId> {
+        let key = (layer.id, start, s.state, s.scene);
+        if let Some(hit) = self.entries.get(&key) {
+            return hit.as_ref().map(egui::TextureHandle::id);
+        }
+        if *budget == 0 {
+            ctx.request_repaint();
+            return None;
+        }
+        *budget -= 1;
+        if self.entries.len() >= Self::MAX_ENTRIES
+            && let Some(old) = self.order.pop_front()
+        {
+            self.entries.remove(&old);
+        }
+        let tex = build_keyframe_thumb(ctx, &s.doc, layer, start, s.state);
+        let id = tex.as_ref().map(egui::TextureHandle::id);
+        self.order.push_back(key);
+        self.entries.insert(key, tex);
+        id
+    }
+}
+
+fn build_keyframe_thumb(
+    ctx: &egui::Context,
+    doc: &anicraft_engine::doc::Document,
+    layer: &Layer,
+    start: u32,
+    state: anicraft_engine::StateId,
+) -> Option<egui::TextureHandle> {
+    let (sw, sh) = (doc.stage.width.max(1) as f32, doc.stage.height.max(1) as f32);
+    let scale = (28.0 / sw).min(22.0 / sh);
+    let pw = ((sw * scale).round() as u32).clamp(4, 32);
+    let ph = ((sh * scale).round() as u32).clamp(4, 32);
+    let mut single = layer.clone();
+    single.visible = true;
+    single.outline = false;
+    single.parent = None;
+    single.kind = if layer.kind == LayerKind::Mask { LayerKind::Mask } else { LayerKind::Normal };
+    let tl = anicraft_engine::doc::Timeline { layers: vec![Arc::new(single)] };
+    let dl = anicraft_engine::doc::evaluate_timeline(doc, &tl, start);
+    let view = anicraft_engine::render::View {
+        transform: anicraft_engine::geom::Affine::scale(scale, scale),
+        width: pw,
+        height: ph,
+        background: Some(doc.stage.background),
+    };
+    let (pm, _) = anicraft_engine::render::render(&dl, &view).ok()?;
+    let image = egui::ColorImage::from_rgba_premultiplied([pw as usize, ph as usize], &pm.to_premul_rgba8());
+    Some(ctx.load_texture(format!("tl-thumb-{}-{}-{}", layer.id.0, start, state), image, egui::TextureOptions::LINEAR))
+}
+
 /// How many whole rows of heights `h` fit in `avail` points from row `first`: at least one
 /// while any are left (a tall row in a small dock is cut off rather than hidden).
 fn rows_fitting(h: &[f32], first: usize, avail: f32) -> usize {
@@ -932,6 +1009,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let mut next_y = rows_top;
     // Where each row is, for files dropped on a layer's frame (ADR 0065).
     let mut drop_rows = Vec::new();
+    if !app.prefs.timeline_preview {
+        app.tl_thumbs.clear();
+    }
+    let mut thumb_budget: u8 = 2;
     for (r, &i) in rows.iter().enumerate().skip(first_row) {
         let Some(layer) = layers.get(i) else { continue };
         let y = next_y;
@@ -1387,7 +1468,49 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 0.0
             };
             if !k.label.is_empty() {
-                cp.text(kc + vec2(8.0 + after, -1.0), Align2::LEFT_CENTER, &k.label, font(Type::Caption), mark);
+                let dark = mark.r() > 128;
+                let (label_col, prefix) = match k.label_kind {
+                    anicraft_engine::doc::LabelKind::Name => (mark, ""),
+                    anicraft_engine::doc::LabelKind::Comment => (
+                        to_color32(if dark { anicraft_engine::doc::Rgba::new(0.38, 0.78, 0.50, 1.0) } else { anicraft_engine::doc::Rgba::new(0.09, 0.52, 0.23, 1.0) }),
+                        "// ",
+                    ),
+                    anicraft_engine::doc::LabelKind::Anchor => (
+                        to_color32(if dark { anicraft_engine::doc::Rgba::new(0.94, 0.69, 0.27, 1.0) } else { anicraft_engine::doc::Rgba::new(0.69, 0.38, 0.05, 1.0) }),
+                        "◆ ",
+                    ),
+                };
+                cp.text(kc + vec2(8.0 + after, -1.0), Align2::LEFT_CENTER, format!("{prefix}{}", k.label), font(Type::Caption), label_col);
+            }
+            if app.prefs.timeline_preview
+                && !k.elements.is_empty()
+                && k.sound.is_none()
+                && layer.kind != LayerKind::Folder
+                && span.width() >= 30.0
+                && rh >= 22.0
+                && let Some(tex_id) = app.tl_thumbs.get_or_build(
+                    ui.ctx(),
+                    &app.s,
+                    layer,
+                    k.start,
+                    &mut thumb_budget,
+                )
+            {
+                let th = (rh - 4.0).clamp(14.0, 22.0);
+                let aspect = (app.s.doc.stage.width.max(1) as f32 / app.s.doc.stage.height.max(1) as f32).clamp(0.5, 2.5);
+                let tw = (th * aspect).clamp(14.0, 32.0).min(span.width() - 12.0);
+                if tw >= 12.0 {
+                    let tx = if k.label.is_empty() {
+                        (kc.x + 8.0 + after).min(span.right() - tw - 2.0)
+                    } else {
+                        span.right() - tw - 3.0
+                    };
+                    if tx >= kc.x + 6.0 {
+                        let tr = Rect::from_min_size(pos2(tx, span.center().y - th * 0.5), vec2(tw, th));
+                        cp.image(tex_id, tr, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                        cp.rect_stroke(tr, 0.0, Stroke::new(1.0, mark.gamma_multiply(0.35)), StrokeKind::Inside);
+                    }
+                }
             }
         }
         // Selected frames, and where a keyframe drag would drop them.
@@ -2097,6 +2220,12 @@ fn frame_view_button(app: &mut App, ui: &mut egui::Ui) {
             let ctx = ui.ctx().clone();
             app.set_prefs(&ctx, p);
         }
+        if menus::check_item(ui, tr!("Preview"), app.prefs.timeline_preview, true) {
+            let mut p = app.prefs.clone();
+            p.timeline_preview = !p.timeline_preview;
+            let ctx = ui.ctx().clone();
+            app.set_prefs(&ctx, p);
+        }
     });
     // egui leaves the popup's own surface without a role or name.
     if let Some(r) = shown {
@@ -2361,6 +2490,10 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
     // P-041: one-tap Motion Presets window (Bounce, Fade, Slide, Pulse, Spin, Zoom + Copy/Paste Motion).
     if ui.selectable_label(app.motion_presets.open, tr!("Presets")).on_hover_text(tr!("Motion Presets & Copy/Paste Motion")).clicked() {
         app.motion_presets.open = !app.motion_presets.open;
+    }
+    // P-037: dedicated Audio import button (+Audio) so mobile browsers open Audio/Music picker.
+    if ui.button(tr!("+Audio")).on_hover_text(tr!("Import MP3, WAV, OGG, FLAC, AIFF or M4A audio onto a new layer")).clicked() {
+        app.invoke("file.import_audio");
     }
     ui.separator();
     // Through `invoke`, so the buttons act on the frame selection like the keys do. Icons (the

@@ -228,7 +228,13 @@ pub(crate) fn complete_container(data: &[u8], format: anicraft_doc::audio::Forma
             }
             at == data.len() && last_flags.is_some_and(|f| f & 0x04 != 0)
         }
-        anicraft_doc::audio::Format::Mp3 => true,
+        anicraft_doc::audio::Format::Mp3 | anicraft_doc::audio::Format::Flac | anicraft_doc::audio::Format::Aac => true,
+        anicraft_doc::audio::Format::Aiff => {
+            let Some(form) = data.get(4..8).and_then(|b| b.try_into().ok()).map(u32::from_be_bytes).and_then(|n| usize::try_from(n).ok()).and_then(|n| n.checked_add(8)) else {
+                return false;
+            };
+            matches!(data.get(8..12), Some(b"AIFF" | b"AIFC")) && form <= data.len()
+        }
     }
 }
 
@@ -244,6 +250,9 @@ fn sound_format(data: &[u8], from_bin: bool, err: &anicraft_doc::audio::AudioErr
             Format::Wav => "WAV",
             Format::Vorbis => "Ogg",
             Format::Mp3 => "MP3",
+            Format::Aiff => "AIFF",
+            Format::Flac => "FLAC",
+            Format::Aac => "AAC / M4A",
         };
         return match err {
             AudioError::Unsupported(_) if let Some(codec) = wav_codec(data).filter(|c| !matches!(c, 1 | 3 | 0xFFFE)) => {

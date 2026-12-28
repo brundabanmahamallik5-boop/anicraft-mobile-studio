@@ -549,3 +549,45 @@ fn split_audio_says_why_it_can_t_and_undoes_in_one_step() {
     assert!(f.iter().all(|f| matches!(&f.effect, anicraft_doc::SoundEffect::Custom(p) if (1..=16).contains(&p.len()))), "{f:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn import_audio_command_places_mp3_and_rejects_non_audio() {
+    let dir = temp_dir("import-audio-cmd");
+    let mp3 = dir.join("clip.mp3");
+    let mp3_bytes = include_bytes!("../../audio/tests/data/tone.mp3");
+    std::fs::write(&mp3, mp3_bytes).unwrap();
+    let mut s = Session::default();
+    let placed = run(&mut s, "file.import_audio", json!({"path": mp3.display().to_string()}));
+    assert_eq!(placed["format"].as_str(), Some("MP3"));
+    assert!(placed["layer"].as_u64().is_some());
+
+    // Extensionless audio bytes still sniff cleanly through file.import_audio.
+    let no_ext = dir.join("audio_track");
+    std::fs::write(&no_ext, mp3_bytes).unwrap();
+    let lib_only = run(&mut s, "file.import_audio", json!({"path": no_ext.display().to_string(), "to_library": true, "name": "voice_take"}));
+    assert_eq!(lib_only["name"].as_str(), Some("voice_take"));
+    assert!(lib_only.get("layer").is_none());
+
+    // Non-audio extension is rejected with a clear message.
+    let bad = dir.join("pic.png");
+    std::fs::write(&bad, b"not audio").unwrap();
+    assert!(s.execute("file.import_audio", &json!({"path": bad.display().to_string()})).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn frame_label_kind_persists_through_save_and_clears_when_split() {
+    let mut s = Session::default();
+    let v = run(&mut s, "timeline.set_label", json!({"label": "verse", "kind": "comment"}));
+    assert_eq!(v["label"], "verse");
+    assert_eq!(v["kind"], "comment");
+    let v2 = run(&mut s, "timeline.set_label", json!({"kind": "anchor"}));
+    assert_eq!(v2["label"], "verse");
+    assert_eq!(v2["kind"], "anchor");
+    assert!(s.execute("timeline.set_label", &json!({"kind": "bogus"})).is_err());
+
+    let json_doc = format::to_json(&s.doc).unwrap();
+    let loaded = format::from_json(&json_doc).unwrap();
+    assert_eq!(loaded.timeline(0).layers[0].keyframes[0].label_kind, anicraft_doc::LabelKind::Anchor);
+}
+

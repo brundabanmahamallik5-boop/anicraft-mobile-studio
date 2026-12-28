@@ -25,6 +25,9 @@ pub enum SoundFormat {
     Wav,
     Ogg,
     Mp3,
+    Aiff,
+    Flac,
+    Aac,
 }
 
 impl SoundFormat {
@@ -33,6 +36,9 @@ impl SoundFormat {
             SoundFormat::Wav => "WAV",
             SoundFormat::Ogg => "Ogg Vorbis",
             SoundFormat::Mp3 => "MP3",
+            SoundFormat::Aiff => "AIFF",
+            SoundFormat::Flac => "FLAC",
+            SoundFormat::Aac => "AAC / M4A",
         }
     }
 }
@@ -77,6 +83,9 @@ impl Sound {
             Format::Wav => SoundFormat::Wav,
             Format::Vorbis => SoundFormat::Ogg,
             Format::Mp3 => SoundFormat::Mp3,
+            Format::Aiff => SoundFormat::Aiff,
+            Format::Flac => SoundFormat::Flac,
+            Format::Aac => SoundFormat::Aac,
         };
         let pcm = anicraft_audio::decode(&data)?;
         let (rate, channels, frames) = (pcm.rate, pcm.channels, pcm.frames() as u64);

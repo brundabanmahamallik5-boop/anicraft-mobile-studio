@@ -95,6 +95,9 @@ pub enum Format {
     Wav,
     Vorbis,
     Mp3,
+    Aiff,
+    Flac,
+    Aac,
 }
 
 impl Format {
@@ -104,6 +107,9 @@ impl Format {
             Format::Wav => "wav",
             Format::Vorbis => "ogg",
             Format::Mp3 => "mp3",
+            Format::Aiff => "aiff",
+            Format::Flac => "flac",
+            Format::Aac => "m4a",
         }
     }
 
@@ -112,6 +118,9 @@ impl Format {
             "wav" | "wave" => Some(Format::Wav),
             "ogg" | "oga" | "vorbis" => Some(Format::Vorbis),
             "mp3" => Some(Format::Mp3),
+            "aif" | "aiff" | "aifc" => Some(Format::Aiff),
+            "flac" => Some(Format::Flac),
+            "aac" | "m4a" => Some(Format::Aac),
             _ => None,
         }
     }
@@ -122,6 +131,11 @@ impl Format {
             craft_audio::Container::Wav => Some(Format::Wav),
             craft_audio::Container::Ogg => Some(Format::Vorbis),
             craft_audio::Container::MpegAudio => Some(Format::Mp3),
+            craft_audio::Container::Aiff => Some(Format::Aiff),
+            craft_audio::Container::Flac => Some(Format::Flac),
+            craft_audio::Container::Mp4
+            | craft_audio::Container::QuickTime
+            | craft_audio::Container::Adts => Some(Format::Aac),
             _ => None,
         }
     }
@@ -277,5 +291,29 @@ mod tests {
         assert_eq!(p.frame(9), (0.0, 0.0));
         let m = Pcm::new(8000, 1, vec![0.3]).unwrap();
         assert_eq!(m.frame(0), (0.3, 0.3));
+    }
+
+    #[test]
+    fn extended_audio_formats_sniff_and_roundtrip_keys() {
+        for (alias, want) in [
+            ("wav", Format::Wav),
+            ("wave", Format::Wav),
+            ("ogg", Format::Vorbis),
+            ("oga", Format::Vorbis),
+            ("vorbis", Format::Vorbis),
+            ("mp3", Format::Mp3),
+            ("aif", Format::Aiff),
+            ("aiff", Format::Aiff),
+            ("aifc", Format::Aiff),
+            ("flac", Format::Flac),
+            ("aac", Format::Aac),
+            ("m4a", Format::Aac),
+        ] {
+            assert_eq!(Format::from_key(alias), Some(want));
+            assert_eq!(Format::from_key(want.key()), Some(want));
+        }
+        assert_eq!(Format::sniff(b"FORM\x00\x00\x00\x10AIFF"), Some(Format::Aiff));
+        assert_eq!(Format::sniff(b"fLaC\x00\x00\x00\x22"), Some(Format::Flac));
+        assert_eq!(Format::sniff(b"\x00\x00\x00\x14ftypM4A \x00\x00\x00\x00M4A "), Some(Format::Aac));
     }
 }

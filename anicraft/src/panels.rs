@@ -3229,8 +3229,22 @@ fn frame_props(app: &mut App, ui: &mut egui::Ui, layer: &anicraft_engine::doc::L
                 let mut label = k.label.clone();
                 row_prose(ui, tr!("Label"), |ui| {
                     if ui.add(egui::TextEdit::singleline(&mut label).desired_width(crate::theme::fit(ui, 150.0))).named(tr!("Frame label")).changed() {
-                        live(app, tr_noop!("Frame label"), "timeline.set_label", json!({"label": label}));
+                        live(app, tr_noop!("Frame label"), "timeline.set_label", json!({"label": label, "kind": k.label_kind.key()}));
                     }
+                });
+                row_prose(ui, tr!("Label type"), |ui| {
+                    use anicraft_engine::doc::LabelKind;
+                    ui.horizontal_wrapped(|ui| {
+                        for (kind, text) in [
+                            (LabelKind::Name, tr!("Name")),
+                            (LabelKind::Comment, tr!("Comment")),
+                            (LabelKind::Anchor, tr!("Anchor")),
+                        ] {
+                            if ui.selectable_label(k.label_kind == kind, text).clicked() && k.label_kind != kind {
+                                live(app, tr_noop!("Frame label"), "timeline.set_label", json!({"label": k.label, "kind": kind.key()}));
+                            }
+                        }
+                    });
                 });
                 sound_rows(app, ui, k.sound.clone());
                 if layer.has_sounds() {

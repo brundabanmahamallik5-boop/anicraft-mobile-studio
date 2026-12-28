@@ -67,6 +67,7 @@ struct PlaybackView {
     scale: f32,
     viewport: [f32; 4],
     camera: bool,
+    preview_mode: anicraft_engine::doc::PreviewMode,
     pasteboard: bool,
     grid_under: bool,
 }
@@ -1455,9 +1456,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         // Inside a symbol open in place, onion skin composes the symbol's own frames (ADR 0051).
         // Reference videos (ADR 0116): their pictures for this frame, on the stage alone. The
         // ones not decoded yet are on their way, and bring a repaint.
+        let preview_mode = app.preview_mode;
         let reference = crate::video_import::stage_frames(app, ui.ctx(), &pic.doc, pic.frame, true);
         let job_for_frame = |t: &TileSpec, frame, reference| {
-            make_job_for(raster, state, &pic.doc, frame, t.view, onion)
+            make_job_for(raster, state, &pic.doc, frame, t.view, onion).with_preview_mode(preview_mode)
                 .through_camera(preview).inside(pic.front.clone()).with_reference(reference).with_ghost(ghost.clone()).dim_around(focus.clone())
         };
         let tile_job = |t: &TileSpec| {
@@ -1470,7 +1472,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let mut jobs: Vec<(TileSpec, FrameJob)> = visible.into_iter().map(|t| { let j = tile_job(&t); (t, j) }).collect();
         let playing = app.playing && !array_active;
         let mut playback = (!array_active && onion.is_none()).then(|| {
-            let view = PlaybackView { state, scene: app.s.scene, raster, scale: z, viewport: px, camera: preview, pasteboard, grid_under };
+            let view = PlaybackView { state, scene: app.s.scene, raster, scale: z, viewport: px, camera: preview, preview_mode: app.preview_mode, pasteboard, grid_under };
             app.stage_cache.playback.take().filter(|p| p.view == view)
                 .unwrap_or(Playback { view, pending: None, presented: None })
         });
@@ -1630,7 +1632,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     let f = (frame + d) % n;
                     // With the pictures already decoded for that frame (none are asked for).
                     let then = anicraft_engine::video::shown(&app.video, &app.s.doc, start + f, false).frames;
-                    ahead.extend(jobs.iter().map(|(t, _)| make_job_for(raster, state, &app.s.doc, start + f, t.view, None).through_camera(preview).with_reference(then.clone())));
+                    ahead.extend(jobs.iter().map(|(t, _)| make_job_for(raster, state, &app.s.doc, start + f, t.view, None).with_preview_mode(app.preview_mode).through_camera(preview).with_reference(then.clone())));
                 }
             } else if !array_active {
                 ahead.extend(tiles_for(z, stage_px, px, 1, bg, pasteboard).into_iter().filter(|t| !jobs.iter().any(|(v, _)| v.rect == t.rect)).map(|t| tile_job(&t)));

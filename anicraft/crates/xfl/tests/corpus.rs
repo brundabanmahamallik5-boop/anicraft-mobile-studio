@@ -108,7 +108,7 @@ const NAMES: &[(&str, &[Named])] = &[
             ("missing sound files", &["lost.wav"]),
             (
                 "sounds in formats AniCraft can't decode",
-                &["theme.aif: AIFF", "Sounds/loop: Animate's own sound data"],
+                &["theme.aif: AIFF holding no audio", "Sounds/loop: Animate's own sound data"],
             ),
         ],
     ),

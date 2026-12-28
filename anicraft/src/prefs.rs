@@ -247,6 +247,9 @@ pub struct Prefs {
     /// The offer to add an AppImage to the applications menu was answered (ADR 0094): it is
     /// made once; Preferences › About adds or removes the entry any time.
     pub desktop_offered: bool,
+    /// Optional Timeline frame thumbnail previews (`Frame View › Preview`, P-050). Off by
+    /// default so startup allocates no extra thumbnail textures on mobile.
+    pub timeline_preview: bool,
     /// Persisted look fields held aside while `--theme` / `--scale` overrides them for this run.
     #[serde(skip)]
     pub(crate) run_only_look: RunOnlyLook,
@@ -333,6 +336,7 @@ impl Default for Prefs {
             sound_muted: false,
             audio_scrubbing: true,
             desktop_offered: false,
+            timeline_preview: false,
             run_only_look: RunOnlyLook::default(),
         }
     }

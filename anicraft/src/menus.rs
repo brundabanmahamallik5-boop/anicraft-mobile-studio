@@ -759,6 +759,21 @@ pub(crate) fn menu_contents(app: &mut App, ui: &mut egui::Ui, top: &str, cmds: &
             if ui_item(ui, tr!("Preview Through Camera"), "", Some(app.camera_preview)) {
                 app.toggle_camera_preview();
             }
+            ui.menu_button(tr!("Preview Mode"), |ui| {
+                ui.set_min_width(180.0);
+                for (mode, label, tip) in [
+                    (anicraft_engine::doc::PreviewMode::Full, tr!("Full (Anti-Aliased)"), tr!("Show full fills, strokes, blends, and filters on the stage.")),
+                    (anicraft_engine::doc::PreviewMode::Fast, tr!("Fast (Draft)"), tr!("Skip heavy filters and shadows during stage preview for smoother editing.")),
+                    (anicraft_engine::doc::PreviewMode::Outlines, tr!("Outlines"), tr!("Show every artwork item on the stage as coloured outlines without changing exports.")),
+                ] {
+                    let r = ui.add(egui::Button::new(if app.preview_mode == mode { format!("✔ {label}") } else { format!("   {label}") })).on_hover_text(tip);
+                    if r.clicked() {
+                        pressed(ui);
+                        app.preview_mode = mode;
+                        ui.close();
+                    }
+                }
+            });
             ui.add_enabled_ui(app.view.rotation.abs() > 1e-5, |ui| {
                 if ui_item(ui, tr!("Reset Stage Rotation"), app.keymap.primary("view.reset_rotation").unwrap_or("Ctrl+Shift+0"), None) {
                     app.view.rotation = 0.0;

@@ -74,9 +74,23 @@ pub struct FrameJob {
     /// Faint press-position ghost while a move drag is in progress (#586, #592): the stage's
     /// alone, never an export's. Set with [`FrameJob::with_ghost`].
     pub ghost: Option<Arc<MoveGhost>>,
+    /// Interactive stage preview quality (`View › Preview Mode`, P-050); defaults to Full
+    /// so exports are never affected.
+    pub preview_mode: anicraft_doc::PreviewMode,
 }
 
 impl FrameJob {
+    /// Applies interactive stage preview quality (`Fast` or `Outlines`), mixing the mode
+    /// into `scene` and `key` so cached stage tiles never collide with export renders.
+    pub fn with_preview_mode(mut self, mode: anicraft_doc::PreviewMode) -> FrameJob {
+        if mode != self.preview_mode {
+            self.preview_mode = mode;
+            let salt = (mode as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            self.scene ^= salt;
+            self.key ^= salt;
+        }
+        self
+    }
     /// The same job with the faint move-drag ghost `ghost` composited under the live artwork on
     /// each element's layer, keyed apart from no-ghost pictures so release evicts ghost tiles.
     pub fn with_ghost(mut self, ghost: Option<Arc<MoveGhost>>) -> FrameJob {
@@ -423,7 +437,7 @@ pub fn frame_key(state: StateId, frame: u32, view: &View, onion: Option<&OnionSk
 /// A job whose `scene` is derived from the same inputs as its key.
 pub fn make_job(state: StateId, doc: &Document, frame: u32, view: View, onion: Option<&OnionSkin>) -> FrameJob {
     let onion = onion.filter(|o| o.shows()).copied();
-    FrameJob { key: frame_key(state, frame, &view, onion.as_ref()), raster: 0, set: set_key(state, &view), scene: scene_key(state, frame, onion.as_ref()), doc: doc.clone(), frame, view, onion, camera: false, front: None, focus: None, prepared: None, preview: false, reference: None, ghost: None }
+    FrameJob { key: frame_key(state, frame, &view, onion.as_ref()), raster: 0, set: set_key(state, &view), scene: scene_key(state, frame, onion.as_ref()), doc: doc.clone(), frame, view, onion, camera: false, front: None, focus: None, prepared: None, preview: false, reference: None, ghost: None, preview_mode: anicraft_doc::PreviewMode::Full }
 }
 
 /// A job for rasterizer `raster` (from [`RenderService::raster_id`]; 0 is the CPU oracle, and
@@ -489,9 +503,19 @@ fn render_job_by(job: &FrameJob, dl: &DisplayList, raster: Option<&Rasterizer>) 
     FrameImage { key: job.key, set: job.set, frame: job.frame, width, height, rgba_premul: rgba, native: None, ms: t0.elapsed().as_secs_f32() * 1000.0, stats, error, gpu: false, fallback }
 }
 
+fn scene_dl(j: &FrameJob, prepared: Option<&Arc<DisplayList>>) -> Arc<DisplayList> {
+    let mut dl = match prepared {
+        Some(dl) if j.preview_mode == anicraft_doc::PreviewMode::Full => return dl.clone(),
+        Some(dl) => (**dl).clone(),
+        None => j.display_list(),
+    };
+    dl.apply_preview_mode(j.preview_mode, &j.doc);
+    Arc::new(dl)
+}
+
 /// Renders a job synchronously, evaluating its scene.
 pub fn render_job(job: &FrameJob) -> FrameImage {
-    render_job_with(job, &job.display_list())
+    render_job_with(job, &scene_dl(job, None))
 }
 
 /// Renders a batch: one scene evaluation per distinct `scene`, then all images in parallel.
@@ -521,7 +545,7 @@ fn render_batch_from(jobs: &[FrameJob], slot: &RasterSlot, known: &Scenes) -> (V
 fn batch_scenes(jobs: &[FrameJob], known: &Scenes) -> Scenes {
     let mut scenes = Scenes::new();
     for j in jobs {
-        scenes.entry(j.scene).or_insert_with(|| known.get(&j.scene).cloned().or_else(|| j.prepared.clone()).unwrap_or_else(|| Arc::new(j.display_list())));
+        scenes.entry(j.scene).or_insert_with(|| known.get(&j.scene).cloned().unwrap_or_else(|| scene_dl(j, j.prepared.as_ref())));
     }
     scenes
 }
@@ -531,7 +555,7 @@ fn render_tile(job: &FrameJob, slot: &RasterSlot, scenes: &Scenes) -> FrameImage
     let raster = slot.raster.as_ref().filter(|_| job.raster != 0 && job.raster == slot.id);
     match scenes.get(&job.scene) {
         Some(dl) => render_job_by(job, dl, raster),
-        None => render_job_by(job, &job.display_list(), raster),
+        None => render_job_by(job, &scene_dl(job, None), raster),
     }
 }
 
@@ -922,7 +946,7 @@ impl RenderService {
                 match memo.as_ref().filter(|(k, _)| *k == j.scene) {
                     Some((_, dl)) => dl.clone(),
                     None => {
-                        let dl = Arc::new(j.display_list());
+                        let dl = scene_dl(j, None);
                         *memo = Some((j.scene, dl.clone()));
                         dl
                     }
@@ -1582,5 +1606,25 @@ mod tests {
         let unlocked = display_list_with_onion(&doc, 10, None).items.iter().filter(|i| tl.layer(i.layer).is_some_and(|l| !l.locked)).count();
         assert!(unlocked < plain, "the sample has a locked layer");
         assert_eq!(onion, plain + 4 * unlocked);
+    }
+
+    #[test]
+    fn preview_mode_changes_keys_and_stage_display_list() {
+        let doc = sample::demo();
+        let view = View::stage(&doc, 0.5);
+        let base = make_job(1, &doc, 0, view, None);
+        let fast = make_job(1, &doc, 0, view, None).with_preview_mode(anicraft_doc::PreviewMode::Fast);
+        let outlines = make_job(1, &doc, 0, view, None).with_preview_mode(anicraft_doc::PreviewMode::Outlines);
+        assert_ne!(base.key, fast.key);
+        assert_ne!(base.key, outlines.key);
+        assert_ne!(fast.scene, outlines.scene);
+
+        let full_dl = scene_dl(&base, None);
+        assert!(full_dl.items.iter().any(|i| i.outline.is_none()));
+        let out_dl = scene_dl(&outlines, None);
+        assert!(!out_dl.items.is_empty());
+        assert!(out_dl.items.iter().filter(|i| i.masks.is_none()).all(|i| i.outline.is_some()));
+        // Fast mode renders cleanly without filters.
+        let _ = render_job(&fast);
     }
 }

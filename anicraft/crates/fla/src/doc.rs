@@ -26,7 +26,7 @@ use crate::report::{ImportError, Report};
 use crate::text::Faces;
 use anicraft_doc::ColorTransform;
 use anicraft_doc::{
-    Bitmap, BitmapId, BlendMode, ColorEffect, CustomEase, Document, EaseGroup, Easing, Element, ElementId, ElementKind, EnvelopePoint, FrameScript, FrameSound, Keyframe,
+    Bitmap, BitmapId, BlendMode, ColorEffect, CustomEase, Document, EaseGroup, Easing, Element, ElementId, ElementKind, EnvelopePoint, FrameScript, FrameSound, Keyframe, LabelKind,
     Language, Layer, LayerId, LayerKind, LibraryEntry, LibraryItem as DocItem, LoopMode, Paint, Rgba, Scene, Shape, ShapeHint, Sound, SoundEffect, SoundId, SoundSync, SourceScript,
     Stage, Symbol, SymbolId, SymbolKind, Timeline, Tween, TweenKind,
 };
@@ -472,14 +472,12 @@ fn build_timeline(graph: &Graph, ctx: &mut Ctx) -> Timeline {
 fn keyframe(graph: &Graph, frame: &archive::FrameRec, start: u32, duration: u32, ctx: &mut Ctx) -> Keyframe {
     let mut k = Keyframe::new(start, duration);
     if !frame.label.is_empty() {
-        // Label kind 1 is a comment (every corpus label); 0, a name, and 2, an anchor, are a
-        // hypothesis (Flash's menu order) and both a label, as XFL's names and anchors are.
-        if frame.label_kind == 1 {
-            // A note to the animator that nothing can go to: no place for it yet.
-            ctx.report.skip("frame comments");
-        } else {
-            k.label = frame.label.chars().take(256).collect();
-        }
+        k.label = frame.label.chars().take(256).collect();
+        k.label_kind = match frame.label_kind {
+            1 => LabelKind::Comment,
+            2 => LabelKind::Anchor,
+            _ => LabelKind::Name,
+        };
     }
     match frame.tween {
         1 | 2 => {

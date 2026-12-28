@@ -165,6 +165,40 @@ pub struct Group {
 }
 
 impl DisplayList {
+    /// Applies interactive stage preview mode (`Fast` or `Outlines`) without altering
+    /// `doc` or exports (`View › Preview Mode`, P-050).
+    pub fn apply_preview_mode(&mut self, mode: crate::PreviewMode, doc: &Document) {
+        match mode {
+            crate::PreviewMode::Full => {}
+            crate::PreviewMode::Fast => {
+                for g in &mut self.groups {
+                    g.filters = Arc::from(Vec::new());
+                }
+            }
+            crate::PreviewMode::Outlines => {
+                for g in &mut self.groups {
+                    g.filters = Arc::from(Vec::new());
+                }
+                for item in &mut self.items {
+                    if item.masks.is_some() {
+                        continue;
+                    }
+                    if item.outline.is_none() {
+                        let color = doc
+                            .scenes
+                            .iter()
+                            .flat_map(|s| s.timeline.layers.iter())
+                            .chain(doc.library.iter().flat_map(|s| s.timeline.layers.iter()))
+                            .find(|l| l.id == item.layer)
+                            .map(|l| l.color)
+                            .unwrap_or(Rgba::new(0.25, 0.55, 0.95, 1.0));
+                        item.outline = Some(color);
+                    }
+                }
+            }
+        }
+    }
+
     /// How clip `c`'s artwork reveals (coverage when unset).
     pub fn clip_mode(&self, c: u32) -> MaskMode {
         self.clip_modes.get(c as usize).copied().unwrap_or_default()

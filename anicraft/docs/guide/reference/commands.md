@@ -1,6 +1,6 @@
 # Command reference
 
-Everything you can do in AniCraft is a command: the menus, the shortcuts, the command palette (**Ctrl+K**, macOS **⌘K**), `anicraft-cli` and AI assistants over MCP all run the same 446 commands, listed here by menu. The id is what scripts and [working headless](../working-headless.md) use; the parameters are what a command takes as JSON. Commands that change the document are one undo step each. Your own shortcuts (**Edit › Keyboard Shortcuts**) replace the defaults shown here; see the [shortcut reference](shortcuts.md).
+Everything you can do in AniCraft is a command: the menus, the shortcuts, the command palette (**Ctrl+K**, macOS **⌘K**), `anicraft-cli` and AI assistants over MCP all run the same 447 commands, listed here by menu. The id is what scripts and [working headless](../working-headless.md) use; the parameters are what a command takes as JSON. Commands that change the document are one undo step each. Your own shortcuts (**Edit › Keyboard Shortcuts**) replace the defaults shown here; see the [shortcut reference](shortcuts.md).
 
 This page is generated from the command registry, so it always matches the version of AniCraft it came with.
 
@@ -25,7 +25,7 @@ This page is generated from the command registry, so it always matches the versi
 - **Export Frame as JPEG…** `file.export_jpeg` · File › Export
   Parameters: `{path, frame? (in the current scene), scale?, quality? (1..=100, default 90)}`
 - **Import to Stage…** `file.import` · File › Import · **Ctrl+R** (macOS **⌘R**) · changes the document
-  Parameters: `{path (.svg, .png, .jpg, .bmp, .webp, .gif, .psd; or a .wav, .ogg or .mp3 sound: onto a new layer at the playhead), x?, y? (top-left on the stage; default: centred), cx?, cy? (centred on that point instead), layer? (new (default) | active: a one-layer drawing goes into the active layer's keyframe at the playhead), match_stage?: false (SVG only: set the stage to the SVG size rounded up to whole pixels, and place it at the origin unless coordinates are given)}`
+  Parameters: `{path (.svg, .png, .jpg, .bmp, .webp, .gif, .psd; or a .mp3, .wav, .ogg, .flac, .aiff or .m4a sound: onto a new layer at the playhead), x?, y? (top-left on the stage; default: centred), cx?, cy? (centred on that point instead), layer? (new (default) | active: a one-layer drawing goes into the active layer's keyframe at the playhead), match_stage?: false (SVG only: set the stage to the SVG size rounded up to whole pixels, and place it at the origin unless coordinates are given)}`
 - **Export Frame as SVG…** `file.export_svg` · File › Export
   Parameters: `{path, frame? (in the current scene), confirm?}`
 - **Export Video…** `file.export_video` · File › Export
@@ -54,8 +54,10 @@ This page is generated from the command registry, so it always matches the versi
   Parameters: `{dir (the recovery folder)}`
 - **Import Data Table…** `data.import_table` · File › Import · changes the document
   Parameters: `{path (.csv, .tsv or .json, up to 32 MB: the first record names the columns; cells that aren't numbers become gaps, and a column with no number is left out), name? (default the file's name), table? (id or name of a table to replace: its bindings stay), key? (the column rows are looked up by, e.g. an age or a time; default by row number, or the replaced table's key), format?: auto|csv|tsv|json} → {table, name, rows, columns, key, skipped, gaps, truncated, replaced, bindings, missing (columns bindings read that are gone)}`
+- **Import Audio…** `file.import_audio` · File › Import · changes the document
+  Parameters: `{path (.mp3, .wav, .ogg, .flac, .aiff or .m4a audio), to_library?: bool (true adds to the Library only; default places onto a new layer at the playhead)}`
 - **Import to Library…** `file.import_to_library` · File › Import · changes the document
-  Parameters: `{path (.wav, .ogg or .mp3 sound; .png, .jpg, .bmp, .webp or .gif image; .svg drawing: a graphic symbol named after the file holding its shapes), name?}`
+  Parameters: `{path (.mp3, .wav, .ogg, .flac, .aiff or .m4a sound; .png, .jpg, .bmp, .webp or .gif image; .svg drawing: a graphic symbol named after the file holding its shapes), name?}`
 - **Export Audio…** `file.export_audio` · File › Export
   Parameters: `{path (.wav), from?, to? (movie frames), rate? (Hz, default 44100), bits? (16, 24 or 32 = float; default 16), confirm?}`
 - **Import Video…** `file.import_video` · File › Import · changes the document
@@ -434,7 +436,7 @@ These commands have no menu item: the panels, the stage and the timeline use the
 - **Keep Area** `timeline.set_keep_area` · changes the document
   Parameters: `{keep_area: bool, layer?, frame?}: squash and stretch that keeps the object's area (ADR 0115). The span's tween (classic, shape or motion) moves scale X and Y geometrically between keys instead of in straight lines, so keys of one area keep it on every frame; on a motion tween a scale axis without keys of its own follows the other inversely. Off by default`
 - **Frame Label** `timeline.set_label` · changes the document
-  Parameters: `{label, layer?, frame?}`
+  Parameters: `{label?, kind?: name|comment|anchor, layer?, frame?}`
 - **Go to Frame** `timeline.goto`
   Parameters: `{frame}`
 - **Rename Layer** `layer.rename` · changes the document

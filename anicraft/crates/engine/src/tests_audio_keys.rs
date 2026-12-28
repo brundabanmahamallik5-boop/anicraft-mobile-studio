@@ -352,7 +352,7 @@ fn analyse_reports_levels_and_mouths_without_changing_anything() {
     let v = run(&mut s, "sound.analyse", json!({"what": "visemes", "from": 10, "to": 13}));
     assert_eq!(v["visemes"], json!(["rest", "rest", "round", "round"]), "a lone low tone reads as a round mouth");
     assert!(s.doc == before && !s.can_undo() || s.undo_label() != Some("Analyse Sound"));
-    assert!(fails(&mut s, "sound.analyse", json!({"what": "words"})).contains("levels or visemes"));
+    assert!(fails(&mut s, "sound.analyse", json!({"what": "words"})).contains("levels, visemes or visemes12"));
     // A timeline without a sound says so.
     let mut empty = Session::default();
     let why = fails(&mut empty, "sound.to_keyframes", json!({"property": "scale", "min": 100, "max": 150}));

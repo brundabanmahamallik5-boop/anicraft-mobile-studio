@@ -95,3 +95,21 @@ CLOUDSDK_CORE_INTERACTIVE_UX_STYLE=OFF gcloud alpha run deploy anicraft-studio \
   - Video export with audio in browser / alpha video (`P-045`)
   - 3D Rotation & Translation tools (`P-044`)
   - ActionScript 1.0/2.0 & JS frame scripting (`P-031`)
+
+
+---
+
+## Batch 4 (`v8`) — Audio Import + Mobile MP3 UX, Frame Label Kinds, Preview Mode & Timeline Frame Preview
+- **Live Revision:** `anicraft-studio-00010-2sz` (`https://anicraft-studio-603351717931.asia-south1.run.app`, `Ready: True`)
+- **`BUILD_VER`:** `"8"` in `anicraft-web/public/index.html` (`anicraft_bg.wasm` 24 MB / `.wasm.gz` 7.6 MB, `anicraft.js` 100 KB)
+- **Features added & verified:**
+  1. **MP3 & Extended Audio Formats (`P-037`) + Mobile Picker UX:**
+     - `anicraft-audio`: `Format::{Aiff, Flac, Aac}` (`format::sniff` supports `Container::Aiff`, `Flac`, `Mp4`, `QuickTime`, `Adts`), `SoundFormat::{Aiff, Flac, Aac}`, HTML export MIME types (`audio/aiff`, `audio/flac`, `audio/mp4`), XFL `complete_container`/`sound_format`.
+     - `file.import_audio` command (`cmds_sound::import_audio`) + `File › Import › Import Audio…` + Timeline `+Audio` button next to `Presets`.
+     - `src/web.rs`: `pick_file` passes `audio/*,audio/mpeg,audio/wav,audio/ogg,audio/mp4,audio/flac,audio/aiff,.mp3,...` on `file.import_audio` so mobile Android Chrome opens the Audio/Music picker instead of Photo Gallery.
+  2. **Frame Labels: `Name`, `Comment`, `Anchor` (`P-021`):**
+     - `doc::LabelKind` + `Keyframe::label_kind` (default `Name`), `timeline.set_label` optional `kind` param, Properties `Label type` selector, Timeline rendering (`//` green comments, `◆` amber anchors), and `.fla` importer now imports `label_kind == 1` (`Comment`) and `2` (`Anchor`) directly.
+  3. **`View › Preview Mode` (`Full`, `Fast`, `Outlines` — `P-050`):**
+     - `doc::PreviewMode` + `DisplayList::apply_preview_mode` + `render_service::FrameJob::with_preview_mode` + `stage.rs` `PlaybackView` + `View › Preview Mode` submenu + Command Palette entries (exports unaffected).
+  4. **Timeline Frame Thumbnails (`Frame View › Preview` — `P-050`):**
+     - `Prefs.timeline_preview` (off by default on startup), `Frame View › Preview` toggle, bounded `timeline::ThumbCache` (max 64 entries, <= 32 px textures, <= 2 newly rendered per frame; cleared immediately when turned off).

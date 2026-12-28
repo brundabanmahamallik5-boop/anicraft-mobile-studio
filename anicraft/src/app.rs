@@ -465,6 +465,8 @@ pub struct App {
     pub onion_ui: crate::onion::OnionUi,
     /// View › Preview Through Camera: the stage shows what the movie shows (ADR 0027).
     pub camera_preview: bool,
+    /// View › Preview Mode (Full, Fast, Outlines — Animate parity P-050).
+    pub preview_mode: anicraft_engine::doc::PreviewMode,
     /// The tool in hand last frame (picking the Camera tool adds a camera).
     pub last_tool: Tool,
     pub status: Option<Status>,
@@ -520,6 +522,8 @@ pub struct App {
     pub tl_collapsed: HashSet<anicraft_engine::doc::LayerId>,
     /// The timeline shows only the active layer's row (#529; view state).
     pub tl_only_active: bool,
+    /// Bounded LRU cache of keyframe preview thumbnails for Frame View › Preview (`P-050`).
+    pub tl_thumbs: crate::timeline::ThumbCache,
     pub library_sel: Option<LibraryItem>,
     /// The Library panel's folders, selection, sorting, search and preview (ADR 0050).
     pub library: crate::library::LibraryView,
@@ -956,6 +960,7 @@ impl App {
             onion: crate::onion::from_prefs(&prefs.onion),
             onion_ui: crate::onion::OnionUi::default(),
             camera_preview: false,
+            preview_mode: anicraft_engine::doc::PreviewMode::Full,
             last_tool: Tool::Select,
             status: None,
             left_out_said: false,
@@ -988,6 +993,7 @@ impl App {
             tl_last_layer: None,
             tl_collapsed: HashSet::new(),
             tl_only_active: false,
+            tl_thumbs: Default::default(),
             library_sel,
             library: Default::default(),
             text_edit: None,
@@ -4069,7 +4075,7 @@ impl App {
                 let n = v["keys"].as_u64().unwrap_or(0);
                 self.status_ok(trn!("Baked the data into {n} new keyframe. {undo} to undo.", "Baked the data into {n} new keyframes. {undo} to undo.", n, undo = self.undo_key()));
             }
-            "file.import" | "file.import_to_library" if v.get("sound").is_some() => {
+            "file.import" | "file.import_audio" | "file.import_to_library" if v.get("sound").is_some() => {
                 let id = anicraft_engine::doc::SoundId(v["sound"].as_u64().unwrap_or(0));
                 self.library_sel = Some(LibraryItem::Sound(id));
                 let name = v["name"].as_str().unwrap_or("");
@@ -4550,8 +4556,9 @@ impl App {
             "file.export_lottie" => Some((tr_noop!("Export Lottie animation (JSON, for web and apps)"), "path", "animation.json".to_string())),
             "file.export_html" => Some((tr_noop!("Export HTML canvas (one web page)"), "path", "movie.html".to_string())),
             "file.export_audio" => Some((tr_noop!("Export audio (the movie's soundtrack as a WAV)"), "path", "soundtrack.wav".to_string())),
-            "file.import_to_library" => Some((tr_noop!("Import to library (WAV, OGG or MP3 sound; PNG, JPEG, BMP, WebP or GIF image)"), "path", "sound.wav".to_string())),
-            "file.import" => Some((tr_noop!("Import to stage (SVG, PNG, JPEG, BMP, WebP, GIF or PSD; WAV, OGG or MP3 onto a new layer)"), "path", "drawing.svg".to_string())),
+            "file.import_audio" => Some((tr_noop!("Import audio (MP3, WAV, OGG, FLAC, AIFF or M4A onto a new layer)"), "path", "sound.mp3".to_string())),
+            "file.import_to_library" => Some((tr_noop!("Import to library (MP3, WAV, OGG, FLAC, AIFF or M4A sound; PNG, JPEG, BMP, WebP or GIF image)"), "path", "sound.wav".to_string())),
+            "file.import" => Some((tr_noop!("Import to stage (SVG, PNG, JPEG, BMP, WebP, GIF or PSD; MP3, WAV, OGG, FLAC, AIFF or M4A onto a new layer)"), "path", "drawing.svg".to_string())),
             // A video, read by the ffmpeg on this computer (ADR 0116); or another file for the
             // active layer's reference video.
             "file.import_video" => Some((tr_noop!("Import video (frames in the document, or a reference layer for tracing)"), "path", "video.mp4".to_string())),
@@ -6234,6 +6241,7 @@ mod file_dialog_tests {
             let stage = picker_params("file.import", "path", &path);
             assert_eq!(stage.get("layer").and_then(Value::as_str), matches!(ext, "PNG" | "jpg" | "JPEG" | "bmp" | "webp" | "gif").then_some("active"));
             assert_eq!(picker_params("file.import_to_library", "path", &path), json!({"path": path}));
+            assert_eq!(picker_params("file.import_audio", "path", &path), json!({"path": path}));
         }
     }
 

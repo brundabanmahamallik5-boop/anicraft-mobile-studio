@@ -175,7 +175,21 @@ pub fn pick_file(cmd: &'static str, exts: &[&str]) {
     let Some(input) = doc.create_element("input").ok().and_then(|e| e.dyn_into::<web_sys::HtmlInputElement>().ok()) else { return };
     input.set_type("file");
     input.set_id(PICKER_ID);
-    input.set_accept(&exts.iter().map(|e| format!(".{e}")).collect::<Vec<_>>().join(","));
+    if cmd == "file.import_audio" {
+        let mut accept = vec![
+            "audio/*".to_string(),
+            "audio/mpeg".to_string(),
+            "audio/wav".to_string(),
+            "audio/ogg".to_string(),
+            "audio/mp4".to_string(),
+            "audio/flac".to_string(),
+            "audio/aiff".to_string(),
+        ];
+        accept.extend(exts.iter().map(|e| format!(".{e}")));
+        input.set_accept(&accept.join(","));
+    } else {
+        input.set_accept(&exts.iter().map(|e| format!(".{e}")).collect::<Vec<_>>().join(","));
+    }
     let _ = input.style().set_property("display", "none");
     let picker = input.clone();
     let on_change = Closure::once_into_js(move || {

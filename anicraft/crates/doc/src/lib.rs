@@ -1295,6 +1295,72 @@ fn is_classic(k: &TweenKind) -> bool {
 /// A keyframe and the span of frames it covers.
 ///
 /// Elements are `Arc`-shared: copying a keyframe (F6), taking an undo snapshot or handing the
+/// How a keyframe's label behaves in Animate (`P-021`): navigation target, timeline note, or
+/// named web anchor.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LabelKind {
+    #[default]
+    Name,
+    Comment,
+    Anchor,
+}
+
+impl LabelKind {
+    pub fn key(self) -> &'static str {
+        match self {
+            LabelKind::Name => "name",
+            LabelKind::Comment => "comment",
+            LabelKind::Anchor => "anchor",
+        }
+    }
+
+    pub fn from_key(s: &str) -> Option<LabelKind> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "name" => Some(LabelKind::Name),
+            "comment" => Some(LabelKind::Comment),
+            "anchor" => Some(LabelKind::Anchor),
+            _ => None,
+        }
+    }
+}
+
+fn is_name_label(k: &LabelKind) -> bool {
+    *k == LabelKind::Name
+}
+
+/// Interactive stage preview quality (`View › Preview Mode`, Animate parity P-050). Does not
+/// affect exported frames or video.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PreviewMode {
+    #[default]
+    Full,
+    Fast,
+    Outlines,
+}
+
+impl PreviewMode {
+    pub const ALL: [PreviewMode; 3] = [PreviewMode::Full, PreviewMode::Fast, PreviewMode::Outlines];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            PreviewMode::Full => "full",
+            PreviewMode::Fast => "fast",
+            PreviewMode::Outlines => "outlines",
+        }
+    }
+
+    pub fn from_key(s: &str) -> Option<PreviewMode> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "full" => Some(PreviewMode::Full),
+            "fast" => Some(PreviewMode::Fast),
+            "outlines" | "outline" => Some(PreviewMode::Outlines),
+            _ => None,
+        }
+    }
+}
+
 /// document to the render thread shares them, and editing one element clones only that element
 /// (`Arc::make_mut`), never its siblings.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1316,6 +1382,8 @@ pub struct Keyframe {
     pub hints: Vec<ShapeHint>,
     #[serde(default)]
     pub label: String,
+    #[serde(default, skip_serializing_if = "is_name_label")]
+    pub label_kind: LabelKind,
     /// The sound that starts (or, for Stop, ends) on this keyframe (ADR 0020).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sound: Option<FrameSound>,
@@ -1336,14 +1404,14 @@ pub struct Keyframe {
 impl PartialEq for Keyframe {
     fn eq(&self, o: &Keyframe) -> bool {
         // Every field is named, so a new one cannot be left out (as in `Shape::eq`).
-        let Keyframe { start, duration, elements, tween, motion, hints, label, sound, script, pose, effects } = self;
-        *start == o.start && *duration == o.duration && *tween == o.tween && *motion == o.motion && *hints == o.hints && *label == o.label && *sound == o.sound && *script == o.script && *pose == o.pose && *effects == o.effects && arcs_eq(elements, &o.elements)
+        let Keyframe { start, duration, elements, tween, motion, hints, label, label_kind, sound, script, pose, effects } = self;
+        *start == o.start && *duration == o.duration && *tween == o.tween && *motion == o.motion && *hints == o.hints && *label == o.label && *label_kind == o.label_kind && *sound == o.sound && *script == o.script && *pose == o.pose && *effects == o.effects && arcs_eq(elements, &o.elements)
     }
 }
 
 impl Keyframe {
     pub fn new(start: u32, duration: u32) -> Self {
-        Keyframe { start, duration: duration.max(1), elements: Vec::new(), tween: None, motion: None, hints: Vec::new(), label: String::new(), sound: None, script: None, pose: Pose::default(), effects: Effects::default() }
+        Keyframe { start, duration: duration.max(1), elements: Vec::new(), tween: None, motion: None, hints: Vec::new(), label: String::new(), label_kind: LabelKind::Name, sound: None, script: None, pose: Pose::default(), effects: Effects::default() }
     }
     /// Mutable access to the elements whose ids satisfy `pick`, cloning only those.
     pub fn elements_mut_where(&mut self, mut pick: impl FnMut(ElementId) -> bool) -> Vec<&mut Element> {

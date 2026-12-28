@@ -16,11 +16,20 @@ pub fn specs() -> Vec<CommandSpec> {
     let c = |id, label, menu, shortcut, params, mutates, run| CommandSpec { id, label, menu, shortcut, params, mutates, run };
     vec![
         c(
+            "file.import_audio",
+            "Import Audio…",
+            "File/Import",
+            None,
+            "{path (.mp3, .wav, .ogg, .flac, .aiff or .m4a audio), to_library?: bool (true adds to the Library only; default places onto a new layer at the playhead)}",
+            true,
+            import_audio as crate::RunFn,
+        ),
+        c(
             "file.import_to_library",
             "Import to Library…",
             "File/Import",
             None,
-            "{path (.wav, .ogg or .mp3 sound; .png, .jpg, .bmp, .webp or .gif image; .svg drawing: a graphic symbol named after the file holding its shapes), name?}",
+            "{path (.mp3, .wav, .ogg, .flac, .aiff or .m4a sound; .png, .jpg, .bmp, .webp or .gif image; .svg drawing: a graphic symbol named after the file holding its shapes), name?}",
             true,
             import_to_library as crate::RunFn,
         ),
@@ -83,7 +92,10 @@ const MAX_SOUND_BYTES: u64 = 256 * 1024 * 1024;
 /// Whether `path` names a sound file AniCraft reads.
 pub fn is_sound(path: &Path) -> bool {
     let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
-    matches!(ext.as_deref(), Some("wav" | "wave" | "ogg" | "oga" | "mp3"))
+    matches!(
+        ext.as_deref(),
+        Some("wav" | "wave" | "ogg" | "oga" | "mp3" | "aif" | "aiff" | "aifc" | "flac" | "aac" | "m4a")
+    )
 }
 
 fn file_name(path: &Path, fallback: &str) -> String {
@@ -131,7 +143,7 @@ pub(crate) fn import_to_library(s: &mut Session, p: &Value) -> Result<Value> {
         // A drawing becomes a graphic symbol holding its shapes (ADR 0065).
         return crate::cmds_file::import_svg_symbol(s, &path, opt_str(p, "name")?);
     }
-    Err(EngineError::Param("Import to Library reads WAV, Ogg Vorbis and MP3 sounds, PNG, JPEG, BMP, WebP and GIF images, and SVG drawings (as a graphic symbol)".into()))
+    Err(EngineError::Param("Import to Library reads MP3, WAV, Ogg Vorbis, FLAC, AIFF and M4A sounds, PNG, JPEG, BMP, WebP and GIF images, and SVG drawings (as a graphic symbol)".into()))
 }
 
 /// Import to Stage with a sound: into the library, and onto a new layer named after the file,
@@ -146,6 +158,21 @@ pub(crate) fn import_to_stage(s: &mut Session, path: &Path) -> Result<Value> {
     out["layer"] = v["layer"].clone();
     out["frames"] = v["frames"].clone();
     Ok(out)
+}
+
+/// Dedicated audio import: imports MP3, WAV, Ogg Vorbis, FLAC, AIFF or M4A/AAC either onto a new
+/// layer at the playhead (default) or only into the Library (`to_library: true`).
+pub(crate) fn import_audio(s: &mut Session, p: &Value) -> Result<Value> {
+    let path = PathBuf::from(str_req(p, "path")?);
+    if path.extension().is_some() && !is_sound(&path) {
+        return Err(EngineError::Param("Import Audio reads MP3, WAV, Ogg Vorbis, FLAC, AIFF and M4A audio files".into()));
+    }
+    if opt_bool(p, "to_library")?.unwrap_or(false) {
+        let id = add_sound(s, &path, opt_str(p, "name")?)?;
+        let snd = s.doc.sound(id).ok_or_else(|| EngineError::State("the sound vanished".into()))?;
+        return Ok(sound_json(snd));
+    }
+    import_to_stage(s, &path)
 }
 
 /// Custom envelope points from `[{at, left, right}…]` (or `[[at, left, right]…]`): seconds

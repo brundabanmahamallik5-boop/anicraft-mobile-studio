@@ -248,7 +248,7 @@ impl Entry {
 
 /// Commands the palette can run without extra input (everything optional, or prompted).
 fn runnable(c: &CommandSpec) -> bool {
-    if matches!(c.id, "file.open" | "file.recovery_list" | "file.save_as" | "file.import" | "file.import_video" | "file.export_png" | "file.export_jpeg" | "file.export_gif" | "file.export_apng" | "file.export_webp" | "file.export_svg" | "file.export_sprite_sheet" | "file.export_video" | "file.export_lottie" | "file.export_html" | "file.export_png_sequence" | "file.export_svg_sequence" | "modify.convert_to_symbol" | "library.new_symbol" | "layer.rename" | "scene.rename" | "plugin.install" | "data.import_table" | "data.bind") {
+    if matches!(c.id, "file.open" | "file.recovery_list" | "file.save_as" | "file.import" | "file.import_audio" | "file.import_video" | "file.export_png" | "file.export_jpeg" | "file.export_gif" | "file.export_apng" | "file.export_webp" | "file.export_svg" | "file.export_sprite_sheet" | "file.export_video" | "file.export_lottie" | "file.export_html" | "file.export_png_sequence" | "file.export_svg_sequence" | "modify.convert_to_symbol" | "library.new_symbol" | "layer.rename" | "scene.rename" | "plugin.install" | "data.import_table" | "data.bind") {
         return true;
     }
     let inner = c.params.trim().trim_start_matches('{').trim_end_matches('}');
@@ -262,6 +262,9 @@ fn entries() -> Vec<Entry> {
     v.push(Entry::View(tr_noop!("Play / Stop"), "Enter", App::toggle_play));
     v.push(Entry::View(tr_noop!("Onion Skin"), "", crate::onion::toggle_ghosts));
     v.push(Entry::View(tr_noop!("Preview Through Camera"), "", App::toggle_camera_preview));
+    v.push(Entry::View(tr_noop!("Preview Mode: Full"), "", |a| a.preview_mode = anicraft_engine::doc::PreviewMode::Full));
+    v.push(Entry::View(tr_noop!("Preview Mode: Fast (Draft)"), "", |a| a.preview_mode = anicraft_engine::doc::PreviewMode::Fast));
+    v.push(Entry::View(tr_noop!("Preview Mode: Outlines"), "", |a| a.preview_mode = anicraft_engine::doc::PreviewMode::Outlines));
     v.push(Entry::View(tr_noop!("Fit Stage in Window"), "Ctrl+0", |a| a.view.fit = true));
     v.push(Entry::View(tr_noop!("Keyboard Shortcuts"), "Ctrl+Alt+Shift+K", |a| a.show_shortcuts = true));
     v.push(Entry::View(tr_noop!("User Guide"), "", App::open_user_guide));

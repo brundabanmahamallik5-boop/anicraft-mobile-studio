@@ -139,7 +139,7 @@ fn all_keys() -> BTreeSet<Key> {
         add(s.label());
         add(s.hint());
     }
-    [doc::SoundFormat::Wav, doc::SoundFormat::Ogg, doc::SoundFormat::Mp3].iter().for_each(|f| add(f.label()));
+    [doc::SoundFormat::Wav, doc::SoundFormat::Ogg, doc::SoundFormat::Mp3, doc::SoundFormat::Aiff, doc::SoundFormat::Flac, doc::SoundFormat::Aac].iter().for_each(|f| add(f.label()));
     for e in actions::ButtonEvent::ALL {
         add(e.label());
         add(e.hint());
@@ -800,7 +800,7 @@ fn status_lines_for_every_result_are_translated() {
     });
     let bare = json!({});
     let ids = [
-        "file.new", "file.open", "file.recover", "file.discard_recovery", "file.save", "file.save_as", "file.import", "file.import_to_library",
+        "file.new", "file.open", "file.recover", "file.discard_recovery", "file.save", "file.save_as", "file.import", "file.import_audio", "file.import_to_library",
         "file.export_audio", "file.export_sprite_sheet", "file.export_html", "file.export_lottie", "file.export_png", "file.export_gif", "file.export_apng", "file.export_webp",
         "sound.delete", "edit.undo", "edit.redo", "edit.delete", "layer.copy", "layer.cut", "layer.paste", "layer.delete", "draw.erase_all", "scene.delete", "scene.new",
         "timeline.clear_keyframe", "timeline.copy_frames", "timeline.cut_frames", "timeline.paste_frames", "timeline.paste_overwrite_frames", "timeline.remove_frame", "control.test_browser",

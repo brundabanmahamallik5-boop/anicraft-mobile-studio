@@ -1216,7 +1216,8 @@ fn a_synthetic_timeline_decodes_its_layers_keyframes_tweens_and_instances() {
     assert_eq!(tween.kind, TweenKind::Classic);
     assert_eq!(tween.easing, anicraft_doc::Easing::Classic(50.0));
     let second = &anim.keyframes[1];
-    assert_eq!(second.label, "", "a comment is not a label");
+    assert_eq!(second.label, "note to self");
+    assert_eq!(second.label_kind, anicraft_doc::LabelKind::Comment);
     let shape_tween = second.tween.as_ref().expect("a shape tween");
     assert_eq!(shape_tween.kind, TweenKind::Shape);
     let anicraft_doc::Easing::CubicBezier(x1, y1, x2, y2) = shape_tween.easing else { panic!("the custom ease's one segment: {:?}", shape_tween.easing) };
@@ -1244,8 +1245,8 @@ fn a_synthetic_timeline_decodes_its_layers_keyframes_tweens_and_instances() {
     let sym = doc.library.iter().find(|s| s.name == "Sky mask").expect("the symbol");
     let spans: Vec<(u32, u32)> = sym.timeline.layers[0].keyframes.iter().map(|k| (k.start, k.duration)).collect();
     assert_eq!(spans, [(0, 2), (2, 3)]);
-    // The report: what was left out, by kind.
-    assert_eq!(report.skipped.get("frame comments"), Some(&1), "{:?}", report.skipped);
+    // The report: what was left out, by kind (frame comments are now imported directly).
+    assert_eq!(report.skipped.get("frame comments"), None, "{:?}", report.skipped);
     // The guide's frame script is kept as written (no publish setting: ActionScript 3.0).
     let Some(anicraft_doc::FrameScript::Source(script)) = &tl.layers[0].keyframes[0].script else { panic!("a frame script: {:?}", tl.layers[0].keyframes[0].script) };
     assert_eq!((script.text.as_str(), script.language), ("stop();", anicraft_doc::Language::ActionScript3));
