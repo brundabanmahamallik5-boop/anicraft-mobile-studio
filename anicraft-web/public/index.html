@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+    <meta name="color-scheme" content="dark">
+    <meta name="theme-color" content="#131316">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <link rel="manifest" href="manifest.json">
+    <title>AniCraft Studio</title>
+    <link rel="icon" href="anicraft.png">
+    <style>
+      * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+      html, body {
+        margin: 0; padding: 0; width: 100%; height: 100%; height: 100dvh;
+        overflow: hidden; background: #131316;
+        font-family: system-ui, -apple-system, sans-serif; color: #e8e8ee;
+      }
+      canvas#anicraft_canvas {
+        position: fixed; inset: 0; width: 100%; height: 100%; display: block;
+        touch-action: none;
+      }
+      #anicraft_loading {
+        position: fixed; inset: 0; display: flex; flex-direction: column; gap: 14px;
+        align-items: center; justify-content: center; padding: 2em; text-align: center;
+        color: #c8c8d2; font: 15px/1.5 system-ui, sans-serif; background: #131316; z-index: 40;
+      }
+      #anicraft_loading .spinner {
+        width: 34px; height: 34px; border: 3px solid #2b2b34; border-top-color: #3b82f6;
+        border-radius: 50%; animation: spin 0.9s linear infinite;
+      }
+      #anicraft_loading small { color: #8c8c99; font-size: 12px; max-width: 320px; }
+      @keyframes spin { to { transform: rotate(360deg); } }
+
+      /* Mobile Touch Pill — sits in empty tab-bar space beside Untitled tab */
+      #ac_fab {
+        position: fixed; top: 27px; right: 38px; z-index: 50;
+        background: rgba(24, 28, 38, 0.94); color: #f4f6fb;
+        border: 1px solid #3c465a; border-radius: 999px;
+        padding: 4px 10px; font: 600 11px system-ui, sans-serif;
+        display: inline-flex; align-items: center; gap: 5px;
+        cursor: pointer; backdrop-filter: blur(8px);
+        box-shadow: 0 2px 10px rgba(0,0,0,0.45);
+      }
+      #ac_fab.recording { border-color: #ef4444; background: rgba(127, 29, 29, 0.96); }
+      #ac_dot { width: 7px; height: 7px; border-radius: 50%; background: #3b82f6; }
+      #ac_fab.recording #ac_dot { background: #ef4444; animation: pulse 1s infinite; }
+      @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.3} }
+
+      #ac_bar {
+        position: fixed; left: 6px; right: 6px; top: 56px; z-index: 49;
+        display: none; flex-wrap: nowrap; gap: 6px; overflow-x: auto;
+        padding: 8px; border-radius: 10px;
+        background: rgba(18, 22, 30, 0.96); border: 1px solid #364054;
+        backdrop-filter: blur(10px); box-shadow: 0 10px 28px rgba(0,0,0,0.6);
+        scrollbar-width: none;
+      }
+      #ac_bar::-webkit-scrollbar { display: none; }
+      #ac_bar.open { display: flex; }
+      .ac-btn {
+        flex: 0 0 auto; padding: 8px 11px; border-radius: 8px;
+        background: #232a3a; color: #f0f3f9; border: 1px solid #3a455c;
+        font: 600 12px system-ui, sans-serif; cursor: pointer; white-space: nowrap;
+        touch-action: manipulation;
+      }
+      .ac-btn:active { background: #33405c; }
+      .ac-btn.primary { background: #2563eb; border-color: #3b82f6; color: #fff; }
+      .ac-btn.amber { background: #b45309; border-color: #f59e0b; color: #fff; }
+      .ac-btn.rec { background: #dc2626; border-color: #ef4444; color: #fff; }
+
+      #ac_mobile_tip {
+        position: fixed; left: 8px; right: 8px; bottom: 76px; z-index: 48;
+        display: none; align-items: center; justify-content: space-between; gap: 8px;
+        padding: 8px 10px; border-radius: 10px;
+        background: rgba(20, 26, 38, 0.95); border: 1px solid #3b82f6;
+        color: #eef2fb; font: 12px/1.35 system-ui, sans-serif;
+        box-shadow: 0 6px 20px rgba(0,0,0,0.55);
+      }
+      #ac_mobile_tip button {
+        flex: 0 0 auto; padding: 6px 10px; border-radius: 7px; border: 0;
+        background: #2563eb; color: #fff; font: 600 12px system-ui, sans-serif; cursor: pointer;
+      }
+      #ac_mobile_tip .x {
+        background: transparent; border: 1px solid #3b465c; color: #cbd5e1; padding: 5px 8px;
+      }
+
+      #ac_toast {
+        position: fixed; left: 50%; top: 112px; transform: translateX(-50%);
+        z-index: 60; padding: 7px 14px; border-radius: 8px;
+        background: rgba(18, 22, 30, 0.96); border: 1px solid #3c465a;
+        color: #f0f3f9; font: 12px system-ui, sans-serif; display: none;
+        max-width: 90vw; text-align: center;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="anicraft_canvas"></canvas>
+    <div id="anicraft_loading">
+      <img src="anicraft.png" width="56" height="56" alt="AniCraft" style="border-radius:14px;">
+      <div class="spinner"></div>
+      <div id="ac_load_title">Loading AniCraft Mobile Studio…</div>
+      <small id="ac_load_sub">First load ~7.6 MB (4G par 15–30s lag sakta hai; agli baar cached rahega).</small>
+      <div id="ac_load_err" style="display:none;max-width:340px;padding:10px 12px;border-radius:8px;background:#2a1719;border:1px solid #ef4444;color:#fecaca;font:12px/1.4 monospace;word-break:break-word;text-align:left;"></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;">
+        <button id="ac_retry_btn" type="button" style="display:none;margin-top:6px;padding:8px 14px;border-radius:8px;border:1px solid #3b82f6;background:#2563eb;color:#fff;font:600 13px system-ui,sans-serif;cursor:pointer;">Retry Loading</button>
+        <button id="ac_reset_btn" type="button" style="display:none;margin-top:6px;padding:8px 14px;border-radius:8px;border:1px solid #475569;background:#1e293b;color:#e2e8f0;font:600 13px system-ui,sans-serif;cursor:pointer;">Reset &amp; Open</button>
+      </div>
+    </div>
+
+    <div id="ac_bar" aria-label="Quick Mobile & Video Tools">
+      <button class="ac-btn amber" id="ac_fs_btn" title="Fullscreen (hides browser bar)">Fullscr</button>
+      <button class="ac-btn primary" id="ac_rec_btn" title="Record canvas video">Rec Video</button>
+      <button class="ac-btn" data-key="0" data-ctrl="1" title="Fit Stage (Ctrl+0)">Fit</button>
+      <button class="ac-btn" data-key="z" data-ctrl="1" title="Undo (Ctrl+Z)">Undo</button>
+      <button class="ac-btn" data-key="y" data-ctrl="1" title="Redo (Ctrl+Y)">Redo</button>
+      <button class="ac-btn" data-key="Enter" data-code="Enter" title="Play / Pause">Play</button>
+      <button class="ac-btn" data-key="F6" data-code="F6" title="Insert Keyframe">F6 Key</button>
+      <button class="ac-btn" data-key="F7" data-code="F7" title="Blank Keyframe">F7 Blank</button>
+      <button class="ac-btn" data-key="F5" data-code="F5" title="Insert Frame">F5 +Frm</button>
+      <button class="ac-btn" data-key="F8" data-code="F8" title="Convert to Symbol">F8 Sym</button>
+      <button class="ac-btn" data-key="k" data-ctrl="1" title="Command Palette">Cmds</button>
+    </div>
+
+    <button id="ac_fab" type="button" aria-expanded="false" aria-label="Open Mobile Tools">
+      <span id="ac_dot"></span>
+      <span id="ac_fab_txt">Tools</span>
+    </button>
+
+    <div id="ac_mobile_tip">
+      <span>Phone tip: <b>Fullscr</b> tap karo (address bar chhupegi) + landscape mein Timeline ab compact khulega! Left tools upar/neeche swipe karo.</span>
+      <div style="display:flex;gap:5px;flex-shrink:0;">
+        <button id="ac_tip_fs" type="button">Fullscr</button>
+        <button id="ac_tip_x" type="button" class="x">OK</button>
+      </div>
+    </div>
+
+    <div id="ac_toast"></div>
+
+    <noscript>AniCraft needs JavaScript and WebAssembly.</noscript>
+    <script type="module">
+      const BUILD_VER = "6";
+      const loadStart = Date.now();
+      const errBox = document.getElementById("ac_load_err");
+      const loadSub = document.getElementById("ac_load_sub");
+      const loadTitle = document.getElementById("ac_load_title");
+      const retryBtn = document.getElementById("ac_retry_btn");
+      const resetBtn = document.getElementById("ac_reset_btn");
+      retryBtn.addEventListener("click", () => {
+        const u = new URL(location.href);
+        u.searchParams.set("r", String(Date.now()));
+        location.replace(u.toString());
+      });
+      resetBtn.addEventListener("click", () => {
+        try { localStorage.removeItem("anicraft.prefs"); } catch (_) {}
+        const u = new URL(location.href);
+        u.searchParams.set("r", String(Date.now()));
+        location.replace(u.toString());
+      });
+
+      let firstErrorShown = false;
+      function showLoadError(msg) {
+        if (!document.getElementById("anicraft_loading")) return;
+        const text = String(msg).slice(0, 600);
+        loadTitle.textContent = "Could not start AniCraft";
+        errBox.style.display = "block";
+        if (!firstErrorShown) {
+          firstErrorShown = true;
+          errBox.textContent = text;
+        }
+        retryBtn.style.display = "inline-block";
+        resetBtn.style.display = "inline-block";
+      }
+
+      const origConsoleError = console.error.bind(console);
+      console.error = (...args) => {
+        origConsoleError(...args);
+        if (document.getElementById("anicraft_loading")) {
+          showLoadError(args.map((a) => (a && a.message) ? a.message : String(a)).join(" "));
+        }
+      };
+      window.addEventListener("error", (ev) => showLoadError(ev.message || ev.error || "Unknown error"));
+      window.addEventListener("unhandledrejection", (ev) => showLoadError(ev.reason || "Unhandled error"));
+
+      const loadTick = setInterval(() => {
+        if (!document.getElementById("anicraft_loading")) {
+          clearInterval(loadTick);
+          console.error = origConsoleError;
+          return;
+        }
+        const sec = Math.floor((Date.now() - loadStart) / 1000);
+        if (sec >= 3 && errBox.style.display === "none") {
+          loadSub.textContent = `Downloading & starting… ${sec}s (~7.6 MB first load, cached after).`;
+        }
+        if (sec >= 20) {
+          retryBtn.style.display = "inline-block";
+          resetBtn.style.display = "inline-block";
+        }
+      }, 1000);
+
+      import(`./anicraft.js?v=${BUILD_VER}`).then(({ default: init }) => {
+        return init({ module_or_path: `./anicraft_bg.wasm?v=${BUILD_VER}` });
+      }).then(() => {
+        const isSmall = window.innerWidth <= 960 || window.innerHeight <= 540 || window.matchMedia("(pointer: coarse)").matches;
+        if (isSmall && !localStorage.getItem("ac_mobile_tip_dismissed")) {
+          document.getElementById("ac_mobile_tip").style.display = "flex";
+        }
+        // Re-trigger real Fit in Window (Ctrl+0) after first layout settle
+        setTimeout(() => sendKey("0", "Digit0", true), 650);
+      }).catch((e) => {
+        origConsoleError(e);
+        showLoadError(e && e.message ? e.message : String(e));
+      });
+
+      const bar = document.getElementById("ac_bar");
+      const fab = document.getElementById("ac_fab");
+      const fabTxt = document.getElementById("ac_fab_txt");
+      const recBtn = document.getElementById("ac_rec_btn");
+      const fsBtn = document.getElementById("ac_fs_btn");
+      const toast = document.getElementById("ac_toast");
+      const canvas = document.getElementById("anicraft_canvas");
+      const tip = document.getElementById("ac_mobile_tip");
+
+      let toastTimer = null;
+      function showToast(msg, ms = 2600) {
+        toast.textContent = msg;
+        toast.style.display = "block";
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => { toast.style.display = "none"; }, ms);
+      }
+
+      fab.addEventListener("click", () => {
+        const open = bar.classList.toggle("open");
+        fab.setAttribute("aria-expanded", String(open));
+      });
+
+      function sendKey(key, code, ctrl) {
+        canvas.focus();
+        const opts = { key, code: code || key, ctrlKey: !!ctrl, metaKey: false, bubbles: true, cancelable: true };
+        window.dispatchEvent(new KeyboardEvent("keydown", opts));
+        canvas.dispatchEvent(new KeyboardEvent("keydown", opts));
+        setTimeout(() => {
+          window.dispatchEvent(new KeyboardEvent("keyup", opts));
+          canvas.dispatchEvent(new KeyboardEvent("keyup", opts));
+        }, 40);
+      }
+
+      bar.querySelectorAll("[data-key]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const key = btn.dataset.key;
+          const code = btn.dataset.code || (key >= "0" && key <= "9" ? "Digit" + key : key.length === 1 ? "Key" + key.toUpperCase() : key);
+          sendKey(key, code, btn.dataset.ctrl === "1");
+        });
+      });
+
+      async function enterFullscreen() {
+        try {
+          if (!document.fullscreenElement) {
+            await document.documentElement.requestFullscreen();
+            if (screen.orientation && screen.orientation.lock) {
+              try { await screen.orientation.lock("landscape"); } catch (_) {}
+            }
+            fsBtn.textContent = "Exit FS";
+          } else {
+            await document.exitFullscreen();
+            fsBtn.textContent = "Fullscr";
+          }
+          setTimeout(() => sendKey("0", "Digit0", true), 350);
+        } catch (_) {
+          showToast("Chrome menu → Add to Home screen for fullscreen!");
+        }
+      }
+
+      fsBtn.addEventListener("click", enterFullscreen);
+      document.getElementById("ac_tip_fs").addEventListener("click", () => {
+        tip.style.display = "none";
+        localStorage.setItem("ac_mobile_tip_dismissed", "1");
+        enterFullscreen();
+      });
+      document.getElementById("ac_tip_x").addEventListener("click", () => {
+        tip.style.display = "none";
+        localStorage.setItem("ac_mobile_tip_dismissed", "1");
+      });
+
+      // Re-fit stage cleanly when phone rotates!
+      window.addEventListener("orientationchange", () => {
+        setTimeout(() => sendKey("0", "Digit0", true), 450);
+      });
+
+      // Browser Video Export (MediaRecorder on #anicraft_canvas)
+      let recorder = null, chunks = [], recStart = 0, recTick = null;
+      recBtn.addEventListener("click", () => {
+        if (recorder && recorder.state === "recording") {
+          recorder.stop();
+          return;
+        }
+        if (typeof MediaRecorder === "undefined" || !canvas.captureStream) {
+          showToast("Video recording is not supported in this browser.");
+          return;
+        }
+        try {
+          const stream = canvas.captureStream(24);
+          const mimes = ["video/mp4;codecs=avc1", "video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"];
+          const mimeType = mimes.find((m) => MediaRecorder.isTypeSupported(m)) || "";
+          const ext = mimeType.includes("mp4") ? "mp4" : "webm";
+          chunks = [];
+          recorder = mimeType
+            ? new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 6000000 })
+            : new MediaRecorder(stream);
+          recorder.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) chunks.push(ev.data); };
+          recorder.onstop = () => {
+            clearInterval(recTick);
+            fab.classList.remove("recording");
+            fabTxt.textContent = "Tools";
+            recBtn.classList.remove("rec");
+            recBtn.classList.add("primary");
+            recBtn.textContent = "Rec Video";
+            const blob = new Blob(chunks, { type: mimeType || "video/webm" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = `anicraft-video.${ext}`;
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 5000);
+            showToast(`Saved .${ext.toUpperCase()} (${(blob.size / 1024 / 1024).toFixed(2)} MB)`);
+          };
+          recorder.start();
+          recStart = Date.now();
+          fab.classList.add("recording");
+          recBtn.classList.remove("primary");
+          recBtn.classList.add("rec");
+          recBtn.textContent = "Stop Rec";
+          bar.classList.remove("open");
+          fab.setAttribute("aria-expanded", "false");
+          showToast("Recording! Tap Play, then tap REC badge to stop.");
+          recTick = setInterval(() => {
+            const sec = Math.floor((Date.now() - recStart) / 1000);
+            fabTxt.textContent = `REC ${sec}s`;
+          }, 500);
+        } catch (err) {
+          showToast("Recording failed: " + String(err));
+        }
+      });
+    </script>
+  </body>
+</html>

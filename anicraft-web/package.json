@@ -1,0 +1,13 @@
+{
+  "name": "anicraft-web-studio",
+  "version": "0.4.0",
+  "private": true,
+  "description": "AniCraft Adobe Animate-class 2D Vector Animation Studio (WebAssembly + Mobile Touch Bar + Browser Video Export)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

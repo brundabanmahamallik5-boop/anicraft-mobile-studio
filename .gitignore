@@ -1,0 +1,21 @@
+# Build artifacts
+anicraft/target/
+anicraft/web/
+anicraft/dist/
+anicraft/shots/
+anicraft/frames/
+anicraft-web/node_modules/
+
+# Secrets & local env
+.env
+.env.*
+*.pem
+*.key
+
+# Editor & OS junk
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/
+.idea/
+__pycache__/
