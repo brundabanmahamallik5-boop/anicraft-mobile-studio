@@ -51,6 +51,9 @@ pub fn specs() -> Vec<CommandSpec> {
         c("layer.new_folder", "New Folder", "Insert/Timeline", None, "{name?, wrap?: bool (default: true when several layers are selected: they go into the new folder, which lands where the top one was; false: an empty folder above the active layer)}", true, new_folder),
         c("layer.duplicate", "Duplicate Layer", "Modify/Timeline", None, "{layer?} (duplicates the layer, or a folder and its contents, right above the original with fresh ids)", true, duplicate_layer),
         c("layer.delete", "Delete Layer", "Modify/Timeline", None, "{layer? | layers?: [ids] (default: every layer selected in the layer list; a folder goes with its contents)}", true, delete_layer),
+        c("layer.copy", "Copy Layers", "Edit/Timeline", None, "{layer? | layers?: [ids]} (copies the selected layers, or a folder and its contents, with the library items they use)", false, copy_layers),
+        c("layer.cut", "Cut Layers", "Edit/Timeline", None, "{layer? | layers?: [ids]} (copies the selected layers, or a folder and its contents, and deletes them)", true, cut_layers),
+        c("layer.paste", "Paste Layers", "Edit/Timeline", None, "{layer?} (pastes copied layers above the target or active layer, keeping folder and mask structure)", true, paste_layers),
         c("layer.rename", "Rename Layer", "", None, "{name, layer?}", true, rename_layer),
         c("layer.toggle_visible", "Show/Hide Layer", "", None, "{layer?, on?: bool (default: the other way), all?: true (every layer but the camera, as the eye above the layers: hides them all when all show, else shows them all)}", true, |s, p| toggle(s, p, |l| &mut l.visible, true)),
         c("layer.toggle_lock", "Lock/Unlock Layer", "", None, "{layer?, on?: bool (default: the other way), all?: true (every layer but the camera, as the padlock above the layers: unlocks them all when all are locked, else locks them all)}", true, |s, p| toggle(s, p, |l| &mut l.locked, false)),
@@ -1448,6 +1451,193 @@ fn move_layer(s: &mut Session, p: &Value, d: i64) -> Result<Value> {
     Ok(json!({"index": j}))
 }
 
+/// Copied layers (Cut/Copy/Paste Layers), stored outside the document so undo leaves the
+/// clipboard alone. Stored top-to-bottom as they sat in the timeline.
+#[derive(Clone, Debug, Default)]
+pub struct LayerClipboard {
+    pub layers: Vec<Arc<Layer>>,
+    pub carried: crate::transfer::Carried,
+}
+
+impl LayerClipboard {
+    pub fn is_empty(&self) -> bool {
+        self.layers.is_empty()
+    }
+}
+
+fn layer_indices_for(tl: &anicraft_doc::Timeline, ids: &[LayerId]) -> Result<Vec<usize>> {
+    for id in ids {
+        if tl.layer(*id).is_none() {
+            return Err(EngineError::State(format!("no layer with id {}", id.0)));
+        }
+    }
+    let heads = block_heads(tl, ids);
+    let mut rows = Vec::new();
+    for (i, l) in tl.layers.iter().enumerate() {
+        if !heads.contains(&l.id) || l.kind == LayerKind::Camera {
+            continue;
+        }
+        for j in tl.group_range(i) {
+            if tl.layers.get(j).is_some_and(|x| x.kind != LayerKind::Camera) && !rows.contains(&j) {
+                rows.push(j);
+            }
+        }
+    }
+    rows.sort_unstable();
+    if rows.is_empty() {
+        return Err(EngineError::State("the camera layer can't be copied".into()));
+    }
+    Ok(rows)
+}
+
+fn build_layer_clipboard(s: &Session, rows: &[usize]) -> LayerClipboard {
+    let tl = s.timeline();
+    let kept: std::collections::HashSet<LayerId> = rows.iter().filter_map(|&i| tl.layers.get(i).map(|l| l.id)).collect();
+    let mut layers = Vec::with_capacity(rows.len());
+    let mut roots = Vec::new();
+    let mut sounds: Vec<anicraft_doc::SoundId> = Vec::new();
+    for &i in rows {
+        let Some(orig) = tl.layers.get(i) else { continue };
+        let mut copy = (**orig).clone();
+        if copy.parent.is_some_and(|p| !kept.contains(&p)) {
+            copy.parent = None;
+        }
+        if copy.rig_parent.is_some_and(|p| !kept.contains(&p)) {
+            copy.rig_parent = None;
+        }
+        for k in &copy.keyframes {
+            for e in &k.elements {
+                roots.push((**e).clone());
+            }
+            if let Some(snd) = &k.sound {
+                sounds.push(snd.sound);
+            }
+        }
+        layers.push(Arc::new(copy));
+    }
+    let carried = crate::transfer::carry(s, &roots, sounds);
+    LayerClipboard { layers, carried }
+}
+
+pub(crate) fn can_copy_picked_layers(s: &Session) -> bool {
+    let tl = s.timeline();
+    s.picked_layers().iter().any(|id| tl.layer(*id).is_some_and(|l| l.kind != LayerKind::Camera))
+}
+
+pub(crate) fn can_cut_picked_layers(s: &Session) -> bool {
+    let tl = s.timeline();
+    let Ok(rows) = layer_indices_for(tl, &s.picked_layers()) else { return false };
+    let row_set: std::collections::HashSet<usize> = rows.iter().copied().collect();
+    tl.layers.iter().enumerate().any(|(i, l)| !row_set.contains(&i) && l.kind != LayerKind::Camera)
+}
+
+fn unique_pasted_layer_name(used: &mut std::collections::HashSet<String>, base: &str) -> String {
+    if used.insert(base.to_owned()) {
+        return base.to_owned();
+    }
+    let first = format!("{base} copy");
+    if used.insert(first.clone()) {
+        return first;
+    }
+    let mut n = 2usize;
+    loop {
+        let cand = format!("{base} copy {n}");
+        if used.insert(cand.clone()) {
+            return cand;
+        }
+        n += 1;
+    }
+}
+
+fn copy_layers(s: &mut Session, p: &Value) -> Result<Value> {
+    let ids = layer_targets(s, p)?;
+    let tl = s.timeline();
+    let rows = layer_indices_for(tl, &ids)?;
+    let out_ids: Vec<u64> = rows.iter().filter_map(|&i| tl.layers.get(i).map(|l| l.id.0)).collect();
+    s.layer_clipboard = build_layer_clipboard(s, &rows);
+    Ok(json!({"copied": out_ids.len(), "layers": out_ids}))
+}
+
+fn cut_layers(s: &mut Session, p: &Value) -> Result<Value> {
+    let ids = layer_targets(s, p)?;
+    let tl = s.timeline();
+    let rows = layer_indices_for(tl, &ids)?;
+    let row_set: std::collections::HashSet<usize> = rows.iter().copied().collect();
+    let remaining_drawable = tl.layers.iter().enumerate().any(|(i, l)| !row_set.contains(&i) && l.kind != LayerKind::Camera);
+    if !remaining_drawable {
+        return Err(EngineError::State("can't cut the last drawable layer".into()));
+    }
+    let first_removed = rows.first().copied().unwrap_or(0);
+    let out_ids: Vec<u64> = rows.iter().filter_map(|&i| tl.layers.get(i).map(|l| l.id.0)).collect();
+    let clip = build_layer_clipboard(s, &rows);
+    s.layer_clipboard = clip;
+
+    let tl = crate::editing::edited_mut(&mut s.doc, s.scene, &s.editing)?;
+    let mut idx = 0usize;
+    tl.layers.retain(|_| {
+        let keep = !row_set.contains(&idx);
+        idx += 1;
+        keep
+    });
+    tl.repair_masks();
+    let next_idx = first_removed.min(tl.layers.len().saturating_sub(1));
+    let next_id = tl.layers.get(next_idx).filter(|l| l.kind != LayerKind::Camera).or_else(|| tl.layers.iter().find(|l| l.kind != LayerKind::Camera)).or_else(|| tl.layers.first()).map(|l| l.id);
+    if let Some(id) = next_id {
+        s.layer = id;
+        s.layer_sel = vec![id];
+    }
+    s.selection.clear();
+    Ok(json!({"cut": out_ids.len(), "layers": out_ids}))
+}
+
+fn paste_layers(s: &mut Session, p: &Value) -> Result<Value> {
+    if s.layer_clipboard.is_empty() {
+        return Err(EngineError::State("the layer clipboard is empty".into()));
+    }
+    let explicit_row = match opt_u64(p, "layer")? {
+        Some(id) => {
+            let pos = s.timeline().layers.iter().position(|l| l.id == LayerId(id)).ok_or_else(|| EngineError::State(format!("no layer with id {id}")))?;
+            Some(pos)
+        }
+        None => None,
+    };
+    let clip = s.layer_clipboard.clone();
+    let id_map = crate::transfer::bring(s, &clip.carried);
+    let mut remapped = anicraft_doc::library::fresh_ids(&anicraft_doc::Timeline { layers: clip.layers }, &mut || s.doc.alloc_id());
+
+    let tl = s.timeline();
+    let has_camera = tl.layers.first().is_some_and(|l| l.kind == LayerKind::Camera);
+    let mut insert_at = explicit_row.or_else(|| s.active_layer_index()).unwrap_or(0).min(tl.layers.len());
+    if has_camera {
+        insert_at = insert_at.max(1);
+    }
+    let mut used_names: std::collections::HashSet<String> = tl.layers.iter().map(|l| l.name.clone()).collect();
+    let mut pasted_ids = Vec::with_capacity(remapped.layers.len());
+    let mut out_ids = Vec::with_capacity(remapped.layers.len());
+    for l_arc in &mut remapped.layers {
+        let l = Arc::make_mut(l_arc);
+        if l.parent.is_none() {
+            l.parent = tl.container_at(insert_at, l.kind);
+        }
+        l.name = unique_pasted_layer_name(&mut used_names, &l.name);
+        for k_arc in &mut l.keyframes {
+            id_map.keyframe(Arc::make_mut(k_arc));
+        }
+        pasted_ids.push(l.id);
+        out_ids.push(l.id.0);
+    }
+
+    let tl = crate::editing::edited_mut(&mut s.doc, s.scene, &s.editing)?;
+    tl.layers.splice(insert_at..insert_at, remapped.layers);
+    tl.repair_masks();
+    if let Some(&first) = pasted_ids.first() {
+        s.layer = first;
+    }
+    s.layer_sel = pasted_ids;
+    s.selection.clear();
+    Ok(json!({"pasted": out_ids.len(), "layers": out_ids}))
+}
+
 #[cfg(test)]
 mod duplicate_tests {
     use super::*;
@@ -1469,5 +1659,84 @@ mod duplicate_tests {
         assert_eq!(s.timeline().layers[0].id, copy_id, "duplicate sits above original");
         s.undo().unwrap();
         assert_eq!(s.timeline().layers.len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod layer_clipboard_tests {
+    use super::*;
+
+    #[test]
+    fn copy_and_paste_folder_preserves_structure_and_fresh_ids() {
+        let mut s = Session::default();
+        let child_id = s.layer;
+        s.execute("layer.rename", &json!({"name": "BG"})).unwrap();
+        let copied_rect = s.execute("draw.rect", &json!({"x": 0, "y": 0, "w": 30, "h": 30}));
+        assert!(copied_rect.is_ok());
+        let child_el = s.timeline().layer(child_id).unwrap().keyframes[0].elements[0].id;
+        let sibling = LayerId(s.execute("layer.new", &json!({"name": "FG"})).unwrap()["layer"].as_u64().unwrap());
+        s.execute("layer.select", &json!({"layer": child_id.0})).unwrap();
+        s.execute("layer.select", &json!({"layer": sibling.0, "add": "toggle"})).unwrap();
+        let folder = s.execute("layer.new_folder", &json!({"name": "Props", "wrap": true})).unwrap();
+        let folder_id = LayerId(folder["layer"].as_u64().unwrap());
+
+        let copied = s.execute("layer.copy", &json!({"layer": folder_id.0})).unwrap();
+        assert_eq!(copied["copied"], 3);
+
+        let pasted = s.execute("layer.paste", &json!({})).unwrap();
+        assert_eq!(pasted["pasted"], 3);
+        assert_eq!(s.timeline().layers.len(), 6);
+        let new_folder = LayerId(pasted["layers"][0].as_u64().unwrap());
+        let new_child = LayerId(pasted["layers"][2].as_u64().unwrap());
+        assert_ne!(new_folder, folder_id);
+        assert_ne!(new_child, child_id);
+        assert_eq!(s.timeline().layer(new_folder).unwrap().name, "Props copy");
+        assert_eq!(s.timeline().layer(new_child).unwrap().parent, Some(new_folder));
+        let pasted_el = s.timeline().layer(new_child).unwrap().keyframes[0].elements[0].id;
+        assert_ne!(pasted_el, child_el);
+
+        s.undo().unwrap();
+        assert_eq!(s.timeline().layers.len(), 3);
+    }
+
+    #[test]
+    fn cut_and_paste_restores_layer_name_and_forbids_cutting_last_layer() {
+        let mut s = Session::default();
+        assert!(s.execute("layer.cut", &json!({})).is_err(), "cannot cut the only layer");
+        let second = LayerId(s.execute("layer.new", &json!({"name": "FG"})).unwrap()["layer"].as_u64().unwrap());
+        s.execute("draw.rect", &json!({"x": 5, "y": 5, "w": 20, "h": 20})).unwrap();
+        let cut = s.execute("layer.cut", &json!({"layer": second.0})).unwrap();
+        assert_eq!(cut["cut"], 1);
+        assert_eq!(s.timeline().layers.len(), 1);
+        let pasted = s.execute("layer.paste", &json!({})).unwrap();
+        assert_eq!(pasted["pasted"], 1);
+        let pasted_id = LayerId(pasted["layers"][0].as_u64().unwrap());
+        assert_eq!(s.timeline().layer(pasted_id).unwrap().name, "FG");
+        assert_eq!(s.timeline().layers.len(), 2);
+        s.undo().unwrap();
+        assert_eq!(s.timeline().layers.len(), 1);
+        s.undo().unwrap();
+        assert_eq!(s.timeline().layers.len(), 2);
+    }
+
+    #[test]
+    fn cross_document_layer_paste_brings_symbols_along() {
+        let mut src = Session::default();
+        src.execute("draw.rect", &json!({"x": 10, "y": 10, "w": 40, "h": 40})).unwrap();
+        src.execute("edit.select_all", &json!({})).unwrap();
+        src.execute("modify.convert_to_symbol", &json!({"name": "BoxSym"})).unwrap();
+        src.execute("layer.rename", &json!({"name": "Hero"})).unwrap();
+        src.execute("layer.copy", &json!({})).unwrap();
+
+        let mut dst = Session::default();
+        dst.take_shared(&mut src);
+        let pasted = dst.execute("layer.paste", &json!({})).unwrap();
+        assert_eq!(pasted["pasted"], 1);
+        assert_eq!(dst.doc.library.len(), 1);
+        assert_eq!(dst.doc.library[0].name, "BoxSym");
+        let pasted_id = LayerId(pasted["layers"][0].as_u64().unwrap());
+        let el = &dst.timeline().layer(pasted_id).unwrap().keyframes[0].elements[0];
+        let anicraft_doc::ElementKind::Symbol { symbol, .. } = el.kind else { panic!("expected symbol") };
+        assert_eq!(symbol, dst.doc.library[0].id);
     }
 }

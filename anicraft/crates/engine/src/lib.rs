@@ -112,6 +112,7 @@ pub use anicraft_svg as svg;
 /// Whether a path is an Animate document (`.fla`, `.xfl`, or an XFL folder) that `file.open`
 /// imports.
 pub use cmds_file::{Import, import_package, is_animate, is_image};
+pub use cmds_actions::{render_preview_html, scene_doc};
 pub use cmds_array::{ArrayEaseMode, ArrayEasing, ArrayPropertyStop, CLOSED_SWEEP_LIMIT, GridPropertyDistribution, GridStagger, GridStaggerAxis, MAX_ARRAY_INSTANCES, RadialDistribution, array_timeline_default_duration};
 pub use cmds_modify::{Item as SelectedItem, transform_origins};
 
@@ -466,6 +467,8 @@ pub struct Session {
     pub clipboard: cmds_modify::Clipboard,
     /// Copied frames (Copy Frames), separate from copied artwork.
     pub frame_clipboard: cmds_frames::FrameClipboard,
+    /// Copied layers (Copy/Cut Layers), separate from copied frames and artwork.
+    pub layer_clipboard: cmds_timeline::LayerClipboard,
     /// A copied ease (Copy Ease, ADR 0081), for Paste Ease.
     pub ease_clipboard: Option<anicraft_doc::Easing>,
     /// A command is editing a motion tween's target (auto-key, ADR 0016).
@@ -635,6 +638,7 @@ impl Session {
             dl_cache: RefCell::new(None),
             clipboard: cmds_modify::Clipboard::default(),
             frame_clipboard: cmds_frames::FrameClipboard::default(),
+            layer_clipboard: cmds_timeline::LayerClipboard::default(),
             layer_sel: Vec::new(),
             ease_clipboard: None,
             motion_edit: None,
@@ -767,6 +771,8 @@ impl Session {
         let rev = self.revision;
         let budget = self.history.budget_bytes;
         let clipboard = std::mem::take(&mut self.clipboard);
+        let frame_clipboard = std::mem::take(&mut self.frame_clipboard);
+        let layer_clipboard = std::mem::take(&mut self.layer_clipboard);
         let plugins = std::mem::take(&mut self.plugins);
         let recent = std::mem::take(&mut self.recent);
         let brushes = std::mem::take(&mut self.brushes);
@@ -780,6 +786,8 @@ impl Session {
         self.filter_clipboard = filter_clipboard;
         // The clipboard survives New/Open, so artwork can move between documents.
         self.clipboard = clipboard;
+        self.frame_clipboard = frame_clipboard;
+        self.layer_clipboard = layer_clipboard;
         self.plugins = plugins;
         self.style = style;
         self.revision = rev + 1;
@@ -807,6 +815,7 @@ impl Session {
         swap(&mut self.text_style, &mut from.text_style);
         swap(&mut self.clipboard, &mut from.clipboard);
         swap(&mut self.frame_clipboard, &mut from.frame_clipboard);
+        swap(&mut self.layer_clipboard, &mut from.layer_clipboard);
         swap(&mut self.ease_clipboard, &mut from.ease_clipboard);
         swap(&mut self.filter_clipboard, &mut from.filter_clipboard);
         swap(&mut self.plugins, &mut from.plugins);
@@ -1235,6 +1244,14 @@ impl Session {
         }
         let here: Vec<LayerId> = self.timeline().layers.iter().map(|l| l.id).filter(|id| self.layer_sel.contains(id)).collect();
         if here.contains(&self.layer) { here } else { vec![self.layer] }
+    }
+
+    pub fn can_copy_picked_layers(&self) -> bool {
+        cmds_timeline::can_copy_picked_layers(self)
+    }
+
+    pub fn can_cut_picked_layers(&self) -> bool {
+        cmds_timeline::can_cut_picked_layers(self)
     }
 
     /// The current scene evaluated at the playhead, cached per `(state, scene, frame)`.

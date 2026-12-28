@@ -478,6 +478,9 @@ pub(crate) fn enabled(app: &App, id: &str) -> bool {
         // Data bindings (ADR 0118): one instance and a table to bind; bindings to remove or bake.
         "data.bind" => crate::data_ui::can_bind(app),
         "data.unbind" | "data.bake" => crate::data_ui::has_bindings(app),
+        "layer.copy" => app.s.can_copy_picked_layers(),
+        "layer.cut" => app.s.can_cut_picked_layers(),
+        "layer.paste" => !app.s.layer_clipboard.is_empty(),
         "layer.delete" => app.s.timeline().layers.len() > 1,
         "scene.delete" => app.s.doc.scenes.len() > 1,
         // Ctrl+E opens the selected instance, or goes back to the document (ADR 0045).
@@ -496,7 +499,7 @@ pub(crate) fn enabled(app: &App, id: &str) -> bool {
             // With no frame selection it clears the keyframes at the playhead on every layer.
             None => app.s.timeline().layers.iter().any(|l| l.keyframe_starting_at(app.s.frame).is_some()),
         },
-        "timeline.paste_frames" => !app.s.frame_clipboard.is_empty(),
+        "timeline.paste_frames" | "timeline.paste_overwrite_frames" => !app.s.frame_clipboard.is_empty(),
         "tween.add_hint" => app.s.active_layer().and_then(|l| l.hint_tween_at(app.s.frame)).is_some(),
         "tween.clear_hints" => app.s.active_layer().and_then(|l| l.hint_tween_at(app.s.frame).and_then(|(i, _)| l.keyframes.get(i))).is_some_and(|k| !k.hints.is_empty()),
         // With no frame selection it removes the frame at the playhead on every layer.
@@ -756,6 +759,12 @@ pub(crate) fn menu_contents(app: &mut App, ui: &mut egui::Ui, top: &str, cmds: &
             if ui_item(ui, tr!("Preview Through Camera"), "", Some(app.camera_preview)) {
                 app.toggle_camera_preview();
             }
+            ui.add_enabled_ui(app.view.rotation.abs() > 1e-5, |ui| {
+                if ui_item(ui, tr!("Reset Stage Rotation"), app.keymap.primary("view.reset_rotation").unwrap_or("Ctrl+Shift+0"), None) {
+                    app.view.rotation = 0.0;
+                    app.status_ok(tr!("Reset stage rotation"));
+                }
+            });
             ui.menu_button(tr!("Stage Rendering"), |ui| {
                 for (mode, name, tip) in crate::prefs::RenderMode::ALL {
                     if ui_item(ui, crate::i18n::t(name), "", Some(app.prefs.render_mode == mode)) {

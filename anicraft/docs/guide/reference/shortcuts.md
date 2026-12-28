@@ -42,6 +42,8 @@ This page is generated from the editor's shortcut map, so it always matches the 
 | Eyedropper | I | I |
 | Camera | C | C |
 | Hand | H | H |
+| Rotate View | Shift+H | ⇧H |
+| Time Scrub | Shift+T | ⇧T |
 | Zoom | Z | Z |
 
 ## File
@@ -65,6 +67,7 @@ This page is generated from the editor's shortcut map, so it always matches the 
 | Timeline › Cut Frames | Ctrl+Alt+X | ⌥⌘X |
 | Timeline › Copy Frames | Ctrl+Alt+C | ⌥⌘C |
 | Timeline › Paste Frames | Ctrl+Alt+V | ⌥⌘V |
+| Timeline › Paste and Overwrite Frames | Ctrl+Alt+Shift+V | ⌥⇧⌘V |
 | Select All | Ctrl+A | ⌘A |
 | Deselect All | Ctrl+Shift+A | ⇧⌘A |
 | Clear | Delete, Backspace | ⌫, Backspace |
@@ -91,6 +94,7 @@ This page is generated from the editor's shortcut map, so it always matches the 
 | Guides › Snap to Guides | Ctrl+Shift+; | ⇧⌘; |
 | Guides › Edit Guides… | Ctrl+Alt+Shift+G | ⌥⇧⌘G |
 | Fit Stage in Window | Ctrl+2 | ⌘2 |
+| Reset Stage Rotation | Ctrl+Shift+0 | ⇧⌘0 |
 | Onion Skin On / Off | Alt+Shift+O | ⌥⇧O |
 | Select All Frames | Ctrl+Alt+A | ⌥⌘A |
 | Align to Stage On / Off | Ctrl+Alt+8 | ⌥⌘8 |
@@ -172,6 +176,8 @@ This page is generated from the editor's shortcut map, so it always matches the 
 | Previous Scene | Shift+PageUp | ⇧PageUp |
 | Next Scene | Shift+PageDown | ⇧PageDown |
 | Test Movie | Ctrl+Enter | ⌘↩ |
+| Test Scene | Ctrl+Alt+Enter | ⌥⌘↩ |
+| Test in a Browser | Ctrl+Shift+Enter | ⇧⌘↩ |
 
 ## Other
 

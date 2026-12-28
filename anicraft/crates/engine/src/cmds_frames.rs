@@ -25,6 +25,7 @@ pub fn specs() -> Vec<CommandSpec> {
         c("timeline.cut_frames", "Cut Frames", "Edit/Timeline", Some("Ctrl+Alt+X"), "{layer? | layers?: [..], frame?, count?}", true, cut_frames as crate::RunFn),
         c("timeline.copy_frames", "Copy Frames", "Edit/Timeline", Some("Ctrl+Alt+C"), "{layer? | layers?: [..], frame?, count?}", false, copy_frames),
         c("timeline.paste_frames", "Paste Frames", "Edit/Timeline", Some("Ctrl+Alt+V"), "{layer?, frame?} (top layer and first frame; default: active layer, playhead)", true, paste_frames),
+        c("timeline.paste_overwrite_frames", "Paste and Overwrite Frames", "Edit/Timeline", Some("Ctrl+Alt+Shift+V"), "{layer?, frame?} (replaces the frames in the range without shifting later frames; default: active layer, playhead)", true, paste_overwrite_frames),
     ]
 }
 
@@ -167,4 +168,118 @@ fn paste_frames(s: &mut Session, p: &Value) -> Result<Value> {
     }
     s.selection.clear();
     Ok(json!({"pasted": clip.count, "layers": pasted}))
+}
+
+fn paste_overwrite_frames(s: &mut Session, p: &Value) -> Result<Value> {
+    if s.frame_clipboard.is_empty() {
+        return Err(EngineError::State("the frame clipboard is empty".into()));
+    }
+    let (layer_id, frame) = target(s, p)?;
+    if frame.checked_add(s.frame_clipboard.count).is_none_or(|end| end > MAX_FRAME) {
+        return Err(EngineError::State(format!("pasting would pass frame {MAX_FRAME}")));
+    }
+    let mut row = {
+        let tl = s.timeline();
+        let wanted = layer_id.unwrap_or(s.layer);
+        tl.layers.iter().position(|l| l.id == wanted).ok_or_else(|| EngineError::State(format!("no layer with id {}", wanted.0)))?
+    };
+    let clip = s.frame_clipboard.clone();
+    let id_map = crate::transfer::bring(s, &clip.carried);
+    let end = frame + clip.count;
+    let mut pasted = Vec::new();
+    for slice in &clip.layers {
+        let mut elem_ids: HashMap<ElementId, ElementId> = HashMap::new();
+        let mut keys = Vec::with_capacity(slice.keys.len());
+        for orig in &slice.keys {
+            let mut k = (**orig).clone();
+            k.start = frame + orig.start;
+            for e in &mut k.elements {
+                let new_id = *elem_ids.entry(e.id).or_insert_with(|| ElementId(s.doc.alloc_id()));
+                Arc::make_mut(e).id = new_id;
+            }
+            if let Some(m) = &mut k.motion {
+                m.target = *elem_ids.entry(m.target).or_insert_with(|| ElementId(s.doc.alloc_id()));
+            }
+            id_map.keyframe(&mut k);
+            keys.push(Arc::new(k));
+        }
+        let have = s.timeline().layers.len();
+        if row >= have {
+            let id = LayerId(s.doc.alloc_id());
+            let mut l = Layer::new(id, slice.name.clone());
+            l.keyframes.clear();
+            crate::editing::edited_mut(&mut s.doc, s.scene, &s.editing)?.layers.push(Arc::new(l));
+        }
+        let Some(layer) = crate::editing::edited_mut(&mut s.doc, s.scene, &s.editing).ok().and_then(|tl| tl.layers.get_mut(row).map(Arc::make_mut)) else {
+            continue;
+        };
+        crate::cmds_camera::keys_fit(layer.kind, keys.iter().map(|k| &**k))?;
+        if layer.keyframe_index_at(frame).is_some_and(|i| layer.keyframes.get(i).is_some_and(|k| k.start < frame)) {
+            insert_keyframe_at(layer, frame, true)?;
+        }
+        if end < layer.end_frame()
+            && layer.keyframe_index_at(end).is_some_and(|i| layer.keyframes.get(i).is_some_and(|k| k.start < end))
+        {
+            insert_keyframe_at(layer, end, true)?;
+        }
+        layer.keyframes.retain(|k| !(k.start >= frame && k.start < end));
+        layer.keyframes.extend(keys);
+        layer.normalize();
+        pasted.push(layer.id.0);
+        row += 1;
+    }
+    s.selection.clear();
+    Ok(json!({"pasted": clip.count, "layers": pasted}))
+}
+
+#[cfg(test)]
+mod overwrite_tests {
+    use super::*;
+
+    #[test]
+    fn paste_overwrite_replaces_range_without_shifting_later_frames_and_undoes() {
+        let mut s = Session::default();
+        // Build a 10-frame layer: rect A at [0..6), rect B at [6..10).
+        s.execute("timeline.insert_frame", &json!({"frame": 0, "count": 9})).unwrap();
+        s.execute("draw.rect", &json!({"x": 0, "y": 0, "w": 20, "h": 20, "stroke": null})).unwrap();
+        s.execute("timeline.insert_blank_keyframe", &json!({"frame": 6})).unwrap();
+        s.set_frame(6);
+        s.execute("draw.rect", &json!({"x": 300, "y": 0, "w": 40, "h": 40, "stroke": null})).unwrap();
+
+        // Source layer with rect C at [0..3).
+        let src = LayerId(s.execute("layer.new", &json!({"name": "Src"})).unwrap()["layer"].as_u64().unwrap());
+        s.execute("timeline.insert_frame", &json!({"layer": src.0, "frame": 0, "count": 2})).unwrap();
+        s.set_frame(0);
+        s.execute("draw.rect", &json!({"x": 120, "y": 10, "w": 30, "h": 30, "stroke": null})).unwrap();
+        s.execute("timeline.copy_frames", &json!({"layer": src.0, "frame": 0, "count": 3})).unwrap();
+
+        // Overwrite [2..5) on bottom layer: total frames stay 10, frame 6 keyframe stays at frame 6.
+        let dst = s.timeline().layers[1].id;
+        let len_before = s.timeline().layer(dst).unwrap().end_frame();
+        assert_eq!(len_before, 10);
+        let out = s.execute("timeline.paste_overwrite_frames", &json!({"layer": dst.0, "frame": 2})).unwrap();
+        assert_eq!(out["pasted"], 3);
+        {
+            let l = s.timeline().layer(dst).unwrap();
+            assert_eq!(l.end_frame(), 10, "overwrite must not shift total frame count");
+            assert!(l.keyframe_starting_at(2).is_some(), "pasted keyframe starts at frame 2");
+            assert!(l.keyframe_starting_at(5).is_some(), "remainder of overwritten span split cleanly at frame 5");
+            assert!(l.keyframe_starting_at(6).is_some(), "later keyframe stayed at frame 6");
+            let mid_x = l.keyframe_at(3).unwrap().elements[0].bounds(&s.doc).min.x;
+            assert!((mid_x - 120.0).abs() < 1.0, "frame 3 has pasted rect at x=120, got {mid_x}");
+            let kept_x = l.keyframe_at(6).unwrap().elements[0].bounds(&s.doc).min.x;
+            assert!((kept_x - 300.0).abs() < 1.0, "frame 6 untouched at x=300, got {kept_x}");
+        }
+
+        s.undo().unwrap();
+        let restored = s.timeline().layer(dst).unwrap();
+        assert!(restored.keyframe_starting_at(2).is_none());
+        assert_eq!(restored.end_frame(), 10);
+    }
+
+    #[test]
+    fn paste_overwrite_fails_when_clipboard_empty() {
+        let mut s = Session::default();
+        assert!(s.execute("timeline.paste_overwrite_frames", &json!({})).is_err());
+    }
 }

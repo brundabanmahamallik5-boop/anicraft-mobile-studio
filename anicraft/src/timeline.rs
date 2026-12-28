@@ -1212,7 +1212,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 }
                 return;
             }
-            for id in ["layer.rename", "layer.new", "layer.duplicate", "layer.new_folder", "layer.delete", "modify.layers_to_symbol"] {
+            for id in ["layer.rename", "layer.new", "layer.duplicate", "layer.cut", "layer.copy", "layer.paste", "layer.new_folder", "layer.delete", "modify.layers_to_symbol"] {
                 menus::cmd_item(app, ui, id);
             }
             ui.separator();
@@ -1683,7 +1683,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 menus::cmd_item(app, ui, id);
             }
             ui.separator();
-            for id in ["timeline.cut_frames", "timeline.copy_frames", "timeline.paste_frames"] {
+            for id in ["timeline.cut_frames", "timeline.copy_frames", "timeline.paste_frames", "timeline.paste_overwrite_frames"] {
                 menus::cmd_item(app, ui, id);
             }
             for id in ["timeline.reverse_frames", "timeline.convert_to_frame_by_frame", crate::stagger_ui::COMMAND] {

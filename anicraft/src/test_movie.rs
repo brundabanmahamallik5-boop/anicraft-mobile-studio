@@ -136,6 +136,8 @@ pub struct TestMovie {
     /// Where the window of its own was last drawn (its outer top-left corner), when the system
     /// says.
     pub last_pos: Option<egui::Pos2>,
+    /// Scene index when opened via Control › Test Scene (`None`: whole movie).
+    pub scene: Option<usize>,
     /// The input-method context: its generation, and the focused field and purpose it was made for.
     ime: Ime,
 }
@@ -191,9 +193,21 @@ impl TestMovie {
 
 /// Opens Test Movie on a snapshot of the document (or restarts it from frame 1).
 pub fn open(app: &mut App) {
+    open_at(app, None);
+}
+
+/// Opens Test Scene on a snapshot isolated to `scene` (or restarts it from frame 1).
+pub fn open_scene(app: &mut App, scene: usize) {
+    open_at(app, Some(scene));
+}
+
+fn open_at(app: &mut App, scene: Option<usize>) {
     app.playing = false;
     app.sound.stop();
-    let doc = app.s.doc.clone();
+    let doc = match scene {
+        Some(i) => anicraft_engine::scene_doc(&app.s.doc, i).unwrap_or_else(|_| app.s.doc.clone()),
+        None => app.s.doc.clone(),
+    };
     let mut runner = ScriptRunner::new(&app.s.plugins);
     // Each run draws its own Math.random() numbers; the player itself stays deterministic.
     let seed = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
@@ -204,7 +218,7 @@ pub fn open(app: &mut App) {
     let old = app.test_movie.as_ref();
     let hit_areas = old.is_some_and(|t| t.hit_areas);
     let (placement, last_pos) = (old.and_then(|t| t.placement), old.and_then(|t| t.last_pos));
-    let mut tm = TestMovie { doc, movie, paused: false, acc: 0.0, texture: None, shown: None, pointer: None, down: false, name, ms: 0.0, voices: Vec::new(), audio: false, skipped, focus: true, shift: false, hit_areas, placement, last_pos, ime: Ime::default() };
+    let mut tm = TestMovie { doc, movie, paused: false, acc: 0.0, texture: None, shown: None, pointer: None, down: false, name, ms: 0.0, voices: Vec::new(), audio: false, skipped, focus: true, shift: false, hit_areas, placement, last_pos, scene, ime: Ime::default() };
     // Sound only when there is some, and never in screenshot runs or tests.
     if sound::has_sounds(&tm.doc) && app.shot.is_none() {
         tm.resume(&mut app.sound);
@@ -217,6 +231,7 @@ pub fn open(app: &mut App) {
 #[derive(Default)]
 struct Asked {
     restart: bool,
+    browser: bool,
     close: bool,
     /// Shortcuts with Ctrl (⌘) or Alt pressed in the window of its own: the app's commands.
     commands: Vec<&'static str>,
@@ -259,7 +274,12 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     if asked.close {
         close(app);
     } else if asked.restart {
-        open(app);
+        let scene = app.test_movie.as_ref().and_then(|t| t.scene);
+        open_at(app, scene);
+    }
+    if asked.browser {
+        let scene = app.test_movie.as_ref().and_then(|t| t.scene);
+        app.test_in_browser(scene);
     }
     // The app's shortcuts pressed over the movie, run in the editor's context (a command that
     // talks to "the window" means the editor's).
@@ -336,7 +356,17 @@ pub fn viewport_id() -> egui::ViewportId {
 }
 
 fn title(tm: &TestMovie) -> String {
-    tr!("Test Movie — {name}", name = tm.name.as_deref().unwrap_or(tr!("Untitled")))
+    let base = tm.name.as_deref().unwrap_or(tr!("Untitled"));
+    match tm.scene.and_then(|_| tm.doc.scenes.first()) {
+        Some(sc) => tr!("Test Scene ({scene}) — {name}", scene = sc.name, name = base),
+        None => tr!("Test Movie — {name}", name = base),
+    }
+}
+
+#[derive(Default)]
+struct BodyAsked {
+    restart: bool,
+    browser: bool,
 }
 
 /// Test Movie in a window of its own: an immediate viewport, drawn in the editor's frame with
@@ -373,7 +403,7 @@ fn own_window(app: &mut App, ctx: &egui::Context) -> Asked {
         if tm.focus {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
         }
-        asked.restart = if class == egui::ViewportClass::EmbeddedWindow {
+        let body_asked = if class == egui::ViewportClass::EmbeddedWindow {
             // egui's own stand-in, with no window system under it (tests): already in a window.
             crate::a11y::name_own_title_bar(ui, &title(tm));
             body(tm, plugins, out, ui, None)
@@ -381,6 +411,8 @@ fn own_window(app: &mut App, ctx: &egui::Context) -> Asked {
             let frame = egui::Frame::NONE.fill(T.panel).inner_margin(egui::Margin::same(10));
             egui::CentralPanel::default().frame(frame).show(ui, |ui| body(tm, plugins, out, ui, None)).inner
         };
+        asked.restart = body_asked.restart;
+        asked.browser = body_asked.browser;
         // Its keys: Esc and Ctrl+W (⌘W) close it, Ctrl+Q (⌘Q) quits, and the app's shortcuts
         // with Ctrl (⌘) or Alt still work (Restart is Ctrl+Enter); the rest are the movie's.
         let (close, quit, commands) = ui.input_mut(|i| {
@@ -402,7 +434,7 @@ fn inside(app: &mut App, ctx: &egui::Context, why: crate::platform::Inside) -> A
     let out = &mut app.sound;
     let Some(tm) = app.test_movie.as_mut() else { return Asked::default() };
     let mut shown = true;
-    let mut restart = false;
+    let mut body_asked = BodyAsked::default();
     let (sw, sh) = (tm.doc.stage.width as f32, tm.doc.stage.height as f32);
     let default_w = 760.0f32;
     let default_h = default_w * sh / sw.max(1.0) + 190.0;
@@ -416,19 +448,20 @@ fn inside(app: &mut App, ctx: &egui::Context, why: crate::platform::Inside) -> A
         .default_size([default_w, default_h])
         .default_pos(ctx.content_rect().center() - egui::vec2(default_w * 0.5 + 120.0, default_h * 0.5))
         .min_size([320.0, 260.0])
-        .show(ctx, |ui| restart = body(tm, plugins, out, ui, note));
+        .show(ctx, |ui| body_asked = body(tm, plugins, out, ui, note));
     crate::a11y::name_title_bar(&win, &title);
     // Esc closes it from anywhere in the editor, as it always has; Ctrl+W (⌘W) while the movie
     // has the keyboard.
     let esc = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) || (has_keys(ctx) && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::W)));
-    Asked { restart, close: !shown || esc, ..Default::default() }
+    Asked { restart: body_asked.restart, browser: body_asked.browser, close: !shown || esc, ..Default::default() }
 }
 
 /// The window's contents, wherever it is: the controls, the movie under the pointer and the
-/// keyboard, and the Output. Returns whether Restart was clicked.
-fn body(tm: &mut TestMovie, plugins: &anicraft_engine::plugins::Registry, out: &mut crate::sound::SoundOut, ui: &mut egui::Ui, note: Option<&str>) -> bool {
+/// keyboard, and the Output. Returns requested actions (Restart / Test in Browser).
+fn body(tm: &mut TestMovie, plugins: &anicraft_engine::plugins::Registry, out: &mut crate::sound::SoundOut, ui: &mut egui::Ui, note: Option<&str>) -> BodyAsked {
     let ctx = ui.ctx().clone();
     let mut restart = false;
+    let mut browser = false;
     let (sw, sh) = (tm.doc.stage.width as f32, tm.doc.stage.height as f32);
     // ---- controls ----
     ui.horizontal(|ui| {
@@ -465,6 +498,10 @@ fn body(tm: &mut TestMovie, plugins: &anicraft_engine::plugins::Registry, out: &
         }
         ui.add_space(8.0);
         ui.checkbox(&mut tm.hit_areas, tr!("Show hit areas")).on_hover_text(tr!("Draw where each button answers the pointer (its Hit frame) over the movie"));
+        ui.add_space(6.0);
+        if ui.button(tr!("Test in Browser")).on_hover_text(tr!("Open this preview in a browser tab (HTML5 Canvas)")).clicked() {
+            browser = true;
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             // i18n-exempt: numbers and units (data)
             ui.label(text(Type::Data, format!("{:.0} fps · {:.1} ms", tm.doc.stage.fps, tm.ms)).color(T.text_faint)).on_hover_text(tr!("Frame rate, and the time the last picture took to draw"));
@@ -664,7 +701,7 @@ fn body(tm: &mut TestMovie, plugins: &anicraft_engine::plugins::Registry, out: &
             }
         });
     });
-    restart
+    BodyAsked { restart, browser }
 }
 
 /// `--open testtext` (screenshots): a name typed into the name field and Enter pressed (the

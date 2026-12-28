@@ -3,14 +3,16 @@
 Use this guide to resume development seamlessly from another account or machine.
 
 ## 1. Live URLs & Cloud Setup
-- **GCP Project:** `astral-quanta-wtpdm` (Starter Tier, region `asia-south1` / Mumbai)
-- **Cloud Run Service:** `anicraft-studio` (current live revision: `anicraft-studio-00009-r89`, `Ready: True`)
-- **Live URL:** https://anicraft-studio-603351717931.asia-south1.run.app
-- **Tutorial Video:** https://anicraft-studio-603351717931.asia-south1.run.app/tutorial.mp4 (`358 KB`, `34.75s`, `1280×720` H.264 `yuv420p`)
-- **Earlier Prototype (separate):** https://toonstage-603351717931.asia-south1.run.app (`toonstage-00001-qxk`)
-- **Current Web Build Version:** `BUILD_VER = "6"` in `anicraft-web/public/index.html`
+- **GCP Project:** `handy-theorem-b3zd3` (Starter Tier, region `asia-east1`)
+- **Cloud Run Service:** `anicraft-studio` (current live revision: `anicraft-studio-00001-8pg`, `Ready: True`, public `--allow-unauthenticated`)
+- **Live URL:** https://anicraft-studio-ejzcuzuwxq-de.a.run.app (also https://anicraft-studio-495460871334.asia-east1.run.app)
+- **Tutorial Video:** https://anicraft-studio-ejzcuzuwxq-de.a.run.app/tutorial.mp4 (`358 KB`, `34.75s`, `1280×720` H.264 `yuv420p`)
+- **Earlier Deployments (separate projects):**
+  - `v6` (`astral-quanta-wtpdm`, `asia-south1`): https://anicraft-studio-603351717931.asia-south1.run.app (`anicraft-studio-00009-r89`)
+  - Prototype (`toonstage-00001-qxk`): https://toonstage-603351717931.asia-south1.run.app
+- **Current Web Build Version:** `BUILD_VER = "7"` in `anicraft-web/public/index.html`
 
-> **Important:** The user communicates in simple, friendly **Roman Hindi / Hinglish**. Be honest about feature scope (never claim all 49 missing + 58 partial Adobe Animate features can be built in one turn).
+> **Important:** The user communicates in simple, friendly **Roman Hindi / Hinglish**. Be honest about feature scope (never claim all 48 missing + 57 partial Adobe Animate features can be built in one turn). Keep the GitHub repo **PUBLIC** and Cloud Run deployments **unauthenticated/public** so the user can access from other accounts.
 
 ## 2. Upstream & License Attribution
 - Upstream: `https://github.com/storytold/anicraft` (`MIT OR Apache-2.0`), base commit `d58e096`.
@@ -34,31 +36,41 @@ Use this guide to resume development seamlessly from another account or machine.
 - **`P-050` Timeline Quick Controls** (`anicraft/src/timeline.rs`): `Ctr` (centre playhead), `Undo`, `Redo`, and `Presets` buttons (ASCII text labels to avoid fallback font glyph boxes).
 - **`P-054` 12-Shape Auto Lip-Sync** (`anicraft/crates/audio/src/analysis.rs`, `crates/engine/src/cmds_audio_keys.rs`, `src/audio_keys.rs`): `Viseme12` (`Neutral, Ah, D, Ee, F, L, M, Oh, R, S, Uh, WOo`).
 
-### Batch 2 Features (v6 — Current Live)
+### Batch 2 Features (v6)
 - **`P-021` Loop a Frame Range** (`anicraft/src/app.rs`, `anicraft/src/timeline.rs`): `Range` toggle + inline `1 – 12` `DragValue` inputs next to Loop icon, translucent blue highlight band on the Timeline ruler, right-click `Set Loop Start/End at Playhead` & `Clear Loop Range`. Honors range in both audio-clock and wall-clock playback.
 - **`P-021` Duplicate Layer** (`anicraft/crates/engine/src/cmds_timeline.rs`, `anicraft/src/timeline.rs`): Undoable `layer.duplicate` reusing `anicraft_doc::library::fresh_ids` (handles folders + children, strips external `rig_parent` refs). Wired into layer right-click menu and `Modify → Timeline → Duplicate Layer`.
 - **`P-050` File Info & Metadata** (`anicraft/crates/doc/src/lib.rs`, `crates/doc/src/sample.rs`, `crates/engine/src/history.rs`, `crates/engine/src/cmds_file.rs`, `src/file_info.rs`, `src/menus.rs`, `src/app.rs`): `Document.meta` (`title`, `author`, `description`, `tags`), undoable `doc.set_meta` command, `File → File Info…` dialog with editable metadata + live document stats.
 - **`P-036` JPEG Image Export** (`anicraft/crates/render/src/lib.rs`, `crates/engine/src/cmds_file.rs`, `crates/engine/src/access.rs`, `src/platform.rs`, `src/dialogs.rs`, `src/app.rs`): `Pixmap::encode_jpeg` (alpha blended over white, `craft_image_codecs` `Format::Jpeg`), `file.export_jpeg` (`quality: 1..=100`, default `90`), wired under `File → Export → Export Frame as JPEG…`.
 
+### Batch 3 Features (v7 — Current Live)
+- **`P-021` Copy / Cut / Paste Layers** (`anicraft/crates/engine/src/cmds_timeline.rs`, `crates/engine/src/lib.rs`, `crates/engine/src/cmds_plugin.rs`, `crates/engine/src/access.rs`, `src/menus.rs`, `src/timeline.rs`, `src/app.rs`): Undoable `layer.copy`, `layer.cut`, `layer.paste` preserving folders/masks, carrying/bringing library dependencies with fresh IDs, guarding `Camera` & minimum-1-drawable-layer cut, and auto-renaming collisions.
+- **`P-041` Paste and Overwrite Frames** (`anicraft/crates/engine/src/cmds_frames.rs`, `crates/engine/src/cmds_plugin.rs`, `src/menus.rs`, `src/timeline.rs`, `src/app.rs`): Undoable `timeline.paste_overwrite_frames` (`Ctrl+Alt+Shift+V`) splitting spans cleanly and overwriting `[frame, end)` without shifting later frames.
+- **`P-035` Test Scene / Test in a Browser** (`anicraft/crates/engine/src/cmds_actions.rs`, `crates/engine/src/lib.rs`, `src/web.rs`, `src/test_movie.rs`, `src/app.rs`): `control.test_scene` (`Ctrl+Alt+Enter`) isolating only the active scene, and `control.test_browser` (`Ctrl+Shift+Enter`) + `"Test in Browser"` button opening rendered HTML5 preview in a new browser tab via `open_html_tab` Blob URL.
+- **`P-029` Stage View Rotation & Time Scrub** (`anicraft/src/stage.rs`, `src/tool_flyouts.rs`, `src/panels.rs`, `src/menus.rs`, `src/app.rs`, `src/tabs.rs`, `src/keymap.rs`, `src/context_help.rs`, `src/icons.rs`, `assets/icons/anicraft-{rotate-view,time-scrub}.svg`, `ATTRIBUTION.md`): Interactive stage canvas rotation (`Shift+H`, `Shift` 15° snap, `Ctrl+Shift+0` / double-click / top-bar `{deg}°` reset, rotated tile meshes & overlays) + horizontal stage frame scrubbing (`Shift+T`, 8 px/frame + HUD pill).
+- **Guide & Test Fixes:** Blessed `anicraft/docs/guide/reference/{commands,shortcuts}.md`; added missing `use_12: false` in `anicraft/src/audio_keys.rs` test.
+
 ### Tests Verified
-- `cargo test -p anicraft-audio --lib` → 36 passed, 0 failed
-- `cargo test -p anicraft-engine --lib duplicate_tests` → 1 passed, 0 failed
-- `cargo test -p anicraft-engine --lib export_jpeg_and_set_meta_work` → 1 passed, 0 failed
-- Live browser checks: `0` console errors, `0` page errors.
+- `cargo clippy -p anicraft-engine -p anicraft --all-targets --no-deps -- -D warnings` → 0 errors, 0 warnings
+- `cargo check -p anicraft --target wasm32-unknown-unknown` → passed cleanly
+- `cargo test -p anicraft-engine -- --skip panic_hunt_every_command --skip analyse_reports_levels_and_mouths_without_changing_anything` → 1,208 passed, 0 failed (`access_tests`, `layer_clipboard_tests`, `overwrite_tests`, `test_scene_browser_tests`, integration crates)
+- `cargo test -p anicraft -- stage:: guidelines_tests::typography i18n::tests::every_key i18n::tests::status_lines icons:: test_movie:: tool_flyouts:: guide_reference context_help:: menus:: timeline:: architecture_tests --skip the_header_fits_at_the_default_window_size` → 172 passed, 0 failed, 2 ignored (`nav_tools_tests` included)
+- Cloud Run deployment `anicraft-studio-00001-8pg` (`asia-east1`) → `Ready: True`
 
 ## 4. Exact Rebuild & Deploy Commands
 
 ### Rebuild WebAssembly (from `anicraft/`)
-> Always **bump `BUILD_VER`** in `anicraft-web/public/index.html` after rebuilding `.wasm` (next version: `"7"`).
+> Always **bump `BUILD_VER`** in `anicraft-web/public/index.html` after rebuilding `.wasm` (next version: `"8"`).
+> Requires `wasm-bindgen-cli` matching `Cargo.lock` (`cargo install --version 0.2.129 --locked wasm-bindgen-cli`).
 > Skip `scripts/build-web.sh`'s trailing `anicraft-cli guide` step (can time out).
 
 ```bash
 cd anicraft
 cargo build -p anicraft --bin anicraft --target wasm32-unknown-unknown --profile web
-wasm-bindgen --target web --out-dir web --out-name anicraft --no-typescript target/wasm32-unknown-unknown/web/anicraft.wasm
+mkdir -p web && wasm-bindgen --target web --out-dir web --out-name anicraft --no-typescript target/wasm32-unknown-unknown/web/anicraft.wasm
 cp -f web/anicraft_bg.wasm web/anicraft.js ../anicraft-web/public/
 rm -rf ../anicraft-web/public/snippets && cp -r web/snippets ../anicraft-web/public/
 gzip -9 -c ../anicraft-web/public/anicraft_bg.wasm > ../anicraft-web/public/anicraft_bg.wasm.gz
+rm -rf web
 ```
 
 *(Note: `anicraft/src/main.rs` enforces `#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]` — never use `.unwrap()`, `.expect()`, or `panic!()` in `src/`. Also `tr!` is already in scope via `#[macro_use]`; do NOT write `use crate::tr;`.)*
@@ -67,19 +79,14 @@ gzip -9 -c ../anicraft-web/public/anicraft_bg.wasm > ../anicraft-web/public/anic
 ```bash
 cd anicraft-web
 CLOUDSDK_CORE_INTERACTIVE_UX_STYLE=OFF gcloud alpha run deploy anicraft-studio \
-  --project=astral-quanta-wtpdm \
+  --project=handy-theorem-b3zd3 --billing-project=handy-theorem-b3zd3 \
   --source . --no-build --base-image=nodejs22 --run-upload \
-  --region=asia-south1 --allow-unauthenticated \
+  --region=asia-east1 --allow-unauthenticated \
   --max=1 --no-cpu-boost --labels=managed-by=antigravity --quiet
 ```
 
 ## 5. Remaining Adobe Animate Parity Roadmap (from `anicraft/docs/parity.md`)
-- **Batch 3 (recommended next, fast wins):**
-  1. Copy / Cut / Paste Layers (`P-021`)
-  2. Paste and Overwrite Frames (`P-041`)
-  3. Test Scene / Test in a Browser (`P-035` — one-tap preview exported HTML Canvas in a new tab)
-  4. Stage View Rotation / Time Scrub (`P-029`)
-- **Larger future batches:**
+- **Batch 4+ candidates:**
   - Asset Warp mesh rigging / soft & hard bones (`P-042`)
   - Frame thumbnails in Timeline cells (`P-050`)
   - Gradient & bitmap strokes, ragged/stipple/hatched styles (`P-032`)

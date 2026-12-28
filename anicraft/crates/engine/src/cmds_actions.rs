@@ -18,6 +18,8 @@ pub fn specs() -> Vec<CommandSpec> {
     let c = |id, label, menu, shortcut, params, mutates, run| CommandSpec { id, label, menu, shortcut, params, mutates, run };
     vec![
         c("control.test_movie", "Test Movie", "Control", Some("Ctrl+Enter"), "{frames?: steps to play (default 10 s of frames, at most 10,000), events?: [{tick, type: move|down|up|click|leave, x, y} or {tick, type: key_down|key_up|key, key: code|letter|LEFT…}], seed?: Math.random()'s seed (default 0)} plays the movie with its actions and frame scripts from the first frame; returns the output, the sounds it started ({tick, sound, name, sync, gain}; buttons' as the pointer changes their state) and where it ended (the app opens the Test Movie window)", false, test_movie as crate::RunFn),
+        c("control.test_scene", "Test Scene", "Control", Some("Ctrl+Alt+Enter"), "{scene?: scene index (default: current scene), frames?: steps to play (default 10 s of frames, at most 10,000), events?: [{tick, type: move|down|up|click|leave, x, y} or {tick, type: key_down|key_up|key, key: code|letter|LEFT…}], seed?: Math.random()'s seed (default 0)} plays only that scene from its first frame (the app opens Test Movie on that scene)", false, test_scene),
+        c("control.test_browser", "Test in a Browser", "Control", Some("Ctrl+Shift+Enter"), "{scene?: scene index (default: the whole movie)} renders an HTML Canvas preview page and opens it in a browser tab", false, test_browser),
         c("actions.set", "Set Actions", "", None, "{actions: [{op: stop|play|goto_and_play|goto_and_stop|next_frame|prev_frame|next_scene|prev_scene|trace|set_property, target?, frame?, scene?, message?, property?, value?}] | plugin: id, entry?, symbol?: id (a movie clip's timeline), layer?, frame?} sets what the keyframe at the frame runs; or {element, event: click|press|release|over|out, actions} (or event: change on an input text field: what it does when the viewer changes its text, ADR 0107) sets an instance's event handler. An empty list clears it", true, set),
         c("actions.clear", "Clear Actions", "", None, "{symbol?, layer?, frame?} clears the keyframe's actions; {element, event?} clears an instance's handlers (one event, or all)", true, clear),
         c("actions.list", "List Actions", "", None, "{} every keyframe with actions or a frame script and every instance with event handlers, in every scene and symbol", false, list),
@@ -342,4 +344,82 @@ fn test_movie(s: &mut Session, p: &Value) -> Result<Value> {
         "script_runs": runner.runs,
         "script_fuel": runner.fuel_used,
     }))
+}
+
+/// Copies `doc` narrowed to a single scene (`scene`) while keeping the Library, stage and media.
+pub fn scene_doc(doc: &anicraft_doc::Document, scene: usize) -> std::result::Result<anicraft_doc::Document, String> {
+    let sc = doc.scenes.get(scene).cloned().ok_or_else(|| format!("no scene {scene}"))?;
+    let mut sub = doc.clone();
+    sub.scenes = vec![sc];
+    Ok(sub)
+}
+
+/// Exports the movie (or just `scene` when `Some`) as a self-contained interactive HTML Canvas page.
+pub fn render_preview_html(doc: &anicraft_doc::Document, title: &str, scene: Option<usize>) -> std::result::Result<(String, anicraft_render::html::HtmlStats), String> {
+    let sub = match scene {
+        Some(i) => scene_doc(doc, i)?,
+        None => doc.clone(),
+    };
+    let fonts = crate::embed::embedded_faces(&sub).faces;
+    let opts = anicraft_render::html::HtmlOptions { title: title.to_owned(), sound: true, fit: true, fonts };
+    let export = anicraft_render::html::to_html(&sub, &opts)?;
+    Ok((export.html, export.stats))
+}
+
+fn test_scene(s: &mut Session, p: &Value) -> Result<Value> {
+    let scene = match opt_u64(p, "scene")? {
+        Some(i) => i as usize,
+        None => s.scene,
+    };
+    let sc = s.doc.scenes.get(scene).cloned().ok_or_else(|| EngineError::State(format!("no scene {scene}")))?;
+    let saved = std::mem::replace(&mut s.doc.scenes, vec![sc]);
+    let res = test_movie(s, p);
+    s.doc.scenes = saved;
+    res
+}
+
+fn test_browser(s: &mut Session, p: &Value) -> Result<Value> {
+    let scene = opt_u64(p, "scene")?.map(|i| i as usize);
+    let title = s.path.as_ref().and_then(|q| q.file_stem()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "AniCraft Preview".to_owned());
+    let (html, stats) = render_preview_html(&s.doc, &title, scene).map_err(EngineError::State)?;
+    Ok(json!({
+        "timelines": stats.timelines,
+        "frames": stats.frames,
+        "images": stats.images,
+        "sounds": stats.sounds,
+        "html_bytes": html.len(),
+    }))
+}
+
+#[cfg(test)]
+mod test_scene_browser_tests {
+    use super::*;
+
+    #[test]
+    fn test_scene_isolates_selected_scene() {
+        let mut s = Session::default();
+        s.execute("actions.set", &json!({"frame": 0, "actions": [{"op": "trace", "message": "from-scene-1"}, {"op": "stop"}]})).unwrap();
+        let sc2 = s.execute("scene.new", &json!({"name": "Two"})).unwrap()["scene"].as_u64().unwrap() as usize;
+        assert_eq!(s.scene, sc2);
+        s.execute("actions.set", &json!({"frame": 0, "actions": [{"op": "trace", "message": "from-scene-2"}, {"op": "stop"}]})).unwrap();
+
+        let out = s.execute("control.test_scene", &json!({"frames": 5})).unwrap();
+        let lines: Vec<&str> = out["output"].as_array().unwrap().iter().filter_map(|o| o["line"].as_str()).collect();
+        assert!(lines.contains(&"from-scene-2"), "{lines:?}");
+        assert!(!lines.contains(&"from-scene-1"), "{lines:?}");
+        assert_eq!(s.doc.scenes.len(), 2, "original scenes restored");
+    }
+
+    #[test]
+    fn test_browser_exports_html_for_movie_or_scene() {
+        let mut s = Session::default();
+        s.execute("draw.rect", &json!({"x": 10, "y": 10, "w": 40, "h": 40})).unwrap();
+        s.execute("scene.new", &json!({"name": "Extra"})).unwrap();
+        let full = s.execute("control.test_browser", &json!({})).unwrap();
+        let single = s.execute("control.test_browser", &json!({"scene": 0})).unwrap();
+        assert!(full["html_bytes"].as_u64().unwrap() > 1000);
+        assert_eq!(full["timelines"], 2);
+        assert_eq!(single["timelines"], 1);
+        assert!(s.execute("control.test_browser", &json!({"scene": 99})).is_err());
+    }
 }

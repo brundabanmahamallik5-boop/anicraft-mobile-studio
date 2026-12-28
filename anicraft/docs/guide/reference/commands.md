@@ -1,6 +1,6 @@
 # Command reference
 
-Everything you can do in AniCraft is a command: the menus, the shortcuts, the command palette (**Ctrl+K**, macOS **⌘K**), `anicraft-cli` and AI assistants over MCP all run the same 437 commands, listed here by menu. The id is what scripts and [working headless](../working-headless.md) use; the parameters are what a command takes as JSON. Commands that change the document are one undo step each. Your own shortcuts (**Edit › Keyboard Shortcuts**) replace the defaults shown here; see the [shortcut reference](shortcuts.md).
+Everything you can do in AniCraft is a command: the menus, the shortcuts, the command palette (**Ctrl+K**, macOS **⌘K**), `anicraft-cli` and AI assistants over MCP all run the same 446 commands, listed here by menu. The id is what scripts and [working headless](../working-headless.md) use; the parameters are what a command takes as JSON. Commands that change the document are one undo step each. Your own shortcuts (**Edit › Keyboard Shortcuts**) replace the defaults shown here; see the [shortcut reference](shortcuts.md).
 
 This page is generated from the command registry, so it always matches the version of AniCraft it came with.
 
@@ -22,6 +22,8 @@ This page is generated from the command registry, so it always matches the versi
   Parameters: `{folder (the user templates folder), name, category? (default “My Templates”), confirm? (to replace a template of that name)} → {path, thumbnail}: the document as it is, kept as <folder>/<category>/<name>.anicraft with a picture of its first frame; the open document is unchanged`
 - **Export Frame as PNG…** `file.export_png` · File › Export
   Parameters: `{path, frame? (in the current scene), scale?, background? (default true: the stage colour; false: transparent)}`
+- **Export Frame as JPEG…** `file.export_jpeg` · File › Export
+  Parameters: `{path, frame? (in the current scene), scale?, quality? (1..=100, default 90)}`
 - **Import to Stage…** `file.import` · File › Import · **Ctrl+R** (macOS **⌘R**) · changes the document
   Parameters: `{path (.svg, .png, .jpg, .bmp, .webp, .gif, .psd; or a .wav, .ogg or .mp3 sound: onto a new layer at the playhead), x?, y? (top-left on the stage; default: centred), cx?, cy? (centred on that point instead), layer? (new (default) | active: a one-layer drawing goes into the active layer's keyframe at the playhead), match_stage?: false (SVG only: set the stage to the SVG size rounded up to whole pixels, and place it at the origin unless coordinates are given)}`
 - **Export Frame as SVG…** `file.export_svg` · File › Export
@@ -65,12 +67,20 @@ This page is generated from the command registry, so it always matches the versi
   Parameters: `{}`
 - **Redo** `edit.redo` · **Ctrl+Y** (macOS **⌘Y**)
   Parameters: `{}`
+- **Copy Layers** `layer.copy` · Edit › Timeline
+  Parameters: `{layer? | layers?: [ids]} (copies the selected layers, or a folder and its contents, with the library items they use)`
+- **Cut Layers** `layer.cut` · Edit › Timeline · changes the document
+  Parameters: `{layer? | layers?: [ids]} (copies the selected layers, or a folder and its contents, and deletes them)`
+- **Paste Layers** `layer.paste` · Edit › Timeline · changes the document
+  Parameters: `{layer?} (pastes copied layers above the target or active layer, keeping folder and mask structure)`
 - **Cut Frames** `timeline.cut_frames` · Edit › Timeline · **Ctrl+Alt+X** (macOS **⌥⌘X**) · changes the document
   Parameters: `{layer? | layers?: [..], frame?, count?}`
 - **Copy Frames** `timeline.copy_frames` · Edit › Timeline · **Ctrl+Alt+C** (macOS **⌥⌘C**)
   Parameters: `{layer? | layers?: [..], frame?, count?}`
 - **Paste Frames** `timeline.paste_frames` · Edit › Timeline · **Ctrl+Alt+V** (macOS **⌥⌘V**) · changes the document
   Parameters: `{layer?, frame?} (top layer and first frame; default: active layer, playhead)`
+- **Paste and Overwrite Frames** `timeline.paste_overwrite_frames` · Edit › Timeline · **Ctrl+Alt+Shift+V** (macOS **⌥⇧⌘V**) · changes the document
+  Parameters: `{layer?, frame?} (replaces the frames in the range without shifting later frames; default: active layer, playhead)`
 - **Select All** `edit.select_all` · **Ctrl+A** (macOS **⌘A**)
   Parameters: `{}`
 - **Deselect All** `edit.deselect` · **Ctrl+Shift+A** (macOS **⇧⌘A**)
@@ -166,6 +176,8 @@ This page is generated from the command registry, so it always matches the versi
   Parameters: `{} opens a distortion of the selected shapes and drawing objects on the active layer (ADR 0142): a frame round their bounds whose four corners move freely, at rest → {corners: [[x, y] × 4] (clockwise from the top-left), bounds: [x, y, w, h], shapes}. Then modify.distort_move reshapes them, and modify.envelope_close ends it. Symbols, text, groups and bitmaps can't be distorted: break them apart first`
 - **Stagger Frames…** `timeline.stagger_frames` · Modify › Timeline · changes the document
   Parameters: `{layers | layer?, frame?, count?, interval: signed frames from -100 to 100, hold_first?: bool, overwrite?: bool, stretch_tweens?: bool (Ripple only, default false), padding?: none | empty | held}`
+- **Duplicate Layer** `layer.duplicate` · Modify › Timeline · changes the document
+  Parameters: `{layer?} (duplicates the layer, or a folder and its contents, right above the original with fresh ids)`
 - **Delete Layer** `layer.delete` · Modify › Timeline · changes the document
   Parameters: `{layer? | layers?: [ids] (default: every layer selected in the layer list; a folder goes with its contents)}`
 - **Move Layer Up** `layer.move_up` · Modify › Timeline · changes the document
@@ -315,7 +327,7 @@ This page is generated from the command registry, so it always matches the versi
 - **Convert Audio to Keyframes…** `sound.to_keyframes` · Modify › Timeline · changes the document
   Parameters: `{property: scale|scale_x|scale_y|alpha|x|y|rotation|first_frame, min, max (the property's value in silence and at the loudest frame: scale % of the object's size, alpha %, x and y pixels from where it is, rotation degrees from how it is turned, first_frame a 0-based frame of the graphic symbol), layer? (the layer that gets the keys; default the active layer), element? (the object on it; default the selected one, or the only one), sound_layer?, sound_frame? (the sound's keyframe; default the sound at the playhead), threshold? (0–0.99 of the loudest frame: quieter is silence; default 0.05), smoothing? (0–24 frames either side; default 1), channel?: both|left|right, step? (a key every n frames, 1–240; default 1), output?: auto|keyframes|motion (motion writes the property's curve in the motion tween on the span; auto picks it when the span has one), from?, to? (frames; default the frames the sound is heard on)} → {keys, from, to, output, property, layer, element}`
 - **Auto Lip-Sync…** `sound.lip_sync` · Modify › Timeline · changes the document
-  Parameters: `{layer? (the layer with the mouth; default the active layer), element? (a graphic symbol instance of mouth poses on it; default the selected one, or the only one), mouths?: {rest, open, wide, round, closed} (each a 0-based frame of the symbol or a frame label in it; default by the symbol's frame labels, as the Lip-sync mouth chart template names them), sound_layer?, sound_frame? (the speech; default the sound at the playhead), threshold? (0–0.99 of the loudest frame: quieter is silence; default 0.08), hold? (fewest frames a mouth is held, 1–12; default 2), from?, to? (frames; default the frames the sound is heard on)} → {keys, from, to, layer, element, mouths, counts}`
+  Parameters: `{layer?, element?, mode?: 5|12 (default 5; 12 uses neutral, ah, d, ee, f, l, m, oh, r, s, uh, woo), mouths?: {..}, sound_layer?, sound_frame?, threshold?, hold?, from?, to?} → {keys, from, to, layer, element, mouths, counts}`
 
 ## Commands
 
@@ -350,6 +362,10 @@ This page is generated from the command registry, so it always matches the versi
   Parameters: `{}`
 - **Test Movie** `control.test_movie` · **Ctrl+Enter** (macOS **⌘↩**)
   Parameters: `{frames?: steps to play (default 10 s of frames, at most 10,000), events?: [{tick, type: move|down|up|click|leave, x, y} or {tick, type: key_down|key_up|key, key: code|letter|LEFT…}], seed?: Math.random()'s seed (default 0)} plays the movie with its actions and frame scripts from the first frame; returns the output, the sounds it started ({tick, sound, name, sync, gain}; buttons' as the pointer changes their state) and where it ended (the app opens the Test Movie window)`
+- **Test Scene** `control.test_scene` · **Ctrl+Alt+Enter** (macOS **⌥⌘↩**)
+  Parameters: `{scene?: scene index (default: current scene), frames?: steps to play (default 10 s of frames, at most 10,000), events?: [{tick, type: move|down|up|click|leave, x, y} or {tick, type: key_down|key_up|key, key: code|letter|LEFT…}], seed?: Math.random()'s seed (default 0)} plays only that scene from its first frame (the app opens Test Movie on that scene)`
+- **Test in a Browser** `control.test_browser` · **Ctrl+Shift+Enter** (macOS **⇧⌘↩**)
+  Parameters: `{scene?: scene index (default: the whole movie)} renders an HTML Canvas preview page and opens it in a browser tab`
 
 ## Not in a menu
 
@@ -361,6 +377,8 @@ These commands have no menu item: the panels, the stage and the timeline use the
   Parameters: `{folder, name, category?, confirm}: removes a user template and its picture (cannot be undone)`
 - **List Templates** `file.templates`
   Parameters: `{folder? (the user templates folder)} → {builtin: [{id, name, category, description, width, height, fps, frames}], user: [{name, category, path, thumbnail}]}`
+- **Set Document Metadata** `doc.set_meta` · changes the document
+  Parameters: `{title?, author?, description?, tags?}`
 - **Export with Plug-in…** `file.export_plugin`
   Parameters: `{format: an exporter plug-in's id (see file.export_formats), path, from?, to? (movie frames: every scene in order), options?: {…} (the plug-in's; missing ones take their defaults), confirm?}`
 - **Export Formats** `file.export_formats`
@@ -868,7 +886,7 @@ These commands have no menu item: the panels, the stage and the timeline use the
 - **Rename Sound** `sound.rename` · changes the document
   Parameters: `{sound, name}`
 - **Analyse Sound** `sound.analyse`
-  Parameters: `{what?: levels|visemes (default levels), sound_layer?, sound_frame?, from?, to?, threshold?, smoothing?, channel? (levels), hold? (visemes)} → {sound, name, layer, keyframe, from, to, fps, levels (each frame's loudness, 0–1 of the loudest) and values (gated and smoothed), or visemes (rest|open|wide|round|closed per frame)}`
+  Parameters: `{what?: levels|visemes|visemes12 (default levels), sound_layer?, sound_frame?, from?, to?, threshold?, smoothing?, channel? (levels), hold? (visemes)} → {sound, name, layer, keyframe, from, to, fps, levels/values or visemes/visemes12}`
 - **Video Information** `file.video_info`
   Parameters: `{path, step?, max_edge?, start?, length?, max_frames?, ffmpeg?} what importing the video with these settings would take, before anything is decoded → {width, height, seconds, fps, audio, plan: {frames, width, height, limit, truncated, memory (bytes of decoded pixels)}}`
 - **Reference Video** `layer.set_video` · changes the document

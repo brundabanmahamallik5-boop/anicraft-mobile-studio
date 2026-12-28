@@ -34,7 +34,7 @@ pub(crate) const SLOTS: &[Slot] = {
         Slot { id: "warp", tools: &[Warp] },
         Slot { id: "rigging", tools: &[Bone, Bind] },
         Slot { id: "camera", tools: &[Camera] },
-        Slot { id: "navigation", tools: &[Hand] },
+        Slot { id: "navigation", tools: &[Hand, RotateView, TimeScrub] },
         Slot { id: "zoom", tools: &[Zoom] },
     ]
 };
@@ -335,6 +335,10 @@ pub(crate) fn button(app: &mut App, ui: &mut egui::Ui, slot: &Slot, area: Rect, 
         if r.double_clicked() {
             match tool {
                 Tool::Hand => app.view.fit = true,
+                Tool::RotateView => {
+                    app.view.rotation = 0.0;
+                    app.status_ok(tr!("Reset stage rotation"));
+                }
                 Tool::Eraser => crate::erasertool::erase_everything(app),
                 _ => {}
             }

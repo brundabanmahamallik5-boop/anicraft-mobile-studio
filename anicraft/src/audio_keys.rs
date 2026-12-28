@@ -954,7 +954,7 @@ mod tests {
 
     #[test]
     fn values_out_of_range_are_brought_into_it() {
-        let d = Dialog { kind: Kind::Keys, sound: (1, 0), layer: 2, element: Some(3), set: Settings { property: KeyProperty::Alpha, min: -40.0, max: 900.0, threshold: 4.0, smoothing: 99, channel: Channel::Left, step: 0, lip_threshold: 9.0, hold: 0 }, motion: true, mouths: None, preview: true, applied: None, answer: None, error: None, frame: 0, graph: None };
+        let d = Dialog { kind: Kind::Keys, sound: (1, 0), layer: 2, element: Some(3), set: Settings { property: KeyProperty::Alpha, min: -40.0, max: 900.0, threshold: 4.0, smoothing: 99, channel: Channel::Left, step: 0, lip_threshold: 9.0, hold: 0 }, motion: true, mouths: None, use_12: false, preview: true, applied: None, answer: None, error: None, frame: 0, graph: None };
         assert_eq!(params(&d), json!({"sound_layer": 1, "sound_frame": 0, "layer": 2, "element": 3, "property": "alpha", "min": 0.0f32, "max": 100.0f32, "threshold": 0.99f32, "smoothing": 24, "channel": "left", "step": 1, "output": "motion"}));
         let d = Dialog { kind: Kind::Lips, mouths: Some([0, 1, 2, 3, 4]), element: None, ..d };
         assert_eq!(params(&d), json!({"sound_layer": 1, "sound_frame": 0, "layer": 2, "threshold": 0.99f32, "hold": 1, "mouths": {"rest": 0, "open": 1, "wide": 2, "round": 3, "closed": 4}}));

@@ -385,9 +385,13 @@ pub const NOT_FILES: &[&str] = &[
     // "Library folder" is the document Library, not a place on disk.
     "array.create",
     "find.goto",
+    "layer.copy",
+    "layer.cut",
     "layer.delete",
+    "layer.duplicate",
     "layer.move",
     "layer.new_folder",
+    "layer.paste",
     "layer.set_opacity",
     "modify.break_apart_to_layers",
     "modify.layers_to_symbol",

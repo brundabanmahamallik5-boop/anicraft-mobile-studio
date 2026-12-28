@@ -38,6 +38,8 @@ pub enum Icon {
     Ink,
     Hand,
     Zoom,
+    RotateView,
+    TimeScrub,
     First,
     Last,
     Prev,
@@ -110,7 +112,7 @@ pub enum Icon {
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Icon; 92] = [
+    pub const ALL: [Icon; 94] = [
         Icon::PanelFramePicker,
         Icon::Lasso,
         Icon::PolygonLasso,
@@ -189,6 +191,8 @@ impl Icon {
         Icon::Ink,
         Icon::Hand,
         Icon::Zoom,
+        Icon::RotateView,
+        Icon::TimeScrub,
         Icon::First,
         Icon::Last,
         Icon::Prev,
@@ -257,6 +261,8 @@ impl Icon {
             Icon::Ink => ("droplet", false),
             Icon::Hand => ("hand", false),
             Icon::Zoom => ("zoom-in", false),
+            Icon::RotateView => ("anicraft-rotate-view", false),
+            Icon::TimeScrub => ("anicraft-time-scrub", false),
             Icon::First => ("chevrons-left", false),
             Icon::Last => ("chevrons-right", false),
             Icon::Prev => ("chevron-right", true),
@@ -430,6 +436,8 @@ static FILES: &[(&str, &str)] = &[
     ("anicraft-active-layer", include_str!("../assets/icons/anicraft-active-layer.svg")),
     ("anicraft-warp", include_str!("../assets/icons/anicraft-warp.svg")),
     ("anicraft-edit-multiple", include_str!("../assets/icons/anicraft-edit-multiple.svg")),
+    ("anicraft-rotate-view", include_str!("../assets/icons/anicraft-rotate-view.svg")),
+    ("anicraft-time-scrub", include_str!("../assets/icons/anicraft-time-scrub.svg")),
     ("folder", include_str!("../assets/icons/folder.svg")),
     ("folder-open", include_str!("../assets/icons/folder-open.svg")),
     ("plus", include_str!("../assets/icons/plus.svg")),

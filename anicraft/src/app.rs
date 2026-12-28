@@ -41,6 +41,8 @@ pub enum Tool {
     Eyedropper,
     Camera,
     Hand,
+    RotateView,
+    TimeScrub,
     Zoom,
 }
 
@@ -81,7 +83,7 @@ impl Tool {
         matches!(self, Tool::Rect | Tool::Oval | Tool::RectPrimitive | Tool::OvalPrimitive)
     }
 
-    pub const ALL: [Tool; 27] = [Tool::Select, Tool::Subselect, Tool::Lasso, Tool::Transform, Tool::Warp, Tool::GradientTransform, Tool::Width, Tool::Bone, Tool::Bind, Tool::Pen, Tool::Text, Tool::Pencil, Tool::Brush, Tool::PaintBrush, Tool::Eraser, Tool::Rect, Tool::Oval, Tool::RectPrimitive, Tool::OvalPrimitive, Tool::Star, Tool::Line, Tool::PaintBucket, Tool::InkBottle, Tool::Eyedropper, Tool::Camera, Tool::Hand, Tool::Zoom];
+    pub const ALL: [Tool; 29] = [Tool::Select, Tool::Subselect, Tool::Lasso, Tool::Transform, Tool::Warp, Tool::GradientTransform, Tool::Width, Tool::Bone, Tool::Bind, Tool::Pen, Tool::Text, Tool::Pencil, Tool::Brush, Tool::PaintBrush, Tool::Eraser, Tool::Rect, Tool::Oval, Tool::RectPrimitive, Tool::OvalPrimitive, Tool::Star, Tool::Line, Tool::PaintBucket, Tool::InkBottle, Tool::Eyedropper, Tool::Camera, Tool::Hand, Tool::RotateView, Tool::TimeScrub, Tool::Zoom];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -111,6 +113,8 @@ impl Tool {
             Tool::Eyedropper => tr_noop!("Eyedropper"),
             Tool::Camera => tr_noop!("Camera"),
             Tool::Hand => tr_noop!("Hand"),
+            Tool::RotateView => tr_noop!("Rotate View"),
+            Tool::TimeScrub => tr_noop!("Time Scrub"),
             Tool::Zoom => tr_noop!("Zoom"),
         }
     }
@@ -142,6 +146,8 @@ impl Tool {
             Tool::Eyedropper => Some("I"),
             Tool::Camera => Some("C"),
             Tool::Hand => Some("H"),
+            Tool::RotateView => Some("Shift+H"),
+            Tool::TimeScrub => Some("Shift+T"),
             Tool::Zoom => Some("Z"),
         }
     }
@@ -174,6 +180,8 @@ impl Tool {
             Tool::Eyedropper => tr_noop!("Click a fill to pick its colour, gradient or bitmap (then pour it with the Paint Bucket), or a line to pick its colour, width and profile (then apply it with the Ink Bottle). With shapes selected, the picked style goes onto them. Shift-click picks into the other swatch only."),
             Tool::Camera => tr_noop!("Drag on the stage to pan the camera, drag the round handle to turn it, and use the wheel to zoom (each drag is one undo step). Picking the tool adds a camera if the scene has none."),
             Tool::Hand => tr_noop!("Drag to pan the stage. Space works with any tool."),
+            Tool::RotateView => tr_noop!("Drag to rotate the stage view. Hold Shift to snap to 15°; double-click the tool to reset."),
+            Tool::TimeScrub => tr_noop!("Drag horizontally on the stage to scrub through frames."),
             Tool::Zoom => tr_noop!("Click to zoom in, Alt-click to zoom out. Ctrl+wheel zooms anywhere."),
         }
     }
@@ -211,6 +219,8 @@ pub struct StageView {
     /// The effective display scale at which this document’s zoom and pan were measured.
     pub pixels_per_point: Option<f32>,
     pub pan: egui::Vec2,
+    /// Stage view rotation around the stage centre, in radians (`0.0` = unrotated).
+    pub rotation: f32,
     pub fit: bool,
     /// The canvas size and zoom of the last fit: while the view is still as fitted, it fits
     /// again when the canvas changes size (window resized, panels or interface scale changed).
@@ -336,6 +346,8 @@ pub enum Drag {
     /// ruler or off the stage, where letting go deletes it.
     Guide { index: usize, off: bool },
     Pan,
+    RotateView { start_angle: f32, start_rot: f32 },
+    TimeScrub { start_x: f32, start_frame: u32, last_frame: u32 },
 }
 
 /// What a free-transform drag does.
@@ -821,6 +833,7 @@ pub const RELEASE_STAGE: &str = tr_noop!("early alpha");
 /// View-state keys, as Animate users know them: `(keys, action)`.
 pub const VIEW_SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+2", "view.fit"),
+    ("Ctrl+Shift+0", "view.reset_rotation"),
     ("Alt+Shift+O", "view.onion"),
     ("Ctrl+Alt+A", "view.select_all_frames"),
     ("Ctrl+Alt+8", "view.align_to_stage"),
@@ -931,7 +944,7 @@ impl App {
             s: session,
             tool: Tool::Select,
             tool_flyout: Default::default(),
-            view: StageView { zoom: 1.0, pixels_per_point: None, pan: egui::Vec2::ZERO, fit: true, fitted: None, clip_to_stage: false },
+            view: StageView { zoom: 1.0, pixels_per_point: None, pan: egui::Vec2::ZERO, rotation: 0.0, fit: true, fitted: None, clip_to_stage: false },
             stage_cache: stage::Cache::default(),
             drag: Drag::None,
             move_ghost: None,
@@ -4173,6 +4186,18 @@ impl App {
             "edit.undo" => self.status_ok(tr!("Undid {action}", action = crate::i18n::t_dyn(v["undone"].as_str().unwrap_or("")))),
             "edit.redo" => self.status_ok(tr!("Redid {action}", action = crate::i18n::t_dyn(v["redone"].as_str().unwrap_or("")))),
             "edit.delete" => self.status_ok(trn!("Deleted {n} element — {undo} to undo", "Deleted {n} elements — {undo} to undo", selected, undo = self.undo_key())),
+            "layer.copy" => {
+                let n = v["copied"].as_u64().unwrap_or(1);
+                self.status_ok(trn!("Copied {n} layer", "Copied {n} layers", n));
+            }
+            "layer.cut" => {
+                let n = v["cut"].as_u64().unwrap_or(1);
+                self.status_ok(trn!("Cut {n} layer — {undo} to undo", "Cut {n} layers — {undo} to undo", n, undo = self.undo_key()));
+            }
+            "layer.paste" => {
+                let n = v["pasted"].as_u64().unwrap_or(1);
+                self.status_ok(trn!("Pasted {n} layer — {undo} to undo", "Pasted {n} layers — {undo} to undo", n, undo = self.undo_key()));
+            }
             "layer.delete" => match v["deleted_layers"].as_array().map(Vec::len) {
                 Some(n) => self.status_ok(trn!("Deleted {n} layer — {undo} to undo", "Deleted {n} layers — {undo} to undo", n, undo = self.undo_key())),
                 None => self.status_ok(tr!("Deleted layer — {undo} to undo", undo = self.undo_key())),
@@ -4205,7 +4230,7 @@ impl App {
                 let n = v["cleared"].as_u64().unwrap_or(1);
                 self.status_ok(if n == 1 { tr!("Cleared keyframe — {undo} to undo", undo = self.undo_key()).to_string() } else { trn!("Cleared {n} keyframe — {undo} to undo", "Cleared {n} keyframes — {undo} to undo", n, undo = self.undo_key()) });
             }
-            "timeline.copy_frames" | "timeline.cut_frames" | "timeline.paste_frames" => {
+            "timeline.copy_frames" | "timeline.cut_frames" | "timeline.paste_frames" | "timeline.paste_overwrite_frames" => {
                 let n = v["copied"].as_u64().or_else(|| v["cut"].as_u64()).or_else(|| v["pasted"].as_u64()).unwrap_or(0);
                 self.status_ok(match id {
                     "timeline.copy_frames" => trn!("Copied {n} frame", "Copied {n} frames", n),
@@ -4264,6 +4289,10 @@ impl App {
                 let n = v["removed"].as_u64().unwrap_or(1);
                 self.status_ok(if n == 1 { tr!("Removed frame — {undo} to undo", undo = self.undo_key()).to_string() } else { trn!("Removed {n} frame — {undo} to undo", "Removed {n} frames — {undo} to undo", n, undo = self.undo_key()) });
             }
+            "control.test_browser" => {
+                let kb = (v["html_bytes"].as_u64().unwrap_or(0) + 512) / 1024;
+                self.status_ok(tr!("Prepared browser preview ({kb} KB)", kb = kb));
+            }
             _ => {}
         }
     }
@@ -4298,7 +4327,7 @@ impl App {
         if crate::onion::editing(self) && crate::onion::invoke(self, id) {
             return;
         }
-        if id == "timeline.paste_frames"
+        if matches!(id, "timeline.paste_frames" | "timeline.paste_overwrite_frames")
             && let Some(p) = timeline::paste_params(self)
         {
             self.request(id, p);
@@ -4351,6 +4380,14 @@ impl App {
             // Control › Test Movie: the player in its own window (headless, the command plays
             // the movie and reports).
             crate::test_movie::open(self);
+            return;
+        }
+        if id == "control.test_scene" {
+            crate::test_movie::open_scene(self, self.s.scene);
+            return;
+        }
+        if id == "control.test_browser" {
+            self.test_in_browser(None);
             return;
         }
         if id == "plugin.list" {
@@ -4992,6 +5029,10 @@ impl App {
             match id {
                 // View-state keys (Animate's), handled here rather than in the engine.
                 "view.fit" => self.view.fit = true,
+                "view.reset_rotation" => {
+                    self.view.rotation = 0.0;
+                    self.status_ok(tr!("Reset stage rotation"));
+                }
                 "view.onion" => crate::onion::toggle_ghosts(self),
                 "view.align_to_stage" => {
                     self.align_to_stage = !self.align_to_stage;
@@ -5343,6 +5384,51 @@ pub(crate) fn open_in_system(path: &std::path::Path) -> Result<(), String> {
         c
     };
     cmd.spawn().map(|_| ()).map_err(|e| tr!("could not open {path}: {e}", path = path.display(), e = e))
+}
+
+/// Renders an interactive HTML Canvas preview and opens it in a browser tab (or system browser).
+impl App {
+    pub(crate) fn test_in_browser(&mut self, scene: Option<usize>) {
+        let title = self
+            .s
+            .path
+            .as_ref()
+            .and_then(|p| p.file_stem())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| tr!("AniCraft Preview").to_owned());
+        let (html, _) = match anicraft_engine::render_preview_html(&self.s.doc, &title, scene) {
+            Ok(out) => out,
+            Err(e) => {
+                self.status_err(tr!("Could not prepare browser preview: {why}", why = e));
+                return;
+            }
+        };
+        let kb = (html.len() + 512) / 1024;
+        if cfg!(test) || self.shot.is_some() {
+            self.status_ok(tr!("Prepared browser preview ({kb} KB)", kb = kb));
+            return;
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            match crate::web::open_html_tab(&html) {
+                Ok(()) => self.status_ok(tr!("Opened preview in a new browser tab ({kb} KB)", kb = kb)),
+                Err(e) => self.status_err(e),
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let tag = scene.map_or_else(|| "movie".to_owned(), |i| format!("scene-{}", i + 1));
+            let path = std::env::temp_dir().join(format!("anicraft-preview-{tag}-{}.html", std::process::id()));
+            if let Err(e) = std::fs::write(&path, html.as_bytes()) {
+                self.status_err(tr!("Could not write preview: {why}", why = e));
+                return;
+            }
+            match open_in_system(&path) {
+                Ok(()) => self.status_ok(tr!("Opened preview in browser ({kb} KB)", kb = kb)),
+                Err(e) => self.status_err(e),
+            }
+        }
+    }
 }
 
 /// The native Wayland tablet reader gives the pen pointer input over the main window's surface

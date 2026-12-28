@@ -559,3 +559,33 @@ pub fn open_page(url: &str) -> Result<(), String> {
     let window = web_sys::window().ok_or_else(|| tr!("this page has no window").to_string())?;
     window.open_with_url_and_target(url, "_blank").map(|_| ()).map_err(|_| tr!("the browser didn't open {url}", url = url).to_string())
 }
+
+/// Opens a self-contained HTML preview in a new browser tab using a `text/html` Blob URL.
+pub fn open_html_tab(html: &str) -> Result<(), String> {
+    let window = web_sys::window().ok_or_else(|| tr!("this page has no window").to_string())?;
+    let parts = js_sys::Array::of1(&JsValue::from_str(html));
+    let opts = web_sys::BlobPropertyBag::new();
+    opts.set_type("text/html;charset=utf-8");
+    let blob = web_sys::Blob::new_with_str_sequence_and_options(&parts, &opts).map_err(|_| tr!("could not prepare the browser preview").to_string())?;
+    let url = web_sys::Url::create_object_url_with_blob(&blob).map_err(|_| tr!("could not create the preview URL").to_string())?;
+    if let Ok(Some(_)) = window.open_with_url_and_target(&url, "_blank") {
+        return Ok(());
+    }
+    if let Some(doc) = window.document()
+        && let Ok(el) = doc.create_element("a")
+        && let Ok(a) = el.dyn_into::<web_sys::HtmlAnchorElement>()
+    {
+        a.set_href(&url);
+        a.set_target("_blank");
+        // i18n-exempt: HTML link rel attribute
+        a.set_rel("noopener noreferrer");
+        a.style().set_property("display", "none").ok();
+        if let Some(body) = doc.body() {
+            let _ = body.append_child(&a);
+            a.click();
+            a.remove();
+            return Ok(());
+        }
+    }
+    Err(tr!("the browser blocked opening the preview tab — allow pop-ups and try again").to_string())
+}

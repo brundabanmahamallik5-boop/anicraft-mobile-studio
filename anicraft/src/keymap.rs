@@ -72,6 +72,8 @@ pub fn tool_id(t: Tool) -> &'static str {
         Tool::Bind => "tool.bind",
         Tool::Warp => "tool.warp",
         Tool::Hand => "tool.hand",
+        Tool::RotateView => "tool.rotate_view",
+        Tool::TimeScrub => "tool.time_scrub",
         Tool::Zoom => "tool.zoom",
     }
 }
@@ -83,6 +85,7 @@ pub fn tool_for(id: &str) -> Option<Tool> {
 fn view_label(id: &str) -> &'static str {
     match id {
         "view.fit" => tr_noop!("Fit Stage in Window"),
+        "view.reset_rotation" => tr_noop!("Reset Stage Rotation"),
         "view.onion" => tr_noop!("Onion Skin On / Off"),
         "view.select_all_frames" => tr_noop!("Select All Frames"),
         "view.align_to_stage" => tr_noop!("Align to Stage On / Off"),

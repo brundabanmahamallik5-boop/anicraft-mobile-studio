@@ -490,11 +490,26 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 
     let st_zoom = app.view.zoom;
+    let rot = app.view.rotation;
+    let rotated = rot.abs() > 1e-5;
     // Snap the stage origin to whole device pixels: tile edges then land exactly on screen
     // pixels, so texture filtering can't show seams between tiles.
     let raw = canvas.center() + app.view.pan - size * st_zoom * 0.5;
     let st_origin = pos2((raw.x * ppp).round() / ppp, (raw.y * ppp).round() / ppp);
-    let st_screen = |p: Vec2| pos2(st_origin.x + p.x * st_zoom, st_origin.y + p.y * st_zoom);
+    let st_pivot = st_origin + size * st_zoom * 0.5;
+    let (sin_r, cos_r) = if rotated { rot.sin_cos() } else { (0.0, 1.0) };
+    let spin = |q: Pos2| -> Pos2 {
+        let d = q - st_pivot;
+        st_pivot + vec2(d.x * cos_r - d.y * sin_r, d.x * sin_r + d.y * cos_r)
+    };
+    let unspin = |q: Pos2| -> Pos2 {
+        let d = q - st_pivot;
+        st_pivot + vec2(d.x * cos_r + d.y * sin_r, -d.x * sin_r + d.y * cos_r)
+    };
+    let st_screen = |p: Vec2| {
+        let q = pos2(st_origin.x + p.x * st_zoom, st_origin.y + p.y * st_zoom);
+        if rotated { spin(q) } else { q }
+    };
     let stage_rect = Rect::from_min_size(st_origin, size * st_zoom);
     // Rulers, grid and guides are the stage's, in stage pixels (ADR 0076).
     let geo = crate::rulers::Geo { canvas, origin: st_origin, zoom: st_zoom };
@@ -505,8 +520,25 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         Some(v) => (st_origin + vec2(v.origin.x, v.origin.y) * st_zoom, st_zoom * v.scale),
         None => (st_origin, st_zoom),
     };
-    let to_screen = |p: Vec2| pos2(origin.x + p.x * zoom, origin.y + p.y * zoom);
-    let to_stage = |p: Pos2| pos2((p.x - origin.x) / zoom, (p.y - origin.y) / zoom);
+    let to_screen = |p: Vec2| {
+        let q = pos2(origin.x + p.x * zoom, origin.y + p.y * zoom);
+        if rotated { spin(q) } else { q }
+    };
+    let to_stage = |p: Pos2| {
+        let q = if rotated { unspin(p) } else { p };
+        pos2((q.x - origin.x) / zoom, (q.y - origin.y) / zoom)
+    };
+    let to_screen_aff = {
+        let flat = Affine::translate(origin.x, origin.y).mul(&Affine::scale(zoom, zoom));
+        if rotated {
+            Affine::translate(st_pivot.x, st_pivot.y)
+                .mul(&Affine::rotate(rot))
+                .mul(&Affine::translate(-st_pivot.x, -st_pivot.y))
+                .mul(&flat)
+        } else {
+            flat
+        }
+    };
     let painter = ui.painter_at(canvas);
     // View > Preview Through Camera: the stage shows the movie's picture (ADR 0027). The
     // Selection tool picks and moves artwork there, the pointer mapped back through the camera
@@ -515,11 +547,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let preview = crate::camera_tool::previewing(app);
     let cam_geo = crate::camera_tool::Geo { origin: st_origin, zoom: st_zoom, stage_rect, preview };
     let array_projection = if array_active {
-        let stage_to_screen = Affine::translate(origin.x, origin.y).mul(&Affine::scale(zoom, zoom));
         if preview && app.s.editing.is_empty() && app.s.timeline().camera_at(app.s.frame, &app.s.doc.stage).is_some() {
-            app.s.camera_view(app.s.layer).map(|camera| stage_to_screen.mul(&camera))
+            app.s.camera_view(app.s.layer).map(|camera| to_screen_aff.mul(&camera))
         } else {
-            Some(stage_to_screen)
+            Some(to_screen_aff)
         }
     } else {
         None
@@ -542,14 +573,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let pointer = resp.hover_pos().or_else(|| resp.interact_pointer_pos());
     app.cursor_stage = pointer.filter(|p| canvas.contains(*p)).map(to_stage);
     let panning = app.tool == Tool::Hand || space || resp.dragged_by(egui::PointerButton::Middle);
-    let paused = preview && !panning && !matches!(app.tool, Tool::Camera | Tool::Hand | Tool::Zoom | Tool::Select);
+    let paused = preview && !panning && !matches!(app.tool, Tool::Camera | Tool::Hand | Tool::RotateView | Tool::TimeScrub | Tool::Zoom | Tool::Select);
     // The Selection tool on the movie's picture: points there are the picture's (ADR 0082).
     let through = preview && !panning && app.tool == Tool::Select;
     // A drag from a ruler makes a guide (ADR 0076).
-    if !array_active {
+    if !array_active && !rotated {
         crate::rulers::input(app, ui, &bars, geo, preview);
     }
-    let guide_hot = if app.drag == Drag::None && !panning && !preview { pointer.and_then(|p| crate::rulers::guide_at(app, geo, p)) } else { None };
+    let guide_hot = if !rotated && app.drag == Drag::None && !panning && !preview { pointer.and_then(|p| crate::rulers::guide_at(app, geo, p)) } else { None };
     if paused && (resp.drag_started() || resp.clicked()) {
         app.status_ok(tr!("Previewing through the camera: the Selection tool picks and moves artwork here; other tools wait. Turn off View › Preview Through Camera to draw."));
     }
@@ -562,7 +593,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     crate::xform::sync(app);
     let xf_frame = if app.tool == Tool::Transform && !multi && !preview { crate::xform::frame(app) } else { None };
     let sel_bounds = if array_active { None } else if multi { crate::onion::selection_bounds(app) } else { bounds_arr(app.s.selection_bounds()) };
-    let sel_rect = sel_bounds.map(|b| Rect::from_min_max(to_screen(Vec2::new(b[0], b[1])), to_screen(Vec2::new(b[2], b[3]))));
+    let sel_rect = sel_bounds.map(|b| {
+        if rotated {
+            let corners = [Vec2::new(b[0], b[1]), Vec2::new(b[2], b[1]), Vec2::new(b[2], b[3]), Vec2::new(b[0], b[3])].map(to_screen);
+            Rect::from_points(&corners)
+        } else {
+            Rect::from_min_max(to_screen(Vec2::new(b[0], b[1])), to_screen(Vec2::new(b[2], b[3])))
+        }
+    });
     // Shape hint markers take the pointer first with the selection tools (ADR 0023).
     let hint_tools = !array_active && matches!(app.tool, Tool::Select | Tool::Transform | Tool::Subselect) && !panning && !preview;
     let hint_marks = if hint_tools { crate::shape_hints::markers(app) } else { Vec::new() };
@@ -637,6 +675,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
             Tool::Lasso | Tool::Rect | Tool::Oval | Tool::RectPrimitive | Tool::OvalPrimitive | Tool::Star | Tool::Line | Tool::Pen | Tool::Pencil | Tool::Brush | Tool::PaintBrush | Tool::Eraser | Tool::PaintBucket | Tool::InkBottle | Tool::Eyedropper | Tool::Bone | Tool::Bind | Tool::Warp => CursorIcon::Crosshair,
             Tool::Text => CursorIcon::Text,
+            Tool::RotateView => if matches!(app.drag, Drag::RotateView { .. }) { CursorIcon::Grabbing } else { CursorIcon::Grab },
+            Tool::TimeScrub => CursorIcon::ResizeHorizontal,
             Tool::Zoom => {
                 if alt {
                     CursorIcon::ZoomOut
@@ -773,6 +813,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 }
                 Tool::Camera => crate::camera_tool::drag_start(app, &cam_geo, press),
                 Tool::Hand => Drag::Pan,
+                Tool::RotateView => Drag::RotateView {
+                    start_angle: (press.y - st_pivot.y).atan2(press.x - st_pivot.x),
+                    start_rot: app.view.rotation,
+                },
+                Tool::TimeScrub => {
+                    app.playing = false;
+                    app.sound.stop();
+                    Drag::TimeScrub { start_x: press.x, start_frame: app.s.frame, last_frame: app.s.frame }
+                }
                 Tool::Zoom => Drag::None,
             }
         };
@@ -808,8 +857,36 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 snap_draw(app, c, zoom)
             });
         }
+        let mut scrub_target: Option<u32> = None;
         match (&mut app.drag, cur) {
             (Drag::Pan, _) => app.view.pan += resp.drag_delta(),
+            (Drag::RotateView { start_angle, start_rot }, _) => {
+                if let Some(p) = resp.interact_pointer_pos() {
+                    let cur_angle = (p.y - st_pivot.y).atan2(p.x - st_pivot.x);
+                    let mut angle = (*start_rot + (cur_angle - *start_angle)).rem_euclid(std::f32::consts::TAU);
+                    if angle > std::f32::consts::PI {
+                        angle -= std::f32::consts::TAU;
+                    }
+                    if shift {
+                        let step = 15.0_f32.to_radians();
+                        angle = (angle / step).round() * step;
+                    } else if angle.abs() < 1.5_f32.to_radians() {
+                        angle = 0.0;
+                    }
+                    app.view.rotation = angle;
+                }
+            }
+            (Drag::TimeScrub { start_x, start_frame, last_frame }, _) => {
+                if let Some(p) = resp.interact_pointer_pos() {
+                    let total = app.s.frame_count().max(1);
+                    let delta = ((p.x - *start_x) / 8.0).round() as i64;
+                    let target = (i64::from(*start_frame) + delta).clamp(0, i64::from(total - 1)) as u32;
+                    if target != *last_frame {
+                        *last_frame = target;
+                        scrub_target = Some(target);
+                    }
+                }
+            }
             (Drag::CameraMove { last }, Some(c)) => {
                 let mut l = *last;
                 crate::camera_tool::move_to(app, &mut l, to_v(c));
@@ -981,6 +1058,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             (Drag::Shape { start, cur: m }, Some(c)) => *m = constrain(app.tool, *start, c, shift),
             _ => {}
         }
+        if let Some(target) = scrub_target {
+            app.playing = false;
+            app.run("timeline.goto", json!({"frame": target}));
+        }
     }
 
     if app.drag == Drag::Lasso && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
@@ -1037,7 +1118,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 crate::lasso::finish(app, points, shift, multi);
             }
             Drag::Shape { start, cur } => create_shape(app, start, cur, shift, alt),
-            Drag::Pan | Drag::None | Drag::CameraWheel { .. } => {}
+            Drag::Pan | Drag::RotateView { .. } | Drag::TimeScrub { .. } | Drag::None | Drag::CameraWheel { .. } => {}
         }
         app.drag = Drag::None;
         app.move_ghost = None;
@@ -1255,16 +1336,67 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     });
 
     // ---- render the frame -----------------------------------------------------------------
-    painter.rect_filled(stage_rect.translate(vec2(3.0, 4.0)), 0.0, T.stage_shadow);
-    // Stage colour first, so a picture still rendering never shows as a hole.
-    painter.rect_filled(stage_rect, 0.0, crate::theme::to_color32(stage_colour(app)));
-    if !preview && crate::rulers::grid_under(app) {
-        crate::rulers::paint_grid(app, &painter, geo, stage_rect, ppp);
+    let stage_corners = if rotated {
+        Some([
+            st_screen(Vec2::new(0.0, 0.0)),
+            st_screen(Vec2::new(size.x, 0.0)),
+            st_screen(Vec2::new(size.x, size.y)),
+            st_screen(Vec2::new(0.0, size.y)),
+        ])
+    } else {
+        None
+    };
+    let grid = app.s.doc.aids.grid;
+    let paint_grid_rotated = |painter: &egui::Painter| {
+        let g = grid;
+        let stroke = Stroke::new(1.0 / ppp, crate::theme::to_color32(g.color));
+        for (spacing, vertical) in [(g.spacing_x, true), (g.spacing_y, false)] {
+            let px = spacing * st_zoom;
+            if px.is_nan() || px <= 0.0 {
+                continue;
+            }
+            let step = spacing * (6.0 / px).ceil().max(1.0);
+            let max_axis = if vertical { size.x } else { size.y };
+            let count = (max_axis / step).floor() as i32;
+            if !(0..=2000).contains(&count) {
+                continue;
+            }
+            for n in 0..=count {
+                let v = n as f32 * step;
+                let seg = if vertical {
+                    [st_screen(Vec2::new(v, 0.0)), st_screen(Vec2::new(v, size.y))]
+                } else {
+                    [st_screen(Vec2::new(0.0, v)), st_screen(Vec2::new(size.x, v))]
+                };
+                painter.line_segment(seg, stroke);
+            }
+        }
+    };
+    if let Some(corners) = stage_corners {
+        painter.add(egui::Shape::convex_polygon(corners.iter().map(|p| *p + vec2(3.0, 4.0)).collect(), T.stage_shadow, Stroke::NONE));
+        painter.add(egui::Shape::convex_polygon(corners.to_vec(), crate::theme::to_color32(stage_colour(app)), Stroke::NONE));
+        if !preview && crate::rulers::grid_under(app) && app.s.aids.show_grid {
+            paint_grid_rotated(&painter);
+        }
+    } else {
+        painter.rect_filled(stage_rect.translate(vec2(3.0, 4.0)), 0.0, T.stage_shadow);
+        // Stage colour first, so a picture still rendering never shows as a hole.
+        painter.rect_filled(stage_rect, 0.0, crate::theme::to_color32(stage_colour(app)));
+        if !preview && crate::rulers::grid_under(app) {
+            crate::rulers::paint_grid(app, &painter, geo, stage_rect, ppp);
+        }
     }
     // What gets rendered: the stage, and the pasteboard around it unless View › Clip Content
     // Outside the Stage is on (#251). Previewing through the camera shows what the movie shows.
     let pasteboard = !app.view.clip_to_stage && !preview;
-    let vis = if pasteboard { canvas } else { stage_rect.intersect(canvas) };
+    let flat_vis = if rotated {
+        Rect::from_points(&[canvas.left_top(), canvas.right_top(), canvas.right_bottom(), canvas.left_bottom()].map(unspin))
+    } else {
+        canvas
+    };
+    let vis = if pasteboard { flat_vis } else { stage_rect.intersect(flat_vis) };
+    let clip_vis = if rotated { canvas } else { vis };
+    let gpu_vis = if rotated { canvas } else { vis };
     if vis.width() >= 1.0 && vis.height() >= 1.0 {
         if app.stage_cache.service.is_none() {
             let ctx = ui.ctx().clone();
@@ -1272,7 +1404,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
         if let Some(svc) = &app.stage_cache.service {
             // The stage's size in pixels: a change brings a GPU retry forward (ADR 0092).
-            let size = ((vis.width() * ppp).round() as u32, (vis.height() * ppp).round() as u32);
+            let size = ((gpu_vis.width() * ppp).round() as u32, (gpu_vis.height() * ppp).round() as u32);
             if let Some(n) = app.stage_cache.gpu.sync(app.prefs.stage_renderer, svc, ui.ctx(), size) {
                 show_gpu_notice(app, &n, pieces_hint_set);
             }
@@ -1288,11 +1420,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let bg = (!grid_under).then_some(stage_colour(app));
         let stage_px = ((size.x * z).ceil().max(1.0) as u32, (size.y * z).ceil().max(1.0) as u32);
         let px = [(vis.min.x - st_origin.x) * ppp, (vis.min.y - st_origin.y) * ppp, (vis.max.x - st_origin.x) * ppp, (vis.max.y - st_origin.y) * ppp];
-        let mut visible = tiles_for(z, stage_px, px, 0, bg, pasteboard);
+        let visible = tiles_for(z, stage_px, px, 0, bg, pasteboard);
         #[cfg(target_arch = "wasm32")]
-        if visible.len() > 64 {
-            visible.truncate(64);
-        }
+        let visible: Vec<_> = visible.into_iter().take(64).collect();
         let pic = app.s.stage_picture();
         let editing = edit_view.is_some();
         // Onion skin is off while a symbol is open in place (`stage_skin`, ADR 0045).
@@ -1513,8 +1643,24 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let tiles = &app.stage_cache.tiles;
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         let paint_tile = |painter: &egui::Painter, t: &TileTex| {
-            let r = Rect::from_min_max(st_screen(Vec2::new(t.rect[0], t.rect[1])), st_screen(Vec2::new(t.rect[2], t.rect[3])));
-            painter.image(t.tex.id(), r, uv, Color32::WHITE);
+            if !rotated {
+                let r = Rect::from_min_max(st_screen(Vec2::new(t.rect[0], t.rect[1])), st_screen(Vec2::new(t.rect[2], t.rect[3])));
+                painter.image(t.tex.id(), r, uv, Color32::WHITE);
+            } else {
+                let c = [
+                    st_screen(Vec2::new(t.rect[0], t.rect[1])),
+                    st_screen(Vec2::new(t.rect[2], t.rect[1])),
+                    st_screen(Vec2::new(t.rect[2], t.rect[3])),
+                    st_screen(Vec2::new(t.rect[0], t.rect[3])),
+                ];
+                let uvs = [pos2(0.0, 0.0), pos2(1.0, 0.0), pos2(1.0, 1.0), pos2(0.0, 1.0)];
+                let mut mesh = egui::Mesh::with_texture(t.tex.id());
+                for (pos, uv) in c.into_iter().zip(uvs) {
+                    mesh.vertices.push(egui::epaint::Vertex { pos, uv, color: Color32::WHITE });
+                }
+                mesh.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
+                painter.add(egui::Shape::mesh(mesh));
+            }
         };
         let whole = !keys.is_empty() && ready == keys.len();
         if playing {
@@ -1535,7 +1681,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 }
             }
         } else if ready < keys.len() && provisional.is_some() {
-            app.stage_cache.filtered_array.paint(&painter.with_clip_rect(vis), state, &array_instances, st_screen);
+            app.stage_cache.filtered_array.paint(&painter.with_clip_rect(clip_vis), state, &array_instances, st_screen);
         } else if array_active {
             for old in tiles.iter().filter(|tile| placeholders.contains(&tile.key)) {
                 paint_tile(&painter, old);
@@ -1556,7 +1702,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 if let Some(latest) = scaled_transparent.first() {
                     // During a zoom, the old grid can be the only picture. Use one set and one
                     // texture per rectangle so overlapping stale pictures do not stack alpha.
-                    let clipped = painter.with_clip_rect(vis);
+                    let clipped = painter.with_clip_rect(clip_vis);
                     let mut painted = std::collections::HashSet::new();
                     for t in scaled_transparent.iter().filter(|t| t.set == latest.set && painted.insert(t.rect.map(f32::to_bits))) {
                         paint_tile(&clipped, t);
@@ -1575,7 +1721,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 if bg.is_some_and(|color| color.a >= 1.0) {
                     // Opaque fallbacks cover transparent placeholders only where they overlap.
                     // Keep them inside the stage, clear of any ready transparent pasteboard tiles.
-                    let stage_painter = painter.with_clip_rect(stage_rect);
+                    let stage_painter = painter.with_clip_rect(if rotated { canvas } else { stage_rect });
                     let mut stale_opaque: Vec<_> = tiles.iter().filter(|t| t.opaque && !keys.contains(&t.key) && overlaps_view(&t.rect)).collect();
                     stale_opaque.sort_by_key(|t| t.used);
                     for t in stale_opaque.iter().rev().take(96).rev() {
@@ -1590,7 +1736,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         // While a background render catches up with a drag, outline where the selection is now,
         // so the artwork never seems to lag the pointer.
         if show_edges && ready < keys.len() && !preview && matches!(app.drag, Drag::Move { .. } | Drag::SnapMove { .. } | Drag::Transform { .. } | Drag::Bend { .. } | Drag::RawPoint { .. } | Drag::RawHandle { .. } | Drag::PullHandle { .. }) {
-            let to_px = Affine::translate(origin.x, origin.y).mul(&Affine::scale(zoom, zoom));
+            let to_px = to_screen_aff;
             let dl = app.s.display_list();
             let stroke = Stroke::new(1.5, T.selection);
             for item in dl.items.iter().filter(|i| app.s.selection.contains(i.layer, i.element)).take(2_000) {
@@ -1608,15 +1754,26 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
         app.stage_cache.playback = playback;
     }
-    painter.rect_stroke(stage_rect, 0.0, Stroke::new(1.0, T.stage_edge), StrokeKind::Outside);
+    if let Some(corners) = stage_corners {
+        painter.add(egui::Shape::closed_line(corners.to_vec(), Stroke::new(1.0, T.stage_edge)));
+    } else {
+        painter.rect_stroke(stage_rect, 0.0, Stroke::new(1.0, T.stage_edge), StrokeKind::Outside);
+    }
     // The grid over the artwork, and the guides (ADR 0076): the stage's, not the camera's.
     if !preview {
         if !crate::rulers::grid_under(app) {
-            crate::rulers::paint_grid(app, &painter, geo, stage_rect, ppp);
+            if rotated {
+                if app.s.aids.show_grid {
+                    paint_grid_rotated(&painter);
+                }
+            } else {
+                crate::rulers::paint_grid(app, &painter, geo, stage_rect, ppp);
+            }
         }
-        crate::rulers::paint_guides(app, &painter, geo, ppp);
+        if !rotated {
+            crate::rulers::paint_guides(app, &painter, geo, ppp);
+        }
     }
-
     // ---- overlays -------------------------------------------------------------------------
     if array_active {
         if let Some(gizmo) = array_gizmo {
@@ -1628,6 +1785,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
         let badge = format!("{:.0}%", st_zoom * 100.0);
         painter.text(canvas.right_bottom() + vec2(-10.0, -8.0), egui::Align2::RIGHT_BOTTOM, badge, crate::theme::font(crate::theme::Type::Data), T.text_dim);
+        draw_nav_hud(app, &painter, canvas);
         crate::a11y::surface(ui, &resp, tr!("Stage · Array preview"));
         crate::rulers::paint(ui, &bars, geo, ui.input(|i| i.pointer.latest_pos()));
         return;
@@ -1637,9 +1795,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     crate::camera_tool::draw(app, &painter, &cam_geo, pointer);
     if preview {
         // The movie's picture: stage-space overlays don't belong on it.
-        painter.text(stage_rect.left_top() + vec2(0.0, -6.0), egui::Align2::LEFT_BOTTOM, tr!("Camera view"), crate::theme::font(crate::theme::Type::Caption), T.text_dim);
+        painter.text(st_screen(Vec2::ZERO) + vec2(0.0, -6.0), egui::Align2::LEFT_BOTTOM, tr!("Camera view"), crate::theme::font(crate::theme::Type::Caption), T.text_dim);
         let badge = format!("{:.0}%", st_zoom * ppp * 100.0);
         painter.text(canvas.right_bottom() + vec2(-10.0, -8.0), egui::Align2::RIGHT_BOTTOM, badge, crate::theme::font(crate::theme::Type::Data), T.text_dim);
+        draw_nav_hud(app, &painter, canvas);
         crate::a11y::surface(ui, &resp, &tr!("Stage · previewing through the camera · {tool} tool · frame {frame}", tool = crate::i18n::t(app.tool.label()), frame = app.s.frame + 1));
         return;
     }
@@ -1649,7 +1808,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     // not a mask here, so that edge stays off until the symbol is opened (#910). Guide artwork
     // never renders either: it always shows here, as a line in the guide's layer colour.
     {
-        let to_px = Affine::translate(origin.x, origin.y).mul(&Affine::scale(zoom, zoom));
+        let to_px = to_screen_aff;
         let dl = app.s.display_list();
         for item in dl.items.iter().filter(|i| i.masks.is_some() || i.guide).take(2_000) {
             let Some(layer) = app.s.timeline().layer(item.layer).filter(|l| layer_colour_edge(l, item)) else { continue };
@@ -1676,8 +1835,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 && !app.s.selection.contains(layer, el) && !raw.contains(&(layer, el)) {
                     let b = app.s.element_bounds_on(layer, el);
                     if !b.is_empty() {
-                        let r = Rect::from_min_max(to_screen(b.min), to_screen(b.max));
-                        painter.rect_stroke(r, 0.0, Stroke::new(1.0, T.selection.gamma_multiply(0.55)), StrokeKind::Middle);
+                        let stroke = Stroke::new(1.0, T.selection.gamma_multiply(0.55));
+                        if rotated {
+                            let pts = [b.min, Vec2::new(b.max.x, b.min.y), b.max, Vec2::new(b.min.x, b.max.y)]
+                                .into_iter()
+                                .map(&to_screen)
+                                .collect();
+                            painter.add(egui::Shape::closed_line(pts, stroke));
+                        } else {
+                            let r = Rect::from_min_max(to_screen(b.min), to_screen(b.max));
+                            painter.rect_stroke(r, 0.0, stroke, StrokeKind::Middle);
+                        }
                     }
                 }
     let transforming = app.tool == Tool::Transform;
@@ -1689,8 +1857,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     // Animate-style stipple overlay instead of a bounding box.
     if show_edges && show_chrome && matches!(app.tool, Tool::Select | Tool::Lasso) && !preview {
         let gap = dot_gap_points(ppp);
-        let to_px = Affine::translate(origin.x, origin.y)
-            .mul(&Affine::scale(zoom, zoom));
+        let to_px = to_screen_aff;
 
         let mut pattern = egui::Mesh::default();
         let mut backing = egui::Mesh::default();
@@ -1826,7 +1993,21 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
             continue;
         }
-        let r = Rect::from_min_max(to_screen(b.min), to_screen(b.max)).expand(1.0);
+        let stroke_box = |stroke: Stroke| {
+            if rotated {
+                let pad = 1.0 / zoom.max(1e-4);
+                let min = Vec2::new(b.min.x - pad, b.min.y - pad);
+                let max = Vec2::new(b.max.x + pad, b.max.y + pad);
+                let pts = [min, Vec2::new(max.x, min.y), max, Vec2::new(min.x, max.y)]
+                    .into_iter()
+                    .map(&to_screen)
+                    .collect();
+                painter.add(egui::Shape::closed_line(pts, stroke));
+            } else {
+                let r = Rect::from_min_max(to_screen(b.min), to_screen(b.max)).expand(1.0);
+                painter.rect_stroke(r, 0.0, stroke, StrokeKind::Middle);
+            }
+        };
         if matches!(app.tool, Tool::Subselect | Tool::Width | Tool::GradientTransform) {
             // Subselection and Width show outlines and points instead (below); Gradient
             // Transform shows the fill's handles (ADR 0074).
@@ -1842,19 +2023,19 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             // Free transform shows one box for the whole selection (below); members get a hint.
             // (One element alone shows its own box, turned with it: no upright one beside it.)
             if multi || app.s.selection.len() > 1 {
-                painter.rect_stroke(r, 0.0, Stroke::new(1.0, T.selection.gamma_multiply(0.45)), StrokeKind::Middle);
+                stroke_box(Stroke::new(1.0, T.selection.gamma_multiply(0.45)));
             }
             continue;
         }
         // A plain box, as Animate's Selection tool shows: handles are Free Transform's (Q),
         // where they work. Handles drawn here could not be dragged (#205).
-        painter.rect_stroke(r, 0.0, sel_stroke, StrokeKind::Middle);
+        stroke_box(sel_stroke);
         // Text on a path shows the path it follows (ADR 0070).
         if let anicraft_engine::doc::ElementKind::Text(t) = &e.kind
             && let Some(on) = &t.on_path
             && let Some(item) = app.s.display_list().items.iter().find(|i| i.element == id)
         {
-            let to_px = Affine::translate(origin.x, origin.y).mul(&Affine::scale(zoom, zoom)).mul(&item.transform);
+            let to_px = to_screen_aff.mul(&item.transform);
             for pl in on.path.flatten(&to_px, 0.5) {
                 let pts: Vec<Pos2> = pl.points.iter().map(|p| pos2(p.x, p.y)).collect();
                 painter.add(if pl.closed { egui::Shape::closed_line(pts, sel_stroke) } else { egui::Shape::line(pts, sel_stroke) });
@@ -1919,9 +2100,23 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     match app.drag {
         Drag::Marquee { start, cur } => {
-            let r = Rect::from_two_pos(to_screen(Vec2::new(start.x, start.y)), to_screen(Vec2::new(cur.x, cur.y)));
-            painter.rect_filled(r, 0.0, T.selection.gamma_multiply(0.12));
-            painter.rect_stroke(r, 0.0, sel_stroke, StrokeKind::Middle);
+            if rotated {
+                let pts: Vec<Pos2> = [
+                    Vec2::new(start.x, start.y),
+                    Vec2::new(cur.x, start.y),
+                    Vec2::new(cur.x, cur.y),
+                    Vec2::new(start.x, cur.y),
+                ]
+                .into_iter()
+                .map(&to_screen)
+                .collect();
+                painter.add(egui::Shape::convex_polygon(pts.clone(), T.selection.gamma_multiply(0.12), Stroke::NONE));
+                painter.add(egui::Shape::closed_line(pts, sel_stroke));
+            } else {
+                let r = Rect::from_two_pos(to_screen(Vec2::new(start.x, start.y)), to_screen(Vec2::new(cur.x, cur.y)));
+                painter.rect_filled(r, 0.0, T.selection.gamma_multiply(0.12));
+                painter.rect_stroke(r, 0.0, sel_stroke, StrokeKind::Middle);
+            }
         }
         Drag::Lasso if app.lasso.len() >= 2 => {
             let pts: Vec<Pos2> = app.lasso.iter().map(|p| to_screen(*p)).collect();
@@ -1933,9 +2128,23 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             painter.add(egui::Shape::line(pts, sel_stroke));
         }
         Drag::PointMarquee { start, cur } => {
-            let r = Rect::from_two_pos(to_screen(Vec2::new(start.x, start.y)), to_screen(Vec2::new(cur.x, cur.y)));
-            painter.rect_filled(r, 0.0, T.selection.gamma_multiply(0.12));
-            painter.rect_stroke(r, 0.0, sel_stroke, StrokeKind::Middle);
+            if rotated {
+                let pts: Vec<Pos2> = [
+                    Vec2::new(start.x, start.y),
+                    Vec2::new(cur.x, start.y),
+                    Vec2::new(cur.x, cur.y),
+                    Vec2::new(start.x, cur.y),
+                ]
+                .into_iter()
+                .map(&to_screen)
+                .collect();
+                painter.add(egui::Shape::convex_polygon(pts.clone(), T.selection.gamma_multiply(0.12), Stroke::NONE));
+                painter.add(egui::Shape::closed_line(pts, sel_stroke));
+            } else {
+                let r = Rect::from_two_pos(to_screen(Vec2::new(start.x, start.y)), to_screen(Vec2::new(cur.x, cur.y)));
+                painter.rect_filled(r, 0.0, T.selection.gamma_multiply(0.12));
+                painter.rect_stroke(r, 0.0, sel_stroke, StrokeKind::Middle);
+            }
         }
         Drag::Shape { start, cur } => draw_preview(app, &painter, start, cur, shift, alt, xf),
         _ => {}
@@ -2025,6 +2234,32 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     crate::stage_a11y::show(app, ui, &resp, to_screen);
     // The rulers last, with the pointer's place marked on them (ADR 0076).
     crate::rulers::paint(ui, &bars, geo, pointer.or_else(|| ui.input(|i| i.pointer.latest_pos())));
+    draw_nav_hud(app, &painter, canvas);
+}
+
+fn draw_nav_hud(app: &App, painter: &egui::Painter, canvas: Rect) {
+    let label = match app.drag {
+        Drag::RotateView { .. } => {
+            // i18n-exempt: angle in degrees
+            Some(format!("{:.0}°", app.view.rotation.to_degrees().round()))
+        }
+        Drag::TimeScrub { .. } => {
+            let total = app.s.frame_count().max(1);
+            let fps = app.s.doc.stage.fps.max(1.0);
+            let sec = format!("{:.2}", app.s.frame as f32 / fps);
+            Some(tr!("Frame {n} / {total} ({sec}s)", n = app.s.frame + 1, total = total, sec = sec))
+        }
+        _ => None,
+    };
+    if let Some(text_label) = label {
+        let galley = painter.layout_no_wrap(text_label, crate::theme::font(crate::theme::Type::Data), T.text);
+        let pad = vec2(10.0, 5.0);
+        let text_extent = vec2(galley.rect.width(), galley.rect.height());
+        let pill = Rect::from_center_size(pos2(canvas.center().x, canvas.top() + 24.0), text_extent + pad * 2.0);
+        painter.rect_filled(pill, crate::theme::SQUARE, T.panel);
+        painter.rect_stroke(pill, crate::theme::SQUARE, Stroke::new(1.0, T.border), StrokeKind::Outside);
+        painter.galley(pill.min + pad, galley, T.text);
+    }
 }
 
 // ----- raw shapes (ADR 0031, 0041) ----------------------------------------------------------------
@@ -7653,3 +7888,161 @@ fn stage_colour(app: &App) -> anicraft_engine::doc::Rgba {
         _ => app.s.doc.stage.background,
     }
 }
+
+#[cfg(test)]
+mod nav_tools_tests {
+    use super::*;
+
+    fn run(s: &mut anicraft_engine::Session, id: &str, p: serde_json::Value) -> serde_json::Value {
+        s.execute(id, &p).unwrap_or_else(|e| panic!("{id}: {e}"))
+    }
+
+    fn send(
+        ctx: &egui::Context,
+        app: &mut App,
+        events: Vec<egui::Event>,
+        modifiers: egui::Modifiers,
+    ) -> Vec<egui::epaint::ClippedShape> {
+        let mut all = vec![egui::Event::ModifiersChanged(modifiers)];
+        all.extend(events);
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 940.0))),
+            events: all,
+            ..Default::default()
+        };
+        let mut frame = ctx.run_ui(input, |ui| show(app, ui));
+        frame.textures_delta.clear();
+        frame.shapes
+    }
+
+    #[test]
+    fn rotate_view_drag_snaps_and_resets() {
+        let ctx = egui::Context::default();
+        let mut app = App::with_context(&ctx, anicraft_engine::Session::default(), None);
+        app.tool = Tool::RotateView;
+        send(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+
+        let p0 = pos2(920.0, 470.0);
+        let p_start = pos2(920.0, 480.0);
+        let p_drag = pos2(880.0, 560.0);
+
+        send(
+            &ctx,
+            &mut app,
+            vec![
+                egui::Event::PointerMoved(p0),
+                egui::Event::PointerButton { pos: p0, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE },
+            ],
+            egui::Modifiers::NONE,
+        );
+        send(&ctx, &mut app, vec![egui::Event::PointerMoved(p_start)], egui::Modifiers::NONE);
+        send(&ctx, &mut app, vec![egui::Event::PointerMoved(p_drag)], egui::Modifiers::NONE);
+        assert!(app.view.rotation.abs() > 0.05, "dragging RotateView changes stage rotation: {}", app.view.rotation);
+
+        let shift = egui::Modifiers::SHIFT;
+        send(&ctx, &mut app, vec![egui::Event::PointerMoved(pos2(870.0, 565.0))], shift);
+        let deg = app.view.rotation.to_degrees();
+        let snapped = (deg / 15.0).round() * 15.0;
+        assert!((deg - snapped).abs() < 1e-3, "Shift snaps stage rotation to 15° steps, got {deg}°");
+
+        send(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerButton { pos: pos2(870.0, 565.0), button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE }],
+            egui::Modifiers::NONE,
+        );
+        assert!(matches!(app.drag, Drag::None));
+
+        let reset_mods = egui::Modifiers { ctrl: true, command: true, shift: true, ..Default::default() };
+        let reset_input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 940.0))),
+            events: vec![
+                egui::Event::ModifiersChanged(reset_mods),
+                egui::Event::Key {
+                    key: egui::Key::Num0,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: reset_mods,
+                },
+            ],
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(reset_input, |ui| app.frame(ui));
+        out.textures_delta.clear();
+        assert_eq!(app.view.rotation, 0.0, "Ctrl+Shift+0 resets stage rotation");
+    }
+
+    #[test]
+    fn rotated_stage_emits_rotated_tile_mesh() {
+        let mut s = anicraft_engine::Session::default();
+        run(&mut s, "draw.rect", json!({"x": 100, "y": 100, "w": 220, "h": 140, "fill": "#e05a47", "stroke": null, "object": true}));
+        run(&mut s, "edit.deselect", json!({}));
+
+        let ctx = egui::Context::default();
+        let mut app = App::with_context(&ctx, s, Some(std::path::PathBuf::from("unused.png")));
+        app.view.rotation = std::f32::consts::FRAC_PI_4;
+
+        let mut rotated_quad = false;
+        for _ in 0..30 {
+            let shapes = send(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+            rotated_quad = shapes.iter().any(|cs| match &cs.shape {
+                egui::Shape::Mesh(m) if m.vertices.len() >= 4 => {
+                    let xs: Vec<f32> = m.vertices[..4].iter().map(|v| v.pos.x).collect();
+                    let ys: Vec<f32> = m.vertices[..4].iter().map(|v| v.pos.y).collect();
+                    let distinct_x = xs.windows(2).any(|w| (w[0] - w[1]).abs() > 1.0)
+                        && (xs[0] - xs[1]).abs() > 1.0
+                        && (xs[1] - xs[2]).abs() > 1.0;
+                    let distinct_y = (ys[0] - ys[1]).abs() > 1.0 && (ys[1] - ys[2]).abs() > 1.0;
+                    distinct_x && distinct_y
+                }
+                _ => false,
+            });
+            if rotated_quad {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(rotated_quad, "rotated stage should draw textured tiles using rotated Mesh quads");
+    }
+
+    #[test]
+    fn time_scrub_drag_updates_frame_and_stops_playback() {
+        let mut s = anicraft_engine::Session::default();
+        run(&mut s, "timeline.insert_frame", json!({"count": 20}));
+
+        let ctx = egui::Context::default();
+        let mut app = App::with_context(&ctx, s, None);
+        app.tool = Tool::TimeScrub;
+        app.playing = true;
+        app.s.frame = 0;
+
+        send(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        let p0 = pos2(400.0, 470.0);
+        let p_start = pos2(410.0, 470.0);
+        let p_drag = pos2(474.0, 470.0);
+
+        send(
+            &ctx,
+            &mut app,
+            vec![
+                egui::Event::PointerMoved(p0),
+                egui::Event::PointerButton { pos: p0, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE },
+            ],
+            egui::Modifiers::NONE,
+        );
+        send(&ctx, &mut app, vec![egui::Event::PointerMoved(p_start)], egui::Modifiers::NONE);
+        send(&ctx, &mut app, vec![egui::Event::PointerMoved(p_drag)], egui::Modifiers::NONE);
+        assert!(!app.playing, "TimeScrub stops playback when scrubbing starts");
+        assert!(app.s.frame >= 6, "dragging right with TimeScrub advances frame, got {}", app.s.frame);
+
+        send(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerButton { pos: p_drag, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE }],
+            egui::Modifiers::NONE,
+        );
+        assert!(matches!(app.drag, Drag::None));
+    }
+}
+

@@ -40,6 +40,8 @@ pub(crate) fn tool_icon(tool: Tool) -> Icon {
         Tool::Bind => Icon::Bind,
         Tool::Warp => Icon::Warp,
         Tool::Hand => Icon::Hand,
+        Tool::RotateView => Icon::RotateView,
+        Tool::TimeScrub => Icon::TimeScrub,
         Tool::Zoom => Icon::Zoom,
     }
 }
@@ -463,6 +465,21 @@ pub fn edit_bar(app: &mut App, ui: &mut egui::Ui) {
             if clip_button.clicked() {
                 app.view.clip_to_stage = !clip;
             }
+            if app.view.rotation.abs() > 1e-5 {
+                let deg = app.view.rotation.to_degrees().round();
+                // i18n-exempt: angle in degrees
+                let label = format!("{deg:.0}°");
+                let r_btn = ui
+                    .button(text(Type::Data, &label))
+                    .on_hover_text(tr!("Stage view rotation — click to reset to 0°"));
+                if r_btn.gained_focus() {
+                    r_btn.scroll_to_me(None);
+                }
+                if r_btn.clicked() {
+                    app.view.rotation = 0.0;
+                    app.status_ok(tr!("Reset stage rotation"));
+                }
+            }
             ui.label(text(Type::Data, &stage_size).color(T.text_faint));
         });
     };
@@ -471,10 +488,19 @@ pub fn edit_bar(app: &mut App, ui: &mut egui::Ui) {
     let button_width = |label| {
         (label_width(label, crate::theme::font(Type::Body)) + 2.0 * spacing.button_padding.x).max(spacing.interact_size.x)
     };
+    let rot_width = if app.view.rotation.abs() > 1e-5 {
+        let deg = app.view.rotation.to_degrees().round();
+        // i18n-exempt: angle in degrees
+        let label = format!("{deg:.0}°");
+        label_width(&label, crate::theme::font(Type::Data)) + 2.0 * spacing.button_padding.x + spacing.item_spacing.x
+    } else {
+        0.0
+    };
     let view_width = label_width(&stage_size, crate::theme::font(Type::Data))
         + button_width(ZOOM_MENU_LABEL)
         + ZOOM_WIDTH + crate::theme::TARGET + 4.0 // Clip button, sized by timeline::icon_button.
-        + 3.0 * spacing.item_spacing.x;
+        + 3.0 * spacing.item_spacing.x
+        + rot_width;
     // Reserve the controls first. Even on a very narrow Stage, leave room to
     // scroll each group independently without moving the other one off screen.
     let available = (ui.available_width() - spacing.item_spacing.x).max(0.0);

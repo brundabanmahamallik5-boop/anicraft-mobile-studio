@@ -32,6 +32,8 @@ pub fn tool_topic(t: Tool) -> &'static str {
         Tool::PaintBucket | Tool::InkBottle | Tool::Eyedropper => "drawing.md#paint-bucket-ink-bottle-and-eyedropper",
         Tool::Camera => "masks-guides-camera-bones.md#moving-the-camera",
         Tool::Hand => "workspace.md#panning",
+        Tool::RotateView => "workspace.md#panning",
+        Tool::TimeScrub => "timeline.md#playback",
         Tool::Zoom => "workspace.md#zooming",
     }
 }
