@@ -112,6 +112,8 @@ This page is generated from the editor's shortcut map, so it always matches the 
 | Colour Panel | Ctrl+Shift+F9 | ⇧⌘F9 |
 | Swatches Panel | Ctrl+F9 | ⌘F9 |
 | History Panel | Ctrl+F10 | ⌘F10 |
+| Transform Panel | Ctrl+T | ⌘T |
+| Info Panel | Ctrl+I | ⌘I |
 | Hide Panels / Show Panels | F4 | F4 |
 | Close Document | Ctrl+W | ⌘W |
 | Close All Documents | Ctrl+Alt+W | ⌥⌘W |
@@ -153,6 +155,7 @@ This page is generated from the editor's shortcut map, so it always matches the 
 | Transform › Rotate 90° CW | Ctrl+Shift+9 | ⇧⌘9 |
 | Transform › Rotate 90° CCW | Ctrl+Shift+7 | ⇧⌘7 |
 | Transform › Remove Transform | Ctrl+Shift+Z | ⇧⌘Z |
+| Transform › Duplicate and Transform | Ctrl+Shift+Alt+T | ⌥⇧⌘T |
 | Timeline › Distribute to Layers | Ctrl+Shift+D | ⇧⌘D |
 | Align › Left | Ctrl+Alt+1 | ⌥⌘1 |
 | Align › Horizontal Center | Ctrl+Alt+2 | ⌥⌘2 |

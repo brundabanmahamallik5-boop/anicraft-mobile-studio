@@ -488,6 +488,10 @@ pub struct App {
     /// Open this layer's colour popup on the next frame (screenshots, the audit).
     pub tl_color_open: Option<anicraft_engine::doc::LayerId>,
     pub convert_last: crate::convert_symbol::Last,
+    /// Numerical transform panel state (`Ctrl+T`).
+    pub transform_panel: crate::transform_panel::TransformState,
+    /// Info panel cached pixel sample (`Ctrl+I`).
+    pub info_panel: crate::info_panel::InfoState,
     /// Expand Fill or Soften Fill Edges while its dialog is open, and what each was last given
     /// (ADR 0109).
     pub shape_dialog: Option<crate::shape_dialogs::ShapeDialog>,
@@ -861,6 +865,8 @@ pub const VIEW_SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+Shift+F9", "view.panel.colour"),
     ("Ctrl+F9", "view.panel.swatches"),
     ("Ctrl+F10", "view.panel.history"),
+    ("Ctrl+T", "view.panel.transform"),
+    ("Ctrl+I", "view.panel.info"),
     ("F4", "view.hide_panels"),
     // The open documents (ADR 0112): Close and Close All as in Animate, and the tab keys of
     // browsers (Ctrl+Tab and Ctrl+Shift+Tab work too).
@@ -972,6 +978,8 @@ impl App {
             tl_header_spill: 0.0,
             tl_color_open: None,
             convert_last: Default::default(),
+            transform_panel: Default::default(),
+            info_panel: Default::default(),
             shape_dialog: None,
             trace: None,
             doc_settings: None,
@@ -2093,7 +2101,11 @@ impl App {
                 let folder = self.run("library.new_folder", json!({"name": "Characters"})).and_then(|v| v["folder"].as_u64());
                 self.run("library.new_folder", json!({"name": "Props"}));
                 self.run("draw.rect", json!({"x": 820, "y": 120, "w": 140, "h": 90, "fill": "#e0a030", "object": true}));
-                self.convert_last = crate::convert_symbol::Last { folder: folder.map(anicraft_engine::doc::FolderId), kind: anicraft_engine::doc::SymbolKind::MovieClip };
+                self.convert_last = crate::convert_symbol::Last {
+                    folder: folder.map(anicraft_engine::doc::FolderId),
+                    kind: anicraft_engine::doc::SymbolKind::MovieClip,
+                    registration: crate::convert_symbol::Registration::C,
+                };
                 crate::convert_symbol::open(self);
             }
             Some("mixed") => {

@@ -1236,6 +1236,36 @@ impl EaseGroup {
     }
 }
 
+/// How a shape tween interpolates corners vs smooth curves (P-041).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShapeBlend {
+    #[default]
+    Distributive,
+    Angular,
+}
+
+impl ShapeBlend {
+    pub fn key(self) -> &'static str {
+        match self {
+            ShapeBlend::Distributive => "distributive",
+            ShapeBlend::Angular => "angular",
+        }
+    }
+
+    pub fn from_key(k: &str) -> Option<ShapeBlend> {
+        match k.trim().to_ascii_lowercase().as_str() {
+            "distributive" => Some(ShapeBlend::Distributive),
+            "angular" => Some(ShapeBlend::Angular),
+            _ => None,
+        }
+    }
+}
+
+fn is_distributive(b: &ShapeBlend) -> bool {
+    *b == ShapeBlend::Distributive
+}
+
 /// A tween from a keyframe to the next one.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Tween {
@@ -1247,6 +1277,15 @@ pub struct Tween {
     /// On a guided layer: turn with the motion guide as it bends.
     #[serde(default, skip_serializing_if = "is_false")]
     pub orient: bool,
+    /// Classic tween: snap registration point to an attached motion guide path.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub snap: bool,
+    /// Classic tween: keep nested Graphic symbol frames synchronized across keyframes.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub sync: bool,
+    /// Shape tween: Distributive (default smooth curves) or Angular (corner-preserving).
+    #[serde(default, skip_serializing_if = "is_distributive")]
+    pub blend: ShapeBlend,
     /// Property groups eased their own way (classic tweens; ADR 0081). Empty: one ease for all
     /// properties.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

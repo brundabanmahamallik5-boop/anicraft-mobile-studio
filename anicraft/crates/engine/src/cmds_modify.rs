@@ -47,6 +47,15 @@ pub fn specs() -> Vec<CommandSpec> {
             reset_transformation_point,
         ),
         c("modify.remove_transform", "Remove Transform", "Modify/Transform", Some("Ctrl+Shift+Z"), "{}", true, |s, p| s.each_layer(true, |s| remove_transform(s, p))),
+        c(
+            "modify.duplicate_and_transform",
+            "Duplicate and Transform",
+            "Modify/Transform",
+            Some("Ctrl+Shift+Alt+T"),
+            "{sx? (scale factor along X, default 1), sy? (scale factor along Y, default 1), rotate? (degrees clockwise, default 0), skew_x? (horizontal skew degrees in -89..89, default 0), skew_y? (vertical skew degrees in -89..89, default 0), tx? (horizontal offset per copy in px, default 0), ty? (vertical offset per copy in px, default 0), copies?: 1..=50 (default 1), origin?: selection|registration|center} duplicates the selection one or more times, stepping each copy's transform from the last and selecting the final copy → {copies, elements: [created element ids]}",
+            true,
+            duplicate_and_transform,
+        ),
         c("modify.distribute_to_layers", "Distribute to Layers", "Modify/Timeline", Some("Ctrl+Shift+D"), "{} each selected object (symbol instance, group, drawing object, text, bitmap) on the keyframe at the playhead moves to a new layer of its own just above its layer, named after its symbol when it is an instance, for the same frames. Each new layer keeps its layer's settings (camera depth, attachment, the layer it follows). Raw shapes stay where they are; refused for a tweened keyframe or the end of a tween, an instance that goes on from the keyframe before or after, a layer below full opacity, and mask, guide and other special layers → {layers: [new layer ids], left_raw}", true, distribute_to_layers),
         c("align.left", "Left", "Modify/Align", Some("Ctrl+Alt+1"), "{to_stage?}", true, |s, p| align(s, p, Edge::Left)),
         c("align.hcenter", "Horizontal Center", "Modify/Align", Some("Ctrl+Alt+2"), "{to_stage?}", true, |s, p| align(s, p, Edge::HCenter)),
@@ -836,4 +845,163 @@ fn distribute(s: &mut Session, horizontal: bool) -> Result<Value> {
         .collect();
     let n = translate_each(s, &moves)?;
     Ok(json!({"moved": n}))
+}
+
+/// Linear 2D transform from Scale factors, Rotation (°) and Skew H / V (°).
+pub fn linear_matrix(sx: f32, sy: f32, rotate_deg: f32, skew_x_deg: f32, skew_y_deg: f32) -> Result<Affine> {
+    for (name, val) in [("sx", sx), ("sy", sy), ("rotate", rotate_deg), ("skew_x", skew_x_deg), ("skew_y", skew_y_deg)] {
+        if !val.is_finite() {
+            return Err(EngineError::Param(format!("param '{name}' must be a finite number")));
+        }
+    }
+    if !(-89.0..=89.0).contains(&skew_x_deg) || !(-89.0..=89.0).contains(&skew_y_deg) {
+        return Err(EngineError::Param("params 'skew_x' and 'skew_y' must be between -89 and 89 degrees".into()));
+    }
+    if sx.abs() < 1e-4 || sy.abs() < 1e-4 || sx.abs() > 10_000.0 || sy.abs() > 10_000.0 {
+        return Err(EngineError::Param("scale factors must stay between 0.0001 and 10000 in magnitude".into()));
+    }
+    let skew = Affine { m: [1.0, skew_y_deg.to_radians().tan(), skew_x_deg.to_radians().tan(), 1.0, 0.0, 0.0] };
+    let lin = Affine::rotate(rotate_deg.to_radians()).mul(&skew).mul(&Affine::scale(sx, sy));
+    if !lin.is_finite() || lin.determinant().abs() < 1e-8 {
+        return Err(EngineError::Param("the transform is degenerate (it would collapse the artwork)".into()));
+    }
+    Ok(lin)
+}
+
+fn duplicate_and_transform(s: &mut Session, p: &Value) -> Result<Value> {
+    let sx = opt_f32(p, "sx")?.unwrap_or(1.0);
+    let sy = opt_f32(p, "sy")?.unwrap_or(1.0);
+    let rotate = opt_f32(p, "rotate")?.unwrap_or(0.0);
+    let skew_x = opt_f32(p, "skew_x")?.unwrap_or(0.0);
+    let skew_y = opt_f32(p, "skew_y")?.unwrap_or(0.0);
+    let tx = opt_f32(p, "tx")?.unwrap_or(0.0);
+    let ty = opt_f32(p, "ty")?.unwrap_or(0.0);
+    if !tx.is_finite() || !ty.is_finite() || tx.abs() > 1e6 || ty.abs() > 1e6 {
+        return Err(EngineError::Param("params 'tx' and 'ty' must be within ±1,000,000".into()));
+    }
+    let copies = opt_u32(p, "copies")?.unwrap_or(1);
+    if !(1..=50).contains(&copies) {
+        return Err(EngineError::Param("param 'copies' must be between 1 and 50".into()));
+    }
+    let lin = linear_matrix(sx, sy, rotate, skew_x, skew_y)?;
+    let mode = origin_param(p)?.unwrap_or(s.style.transform_origin);
+    let layers = s.selected_layers();
+    if layers.is_empty() {
+        return Err(EngineError::State("nothing is selected".into()));
+    }
+    let mut source: Vec<(LayerId, Vec<Element>)> = Vec::with_capacity(layers.len());
+    for &l in &layers {
+        let sel = s.selection.on(l);
+        let els = s.with_layer(l, |s| -> Result<Vec<Element>> {
+            let kf = s.editable_keyframe()?;
+            Ok(kf.elements.iter().filter(|e| sel.contains(&e.id)).map(|e| (**e).clone()).collect())
+        })?;
+        if !els.is_empty() {
+            source.push((l, els));
+        }
+    }
+    if source.is_empty() {
+        return Err(EngineError::State("nothing is selected".into()));
+    }
+    let mut sel_anchor = s
+        .transformation_point()
+        .filter(|(_, own)| *own)
+        .map(|(at, _)| at)
+        .unwrap_or_else(|| {
+            let b = s.selection_bounds();
+            if b.is_empty() { Vec2::ZERO } else { b.center() }
+        });
+
+    let mut per_element_pivot: Vec<Vec<Vec2>> = source
+        .iter()
+        .map(|(_, els)| {
+            els.iter()
+                .map(|e| {
+                    if mode == TransformOrigin::Registration && matches!(e.kind, ElementKind::Symbol { .. } | ElementKind::Group { .. }) {
+                        e.transform.translation()
+                    } else {
+                        let b = e.local_bounds(&s.doc);
+                        if b.is_empty() { e.transform.translation() } else { e.transform.apply(b.center()) }
+                    }
+                })
+                .collect()
+        })
+        .collect();
+
+    let mut last_selection = crate::Selection::default();
+    let mut last_created = Vec::new();
+    let id_map = crate::transfer::IdMap::default();
+    for _ in 0..copies {
+        let mut next_sel = crate::Selection::default();
+        let mut created_step = Vec::new();
+        if mode == TransformOrigin::Selection {
+            let step = Affine::translate(tx, ty)
+                .mul(&Affine::translate(sel_anchor.x, sel_anchor.y))
+                .mul(&lin)
+                .mul(&Affine::translate(-sel_anchor.x, -sel_anchor.y));
+            if !step.is_finite() {
+                return Err(EngineError::Param("the transform overflows".into()));
+            }
+            for (_, els) in &mut source {
+                for e in els.iter_mut() {
+                    let t = step.mul(&e.transform);
+                    let d = t.decompose();
+                    if !t.is_finite() || d.sx.abs() > 10_000.0 || d.sy.abs() > 10_000.0 || d.sx.abs() < 1e-4 || d.sy.abs() < 1e-4 {
+                        return Err(EngineError::Param("the transform would make an element too large or too small".into()));
+                    }
+                    e.transform = t;
+                }
+            }
+            sel_anchor = step.apply(sel_anchor);
+        } else {
+            for ((_, els), pivots) in source.iter_mut().zip(&mut per_element_pivot) {
+                for (e, piv) in els.iter_mut().zip(pivots.iter_mut()) {
+                    let step = Affine::translate(tx, ty)
+                        .mul(&Affine::translate(piv.x, piv.y))
+                        .mul(&lin)
+                        .mul(&Affine::translate(-piv.x, -piv.y));
+                    let t = step.mul(&e.transform);
+                    let d = t.decompose();
+                    if !t.is_finite() || d.sx.abs() > 10_000.0 || d.sy.abs() > 10_000.0 || d.sx.abs() < 1e-4 || d.sy.abs() < 1e-4 {
+                        return Err(EngineError::Param("the transform would make an element too large or too small".into()));
+                    }
+                    e.transform = t;
+                    *piv = step.apply(*piv);
+                }
+            }
+        }
+        for (layer, els) in &source {
+            let (fresh, _) = s.with_layer(*layer, |s| paste_layer(s, els, Vec2::ZERO, false, &id_map))?;
+            created_step.extend(fresh.iter().map(|id| id.0));
+            next_sel.extend_on(*layer, fresh);
+        }
+        last_selection = next_sel;
+        last_created = created_step;
+    }
+    s.selection = last_selection;
+    Ok(json!({"copies": copies, "elements": last_created}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn duplicate_and_transform_steps_copies_cumulatively_and_rejects_bad_params() {
+        let mut s = Session::default();
+        s.execute("draw.rect", &json!({"x": 0, "y": 0, "w": 40, "h": 20, "object": true})).unwrap();
+        let out = s
+            .execute("modify.duplicate_and_transform", &json!({"tx": 50, "ty": 10, "rotate": 30, "sx": 0.9, "sy": 0.9, "copies": 3}))
+            .unwrap();
+        assert_eq!(out["copies"], 3);
+        let els = &s.active_layer().unwrap().keyframes[0].elements;
+        assert_eq!(els.len(), 4, "original + 3 stepped copies");
+        let last = els.last().unwrap();
+        let d = last.transform.decompose();
+        assert!((d.rotation.to_degrees() - 90.0).abs() < 1e-2, "3 × 30° = 90°, got {}", d.rotation.to_degrees());
+        assert!((d.sx - 0.729).abs() < 1e-2, "0.9^3 = 0.729, got {}", d.sx);
+        assert_eq!(s.selection.on(s.layer), vec![last.id]);
+        assert!(s.execute("modify.duplicate_and_transform", &json!({"copies": 51})).is_err());
+        assert!(s.execute("modify.duplicate_and_transform", &json!({"skew_x": 90})).is_err());
+    }
 }

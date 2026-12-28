@@ -417,16 +417,16 @@ pub(crate) fn evaluate_tweened<'a>(layer: &'a Layer, frame: u32, guide: Option<&
         return Some((kf.start, Cow::Borrowed(&kf.elements)));
     }
     let t = Progress::of(tween, (frame - kf.start) as f32 / kf.duration.max(1) as f32);
-    let morph = tween.kind == TweenKind::Shape;
+    let morph = (tween.kind == TweenKind::Shape).then_some(tween.blend);
     let path = guide.map(|g| (g, tween.orient));
     let runs = |els: &[Arc<Element>]| els.iter().filter(|e| raw_stroke(e).is_some()).count();
     // Along a motion guide the runs are joined even when both keys have as many: a guide places
     // each element by its own origin, so runs left to pair one by one would each take their own
     // way along it and leave the fill they edge.
-    if morph && (runs(&kf.elements) != runs(&next.elements) || (path.is_some() && runs(&kf.elements) > 0)) {
-        return Some((kf.start, Cow::Owned(morph_raw_strokes(kf, next, t, path))));
+    if morph.is_some() && (runs(&kf.elements) != runs(&next.elements) || (path.is_some() && runs(&kf.elements) > 0)) {
+        return Some((kf.start, Cow::Owned(morph_raw_strokes(kf, next, t, tween.blend, path))));
     }
-    let pairs = if morph && !kf.hints.is_empty() { crate::hints::hint_pairs(kf, next) } else { Vec::new() };
+    let pairs = if morph.is_some() && !kf.hints.is_empty() { crate::hints::hint_pairs(kf, next) } else { Vec::new() };
     let els = kf
         .elements
         .iter()
@@ -641,7 +641,7 @@ fn collapsed(e: &Element) -> Element {
 /// pairing the runs one by one. An outline with no partner shrinks away or grows in. Hints
 /// steer the outlines (and the other elements) they are placed on at both ends. Everything else
 /// pairs in order, as in a plain shape tween.
-fn morph_raw_strokes(kf: &crate::Keyframe, next: &crate::Keyframe, t: Progress, guide: Option<(&PathWalk, bool)>) -> Vec<Arc<Element>> {
+fn morph_raw_strokes(kf: &crate::Keyframe, next: &crate::Keyframe, t: Progress, blend: crate::ShapeBlend, guide: Option<(&PathWalk, bool)>) -> Vec<Arc<Element>> {
     let (a, b) = (&kf.elements, &next.elements);
     let (mut runs_a, mut runs_b) = (joined_runs(a, guide.is_some()), joined_runs(b, guide.is_some()));
     if guide.is_some() {
@@ -684,7 +684,7 @@ fn morph_raw_strokes(kf: &crate::Keyframe, next: &crate::Keyframe, t: Progress, 
         if raw_stroke(x).is_none() {
             let y = rest_b.next();
             out.push(
-                y.and_then(|(j, y)| interpolate(x, y, t, true, &hints(&|h| h == i, &|h| h == j, x, y), guide)).map_or_else(|| x.clone(), Arc::new),
+                y.and_then(|(j, y)| interpolate(x, y, t, Some(blend), &hints(&|h| h == i, &|h| h == j, x, y), guide)).map_or_else(|| x.clone(), Arc::new),
             );
             continue;
         }
@@ -705,10 +705,10 @@ fn morph_raw_strokes(kf: &crate::Keyframe, next: &crate::Keyframe, t: Progress, 
                 } else {
                     (Cow::Owned(chained_for_morph(&ra.el)), Cow::Owned(chained_for_morph(&rb.el)))
                 };
-                interpolate(&x, &y, t, true, &hints(&|h| ra.members.contains(&h), &|h| rb.members.contains(&h), &x, &y), guide)
+                interpolate(&x, &y, t, Some(blend), &hints(&|h| ra.members.contains(&h), &|h| rb.members.contains(&h), &x, &y), guide)
             }
             // No partner on the end keyframe: it shrinks away.
-            None => interpolate(&ra.el, &collapsed(&ra.el), t, false, &[], guide),
+            None => interpolate(&ra.el, &collapsed(&ra.el), t, None, &[], guide),
         };
         let el = Arc::new(el.unwrap_or_else(|| ra.el.clone()));
         if let Some(slot) = tweened.get_mut(k) {
@@ -718,7 +718,7 @@ fn morph_raw_strokes(kf: &crate::Keyframe, next: &crate::Keyframe, t: Progress, 
     }
     // Outlines only on the end keyframe grow in.
     for (_, rb) in runs_b.iter().enumerate().filter(|(m, _)| !partner.contains(&Some(*m))) {
-        if let Some(el) = interpolate(&collapsed(&rb.el), &rb.el, t, false, &[], guide) {
+        if let Some(el) = interpolate(&collapsed(&rb.el), &rb.el, t, None, &[], guide) {
             out.push(Arc::new(el));
         }
     }
@@ -729,21 +729,25 @@ fn morph_raw_strokes(kf: &crate::Keyframe, next: &crate::Keyframe, t: Progress, 
 /// shapes of different structure blend through [`anicraft_geom::morph`], steered by `hints`
 /// (shape hints in each element's own space, ADR 0023); otherwise a shape changes only when
 /// both keyframes share its structure.
-fn interpolate(a: &Element, b: &Element, pr: Progress, morph: bool, hints: &[(anicraft_geom::Vec2, anicraft_geom::Vec2)], guide: Option<(&PathWalk, bool)>) -> Option<Element> {
+fn interpolate(a: &Element, b: &Element, pr: Progress, morph: Option<crate::ShapeBlend>, hints: &[(anicraft_geom::Vec2, anicraft_geom::Vec2)], guide: Option<(&PathWalk, bool)>) -> Option<Element> {
     let t = pr.main;
     let kind = match (&a.kind, &b.kind) {
         (ElementKind::Shape(sa), ElementKind::Shape(sb)) => {
             // Warped on both keyframes (ADR 0079): the pins tween and bend the outline as drawn.
             let warp = match (sa.live_warp(), sb.live_warp()) {
-                (Some(wa), Some(wb)) if !morph || hints.is_empty() => wa.lerp(wb, t),
+                (Some(wa), Some(wb)) if morph.is_none() || hints.is_empty() => wa.lerp(wb, t),
                 _ => None,
             };
             let path = if let Some(w) = &warp {
                 w.outline()
             } else if Arc::ptr_eq(&sa.path, &sb.path) && hints.is_empty() {
                 sa.path.clone()
-            } else if morph {
-                anicraft_geom::morph::morph_hinted(&sa.path, &sb.path, hints, t).map(Arc::new).unwrap_or_else(|| sa.path.clone())
+            } else if let Some(blend) = morph {
+                let morphed = match blend {
+                    crate::ShapeBlend::Distributive => anicraft_geom::morph::morph_hinted(&sa.path, &sb.path, hints, t),
+                    crate::ShapeBlend::Angular => anicraft_geom::morph::morph_angular_hinted(&sa.path, &sb.path, hints, t),
+                };
+                morphed.map(Arc::new).unwrap_or_else(|| sa.path.clone())
             } else {
                 sa.path.lerp(&sb.path, t).map(Arc::new).unwrap_or_else(|| sa.path.clone())
             };

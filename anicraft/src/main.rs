@@ -63,6 +63,8 @@ mod gpu_stage;
 mod gpu_watch;
 mod gradient_tool;
 mod icons;
+mod info_panel;
+mod transform_panel;
 mod keymap;
 #[cfg(not(target_arch = "wasm32"))]
 mod launch_profile;

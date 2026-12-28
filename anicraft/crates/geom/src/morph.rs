@@ -806,6 +806,79 @@ pub fn morph_hinted(a: &Path, b: &Path, hints: &[(Vec2, Vec2)], t: f32) -> Optio
     x.lerp(&y, t)
 }
 
+/// Angular blend mode: anchors sharpest corners when no user hints are given and keeps flat
+/// edges polygonal instead of rounding corners smoothly.
+pub fn morph_angular_hinted(a: &Path, b: &Path, hints: &[(Vec2, Vec2)], t: f32) -> Option<Path> {
+    if t <= 0.0 {
+        return compatible_hinted(a, b, hints).map(|(x, _)| x);
+    }
+    if t >= 1.0 {
+        return compatible_hinted(a, b, hints).map(|(_, y)| y);
+    }
+    let sharp = |p: &Path| -> Option<Vec2> {
+        let s = subpaths(p).into_iter().next()?;
+        let pts: Vec<Vec2> = anchors(&s).collect();
+        if pts.len() < 3 {
+            return pts.first().copied();
+        }
+        let n = pts.len();
+        let mut best: Option<(f32, Vec2)> = None;
+        for i in 0..n {
+            let prev = pts[(i + n - 1) % n];
+            let cur = pts[i];
+            let next = pts[(i + 1) % n];
+            let u = (cur - prev).normalized();
+            let v = (next - cur).normalized();
+            let dot = u.dot(v);
+            if dot.is_finite() && dot < 0.75 && best.is_none_or(|(b_dot, _)| dot < b_dot) {
+                best = Some((dot, cur));
+            }
+        }
+        best.map(|(_, pt)| pt).or_else(|| pts.first().copied())
+    };
+    let auto_hint;
+    let effective = if hints.is_empty()
+        && let (Some(ca), Some(cb)) = (sharp(a), sharp(b))
+    {
+        auto_hint = [(ca, cb)];
+        &auto_hint[..]
+    } else {
+        hints
+    };
+    let out = morph_hinted(a, b, effective, t)?;
+    let mut cmds = Vec::with_capacity(out.cmds.len());
+    let mut prev = Vec2::ZERO;
+    for c in out.cmds {
+        match c {
+            PathCmd::MoveTo(p) => {
+                prev = p;
+                cmds.push(PathCmd::MoveTo(p));
+            }
+            PathCmd::CubicTo(c1, c2, p) => {
+                // Keep collinear edges crisp lines while leaving curved segments intact.
+                let chord = p - prev;
+                let len = chord.length();
+                let collinear = if len > 1e-4 {
+                    let dir = chord * (1.0 / len);
+                    let d1 = ((c1 - prev) - dir * (c1 - prev).dot(dir)).length();
+                    let d2 = ((c2 - prev) - dir * (c2 - prev).dot(dir)).length();
+                    d1 < 0.5 && d2 < 0.5
+                } else {
+                    true
+                };
+                if collinear {
+                    cmds.push(PathCmd::CubicTo(prev.lerp(p, 1.0 / 3.0), prev.lerp(p, 2.0 / 3.0), p));
+                } else {
+                    cmds.push(PathCmd::CubicTo(c1, c2, p));
+                }
+                prev = p;
+            }
+            other => cmds.push(other),
+        }
+    }
+    Some(Path { cmds })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

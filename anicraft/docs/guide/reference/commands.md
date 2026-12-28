@@ -1,6 +1,6 @@
 # Command reference
 
-Everything you can do in AniCraft is a command: the menus, the shortcuts, the command palette (**Ctrl+K**, macOS **⌘K**), `anicraft-cli` and AI assistants over MCP all run the same 447 commands, listed here by menu. The id is what scripts and [working headless](../working-headless.md) use; the parameters are what a command takes as JSON. Commands that change the document are one undo step each. Your own shortcuts (**Edit › Keyboard Shortcuts**) replace the defaults shown here; see the [shortcut reference](shortcuts.md).
+Everything you can do in AniCraft is a command: the menus, the shortcuts, the command palette (**Ctrl+K**, macOS **⌘K**), `anicraft-cli` and AI assistants over MCP all run the same 449 commands, listed here by menu. The id is what scripts and [working headless](../working-headless.md) use; the parameters are what a command takes as JSON. Commands that change the document are one undo step each. Your own shortcuts (**Edit › Keyboard Shortcuts**) replace the defaults shown here; see the [shortcut reference](shortcuts.md).
 
 This page is generated from the command registry, so it always matches the version of AniCraft it came with.
 
@@ -225,7 +225,7 @@ This page is generated from the command registry, so it always matches the versi
 - **Send to Back** `arrange.send_to_back` · Modify › Arrange · **Ctrl+Shift+Down** (macOS **⇧⌘↓**) · changes the document
   Parameters: `{} (within each layer)`
 - **Convert to Symbol…** `modify.convert_to_symbol` · **F8** · changes the document
-  Parameters: `{name? (default: the next free “Symbol n”; a name the folder holds gets a number), kind?: graphic|movie_clip|button (default: graphic), folder?: Library folder id (default: the top level)} → {symbol, instance, name, layer, folder} (a selection on several layers becomes one symbol with those layers inside; the instance lands on the topmost)`
+  Parameters: `{name? (default: the next free “Symbol n”; a name the folder holds gets a number), kind?: graphic|movie_clip|button (default: graphic), folder?: Library folder id (default: the top level), registration?: tl|tc|tr|cl|c|cr|bl|bc|br (default: c — which point of the artwork's bounds becomes the symbol's (0, 0) registration point)} → {symbol, instance, name, layer, folder} (a selection on several layers becomes one symbol with those layers inside; the instance lands on the topmost)`
 - **Convert to Bitmap** `modify.convert_to_bitmap` · changes the document
   Parameters: `{} the selection, as it is drawn at the playhead, becomes one bitmap in the Library (the next free “Bitmap n”), placed where the selection was, on the topmost of its layers, and selected → {bitmap, element, name, width, height}`
 - **Trace Bitmap…** `modify.trace_bitmap` · Modify › Bitmap · changes the document
@@ -260,6 +260,8 @@ This page is generated from the command registry, so it always matches the versi
   Parameters: `{} puts the selected symbol instances' transformation point back at the centre (none kept: tools use the centre of the box, tweens the registration point) → {reset}`
 - **Remove Transform** `modify.remove_transform` · Modify › Transform · **Ctrl+Shift+Z** (macOS **⇧⌘Z**) · changes the document
   Parameters: `{}`
+- **Duplicate and Transform** `modify.duplicate_and_transform` · Modify › Transform · **Ctrl+Shift+Alt+T** (macOS **⌥⇧⌘T**) · changes the document
+  Parameters: `{sx? (scale factor along X, default 1), sy? (scale factor along Y, default 1), rotate? (degrees clockwise, default 0), skew_x? (horizontal skew degrees in -89..89, default 0), skew_y? (vertical skew degrees in -89..89, default 0), tx? (horizontal offset per copy in px, default 0), ty? (vertical offset per copy in px, default 0), copies?: 1..=50 (default 1), origin?: selection|registration|center} duplicates the selection one or more times, stepping each copy's transform from the last and selecting the final copy → {copies, elements: [created element ids]}`
 - **Distribute to Layers** `modify.distribute_to_layers` · Modify › Timeline · **Ctrl+Shift+D** (macOS **⇧⌘D**) · changes the document
   Parameters: `{} each selected object (symbol instance, group, drawing object, text, bitmap) on the keyframe at the playhead moves to a new layer of its own just above its layer, named after its symbol when it is an instance, for the same frames. Each new layer keeps its layer's settings (camera depth, attachment, the layer it follows). Raw shapes stay where they are; refused for a tweened keyframe or the end of a tween, an instance that goes on from the keyframe before or after, a layer below full opacity, and mask, guide and other special layers → {layers: [new layer ids], left_raw}`
 - **Left** `align.left` · Modify › Align · **Ctrl+Alt+1** (macOS **⌥⌘1**) · changes the document
@@ -433,6 +435,8 @@ These commands have no menu item: the panels, the stage and the timeline use the
   Parameters: `{easing: a preset name (Linear, QuadIn … ElasticInOut) | {classic: -100..100} | {bezier: [x1, y1, x2, y2]} | {custom: {points: [..]} | [[x, y], ..]} | {saved: name} | {plugin: id, ease: id} (an ease plug-in's; the tween keeps its sampled curve), group?: all|position|rotation|scale|color|filters (classic tweens: that property group's own ease), layer?, frame?}`
 - **Orient to Path** `timeline.set_orient` · changes the document
   Parameters: `{orient: bool, layer?, frame?}`
+- **Tween Options** `timeline.set_tween_options` · changes the document
+  Parameters: `{snap?: bool (classic tween: snap keyframes onto attached motion guide), sync?: bool (classic tween: synchronize nested graphic symbol frames across keyframes), blend?: distributive|angular (shape tween blend mode), layer?, frame?} → {snap, sync, blend}`
 - **Keep Area** `timeline.set_keep_area` · changes the document
   Parameters: `{keep_area: bool, layer?, frame?}: squash and stretch that keeps the object's area (ADR 0115). The span's tween (classic, shape or motion) moves scale X and Y geometrically between keys instead of in straight lines, so keys of one area keep it on every frame; on a motion tween a scale axis without keys of its own follows the other inversely. Off by default`
 - **Frame Label** `timeline.set_label` · changes the document

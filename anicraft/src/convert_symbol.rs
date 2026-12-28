@@ -18,12 +18,64 @@ pub enum Purpose {
     MotionTween { layer: LayerId, frame: u32 },
 }
 
+/// Which point of the artwork's bounds becomes the symbol's `(0, 0)` registration point (P-021).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Registration {
+    Tl,
+    Tc,
+    Tr,
+    Cl,
+    #[default]
+    C,
+    Cr,
+    Bl,
+    Bc,
+    Br,
+}
+
+impl Registration {
+    pub const GRID: [[Registration; 3]; 3] = [
+        [Registration::Tl, Registration::Tc, Registration::Tr],
+        [Registration::Cl, Registration::C, Registration::Cr],
+        [Registration::Bl, Registration::Bc, Registration::Br],
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Registration::Tl => "tl",
+            Registration::Tc => "tc",
+            Registration::Tr => "tr",
+            Registration::Cl => "cl",
+            Registration::C => "c",
+            Registration::Cr => "cr",
+            Registration::Bl => "bl",
+            Registration::Bc => "bc",
+            Registration::Br => "br",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Registration::Tl => tr_noop!("Top left"),
+            Registration::Tc => tr_noop!("Top center"),
+            Registration::Tr => tr_noop!("Top right"),
+            Registration::Cl => tr_noop!("Middle left"),
+            Registration::C => tr_noop!("Center"),
+            Registration::Cr => tr_noop!("Middle right"),
+            Registration::Bl => tr_noop!("Bottom left"),
+            Registration::Bc => tr_noop!("Bottom center"),
+            Registration::Br => tr_noop!("Bottom right"),
+        }
+    }
+}
+
 /// The dialog while it is open.
 pub struct ConvertDialog {
     pub purpose: Purpose,
     pub name: String,
     pub kind: SymbolKind,
     pub folder: Option<FolderId>,
+    pub registration: Registration,
     /// The first control takes the keyboard on the first frame.
     focus: bool,
 }
@@ -37,13 +89,14 @@ pub const KINDS: [SymbolKind; 3] = [SymbolKind::MovieClip, SymbolKind::Button, S
 pub struct Last {
     pub folder: Option<FolderId>,
     pub kind: SymbolKind,
+    pub registration: Registration,
 }
 
 impl Default for Last {
     /// The first conversion offers a movie clip at the top level, as Animate does (#419). The
     /// command's own default stays a graphic, so scripts keep making what they made.
     fn default() -> Self {
-        Last { folder: None, kind: SymbolKind::MovieClip }
+        Last { folder: None, kind: SymbolKind::MovieClip, registration: Registration::C }
     }
 }
 
@@ -62,7 +115,14 @@ pub fn open(app: &mut App) {
     app.playing = false;
     let folder = remembered(&app.s.doc, app.convert_last);
     let name = app.s.doc.numbered_name(folder, "Symbol", app.s.doc.library.len() + 1); // i18n-exempt: a new symbol's default name is document text, as the engine gives it
-    app.convert = Some(ConvertDialog { purpose: Purpose::Symbol, name, kind: app.convert_last.kind, folder, focus: true });
+    app.convert = Some(ConvertDialog {
+        purpose: Purpose::Symbol,
+        name,
+        kind: app.convert_last.kind,
+        folder,
+        registration: app.convert_last.registration,
+        focus: true,
+    });
 }
 
 /// Opens the confirmation dialog when Create Motion Tween needs to convert the keyframe's artwork
@@ -78,6 +138,7 @@ pub fn open_for_motion_tween(app: &mut App) {
         name: String::new(),
         kind: app.convert_last.kind,
         folder: None,
+        registration: app.convert_last.registration,
         focus: true,
     });
 }
@@ -119,6 +180,40 @@ fn kind_row(ui: &mut egui::Ui, kind: &mut SymbolKind) -> egui::Response {
     resp.unwrap_or_else(|| ui.response())
 }
 
+/// Interactive 3×3 Registration grid (P-021): click any corner, edge midpoint or centre.
+fn registration_row(ui: &mut egui::Ui, reg: &mut Registration) {
+    form_row(ui, FORM_LABEL_DOCK, tr!("Registration"), |ui| {
+        let cell = 14.0_f32;
+        let gap = 2.0_f32;
+        let side = cell * 3.0 + gap * 2.0;
+        ui.vertical(|ui| {
+            let (outer, _) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::hover());
+            for (r, row) in Registration::GRID.iter().enumerate() {
+                for (c, &point) in row.iter().enumerate() {
+                    let min = outer.min + egui::vec2(c as f32 * (cell + gap), r as f32 * (cell + gap));
+                    let rect = egui::Rect::from_min_size(min, egui::vec2(cell, cell));
+                    let resp = ui.interact(rect, ui.scope_id().with(("reg_cell", r, c)), egui::Sense::click());
+                    let active = *reg == point;
+                    let fill = if active { T.accent } else if resp.hovered() { T.hover } else { T.field };
+                    let stroke = if active { T.accent } else { T.border };
+                    ui.painter().rect_filled(rect, crate::theme::SQUARE, fill);
+                    ui.painter().rect_stroke(rect, crate::theme::SQUARE, egui::Stroke::new(1.0, stroke), egui::StrokeKind::Inside);
+                    if active {
+                        ui.painter().rect_filled(rect.shrink(4.0), crate::theme::SQUARE, T.on_fill);
+                    }
+                    let label = crate::i18n::t(point.label());
+                    crate::a11y::control(ui, &resp, egui::accesskit::Role::RadioButton, &label, Some(active));
+                    if resp.on_hover_text(label).clicked() {
+                        *reg = point;
+                    }
+                }
+            }
+        });
+        ui.add_space(6.0);
+        ui.label(text(Type::Caption, crate::i18n::t(reg.label())));
+    });
+}
+
 pub fn window(app: &mut App, ctx: &egui::Context) {
     let Some(d) = &mut app.convert else { return };
     let (mut submit, mut cancel) = (false, false);
@@ -144,6 +239,7 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
                     }
                 });
                 kind_row(ui, &mut d.kind);
+                registration_row(ui, &mut d.registration);
                 form_row(ui, FORM_LABEL_DOCK, tr!("Folder"), |ui| {
                     egui::ComboBox::from_id_salt("convert_folder")
                         .width(200.0)
@@ -235,11 +331,11 @@ fn accept(app: &mut App) {
     match d.purpose {
         Purpose::Symbol => {
             let name = d.name.trim();
-            let mut params = json!({"kind": kind_key(d.kind), "folder": d.folder.map(|f| f.0)});
+            let mut params = json!({"kind": kind_key(d.kind), "folder": d.folder.map(|f| f.0), "registration": d.registration.key()});
             if !name.is_empty() {
                 params["name"] = json!(name);
             }
-            app.convert_last = Last { folder: d.folder, kind: d.kind };
+            app.convert_last = Last { folder: d.folder, kind: d.kind, registration: d.registration };
             if let Some(f) = d.folder {
                 app.library.expanded.extend(app.s.doc.folder_chain(f));
             }
@@ -262,7 +358,7 @@ mod tests {
     fn the_remembered_folder_is_offered_while_it_exists() {
         let mut s = Session::new(sample::demo());
         let f = FolderId(s.execute("library.new_folder", &json!({"name": "Props"})).unwrap()["folder"].as_u64().unwrap());
-        let last = Last { folder: Some(f), kind: SymbolKind::MovieClip };
+        let last = Last { folder: Some(f), kind: SymbolKind::MovieClip, registration: Registration::C };
         assert_eq!(remembered(&s.doc, last), Some(f));
         s.execute("library.delete", &json!({"items": [{"folder": f.0}]})).unwrap();
         assert_eq!(remembered(&s.doc, last), None, "a deleted folder falls back to the top level");
@@ -378,5 +474,23 @@ mod tests {
         assert!(app.convert.is_none(), "no dialog for an existing symbol instance");
         assert_eq!(app.s.doc.library.len(), lib_count, "no new symbol created");
         assert!(app.s.active_layer().and_then(|l| l.keyframes.first()).is_some_and(|k| k.motion.is_some()));
+    }
+
+    #[test]
+    fn registration_point_sets_symbol_origin_and_is_remembered() {
+        let ctx = egui::Context::default();
+        let mut app = App::with_context(&ctx, Session::default(), Some(std::path::PathBuf::from("unused.png")));
+        app.run("draw.rect", json!({"x": 100, "y": 50, "w": 40, "h": 20, "object": true}));
+        let expected_tl = app.s.selection_bounds().min;
+        open(&mut app);
+        let d = app.convert.as_mut().expect("dialog opens");
+        assert_eq!(d.registration, Registration::C);
+        d.name = "CornerReg".into();
+        d.registration = Registration::Tl;
+        accept(&mut app);
+        let (_, inst) = app.s.selected_elements().into_iter().next().expect("instance selected");
+        let t = inst.transform.translation();
+        assert!((t.x - expected_tl.x).abs() < 1e-2 && (t.y - expected_tl.y).abs() < 1e-2, "expected top-left origin near {expected_tl:?}, got ({}, {})", t.x, t.y);
+        assert_eq!(app.convert_last.registration, Registration::Tl);
     }
 }

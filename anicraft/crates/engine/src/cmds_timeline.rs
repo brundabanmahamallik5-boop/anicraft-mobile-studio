@@ -2,7 +2,7 @@
 
 use crate::params::*;
 use crate::{CommandSpec, EngineError, MAX_FRAME, Result, Session};
-use anicraft_doc::{ElementId, Keyframe, Layer, LayerId, LayerKind, Tween, TweenKind, evaluate_layer_elements};
+use anicraft_doc::{ElementId, Keyframe, Layer, LayerId, LayerKind, ShapeBlend, Tween, TweenKind, evaluate_layer_elements};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -23,6 +23,15 @@ pub fn specs() -> Vec<CommandSpec> {
         c("timeline.remove_tween", "Remove Tween", "Insert", None, "{layer? | layers?: [..], frame?, count?} (a motion tween leaves its object as it is on the first frame)", true, remove_tween),
         c("timeline.set_easing", "Set Tween Easing", "", None, "{easing: a preset name (Linear, QuadIn … ElasticInOut) | {classic: -100..100} | {bezier: [x1, y1, x2, y2]} | {custom: {points: [..]} | [[x, y], ..]} | {saved: name} | {plugin: id, ease: id} (an ease plug-in's; the tween keeps its sampled curve), group?: all|position|rotation|scale|color|filters (classic tweens: that property group's own ease), layer?, frame?}", true, set_easing),
         c("timeline.set_orient", "Orient to Path", "", None, "{orient: bool, layer?, frame?}", true, set_orient),
+        c(
+            "timeline.set_tween_options",
+            "Tween Options",
+            "",
+            None,
+            "{snap?: bool (classic tween: snap keyframes onto attached motion guide), sync?: bool (classic tween: synchronize nested graphic symbol frames across keyframes), blend?: distributive|angular (shape tween blend mode), layer?, frame?} → {snap, sync, blend}",
+            true,
+            set_tween_options,
+        ),
         c(
             "timeline.set_keep_area",
             "Keep Area",
@@ -152,6 +161,102 @@ fn set_orient(s: &mut Session, p: &Value) -> Result<Value> {
     let t = k.tween.as_mut().ok_or_else(|| EngineError::State("this span has no tween; create one first".into()))?;
     t.orient = orient;
     Ok(json!({"orient": orient}))
+}
+
+/// Snap, Sync (Classic tween) and Blend (Shape tween) options (P-041).
+fn set_tween_options(s: &mut Session, p: &Value) -> Result<Value> {
+    let snap = opt_bool(p, "snap")?;
+    let sync = opt_bool(p, "sync")?;
+    let blend = match opt_str(p, "blend")? {
+        None => None,
+        Some(k) => Some(ShapeBlend::from_key(k).ok_or_else(|| EngineError::Param(format!("param 'blend' must be distributive or angular, not '{k}'")))?),
+    };
+    if snap.is_none() && sync.is_none() && blend.is_none() {
+        return Err(EngineError::Param("pass at least one of 'snap', 'sync' or 'blend'".into()));
+    }
+    let (layer_opt, frame) = target(s, p)?;
+    let layer_id = layer_opt.unwrap_or(s.layer);
+    let (start, duration, kind_after, parent_guide) = {
+        let tl = s.timeline();
+        let layer = tl.layer(layer_id).ok_or_else(|| EngineError::State(format!("no layer {}", layer_id.0)))?;
+        let kf = layer.keyframe_at(frame).ok_or_else(|| EngineError::State(format!("no keyframe at frame {}", frame + 1)))?;
+        let t = kf.tween.as_ref().ok_or_else(|| EngineError::State("this span has no tween; create one first".into()))?;
+        (kf.start, kf.duration, t.kind, layer.parent)
+    };
+    if kind_after == TweenKind::Shape && (snap.is_some() || sync.is_some()) {
+        return Err(EngineError::State("'snap' and 'sync' only apply to classic tweens".into()));
+    }
+    if kind_after == TweenKind::Classic && blend.is_some() {
+        return Err(EngineError::State("'blend' only applies to shape tweens".into()));
+    }
+    let guide_walk = if snap == Some(true) {
+        let tl = s.timeline();
+        parent_guide
+            .and_then(|pid| tl.layer(pid))
+            .filter(|g| g.kind == LayerKind::Guide)
+            .and_then(|g| anicraft_doc::guide_walk(g, start))
+    } else {
+        None
+    };
+
+    let tl = crate::editing::edited_mut(&mut s.doc, s.scene, &s.editing)?;
+    let layer = tl.layer_mut(layer_id).ok_or_else(|| EngineError::State(format!("no layer {}", layer_id.0)))?;
+    let idx = layer.keyframe_index_at(frame).ok_or_else(|| EngineError::State(format!("no keyframe at frame {}", frame + 1)))?;
+    let mut synced_next: Option<(anicraft_doc::SymbolId, u32)> = None;
+    {
+        let k = layer.keyframes.get_mut(idx).map(Arc::make_mut).ok_or_else(|| EngineError::State("no keyframe".into()))?;
+        let t = k.tween.as_mut().ok_or_else(|| EngineError::State("this span has no tween".into()))?;
+        if let Some(v) = snap {
+            t.snap = v;
+        }
+        if let Some(v) = sync {
+            t.sync = v;
+        }
+        if let Some(b) = blend {
+            t.blend = b;
+        }
+        if let Some(walk) = &guide_walk
+            && let Some(first) = k.elements.first_mut()
+        {
+            let mut el = Arc::unwrap_or_clone(first.clone());
+            let cur = el.transform.translation();
+            let nearest = walk.at(walk.project(cur));
+            el.transform.m[4] = nearest.x;
+            el.transform.m[5] = nearest.y;
+            *first = Arc::new(el);
+        }
+        if sync == Some(true)
+            && let Some(anicraft_doc::ElementKind::Symbol { symbol, first_frame, .. }) = k.elements.first().map(|e| &e.kind)
+        {
+            synced_next = Some((*symbol, first_frame.saturating_add(duration)));
+        }
+    }
+    if let Some((walk, next_kf)) = guide_walk.as_ref().zip(layer.keyframes.get_mut(idx + 1).map(Arc::make_mut))
+        && next_kf.start == start + duration
+        && let Some(first) = next_kf.elements.first_mut()
+    {
+        let mut el = Arc::unwrap_or_clone(first.clone());
+        let cur = el.transform.translation();
+        let nearest = walk.at(walk.project(cur));
+        el.transform.m[4] = nearest.x;
+        el.transform.m[5] = nearest.y;
+        *first = Arc::new(el);
+    }
+    if let Some((sym, expected_ff)) = synced_next
+        && let Some(next_kf) = layer.keyframes.get_mut(idx + 1).map(Arc::make_mut)
+        && next_kf.start == start + duration
+        && let Some(first) = next_kf.elements.first_mut()
+    {
+        let mut el = Arc::unwrap_or_clone(first.clone());
+        if let anicraft_doc::ElementKind::Symbol { symbol, first_frame, .. } = &mut el.kind
+            && *symbol == sym
+        {
+            *first_frame = expected_ff;
+        }
+        *first = Arc::new(el);
+    }
+    let t = layer.keyframes.get(idx).and_then(|k| k.tween.as_ref()).ok_or_else(|| EngineError::State("no tween".into()))?;
+    Ok(json!({"snap": t.snap, "sync": t.sync, "blend": t.blend.key()}))
 }
 
 /// Keep area (ADR 0115): the span's tween, of any kind, scales geometrically.
@@ -792,12 +897,15 @@ fn apply_tween(k: &mut Keyframe, kind: TweenKind, given: Option<&anicraft_doc::E
     // tween keeps its property groups' eases (a shape tween has one ease, as in Animate).
     let easing = given.cloned().unwrap_or_else(|| k.tween.as_ref().map(|t| t.easing.clone()).unwrap_or_default());
     let orient = k.tween.as_ref().is_some_and(|t| t.orient);
+    let snap = k.tween.as_ref().is_some_and(|t| t.snap);
+    let sync = k.tween.as_ref().is_some_and(|t| t.sync);
+    let blend = k.tween.as_ref().map(|t| t.blend).unwrap_or_default();
     let keep_area = k.tween.as_ref().is_some_and(|t| t.keep_area);
     let groups = if kind == TweenKind::Classic { k.tween.as_ref().map(|t| t.groups.clone()).unwrap_or_default() } else { Vec::new() };
     // It replaces a motion tween, keeping the object as it is on the first frame.
     crate::cmds_motion::bake_first_frame(k);
     let label = easing.label();
-    k.tween = Some(Tween { easing, kind, orient, groups, keep_area });
+    k.tween = Some(Tween { easing, kind, orient, snap, sync, blend, groups, keep_area });
     // Shape hints only mean something to a shape tween.
     if kind != TweenKind::Shape {
         k.hints.clear();
@@ -1749,5 +1857,43 @@ mod layer_clipboard_tests {
         let el = &dst.timeline().layer(pasted_id).unwrap().keyframes[0].elements[0];
         let anicraft_doc::ElementKind::Symbol { symbol, .. } = el.kind else { panic!("expected symbol") };
         assert_eq!(symbol, dst.doc.library[0].id);
+    }
+
+    #[test]
+    fn tween_options_snap_sync_and_blend_work_and_validate_tween_kind() {
+        let mut s = Session::default();
+        s.execute("draw.rect", &json!({"x": 0, "y": 0, "w": 30, "h": 30, "object": true})).unwrap();
+        s.execute("modify.convert_to_symbol", &json!({"name": "SyncBox", "kind": "graphic"})).unwrap();
+        s.execute("timeline.insert_frame", &json!({"count": 10})).unwrap();
+        s.execute("timeline.goto", &json!({"frame": 10})).unwrap();
+        s.execute("timeline.insert_keyframe", &json!({})).unwrap();
+        s.execute("timeline.goto", &json!({"frame": 0})).unwrap();
+        s.execute("timeline.create_tween", &json!({})).unwrap();
+
+        let out = s.execute("timeline.set_tween_options", &json!({"snap": true, "sync": true})).unwrap();
+        assert_eq!(out["snap"], true);
+        assert_eq!(out["sync"], true);
+        // Classic tween rejects shape blend parameter.
+        assert!(s.execute("timeline.set_tween_options", &json!({"blend": "angular"})).is_err());
+
+        // Next keyframe graphic symbol synchronized its first_frame to frame 10.
+        let next_kf = s.active_layer().unwrap().keyframe_at(10).unwrap();
+        let anicraft_doc::ElementKind::Symbol { first_frame, .. } = next_kf.elements[0].kind else { panic!("expected symbol") };
+        assert_eq!(first_frame, 10, "sync advances next graphic first_frame by duration");
+
+        // Switch to Shape tween and verify blend option + Angular morph evaluation.
+        let mut s2 = Session::default();
+        s2.execute("draw.rect", &json!({"x": 0, "y": 0, "w": 40, "h": 40})).unwrap();
+        s2.execute("timeline.insert_frame", &json!({"count": 4})).unwrap();
+        s2.execute("timeline.goto", &json!({"frame": 4})).unwrap();
+        s2.execute("timeline.insert_blank_keyframe", &json!({})).unwrap();
+        s2.execute("draw.ellipse", &json!({"x": 50, "y": 50, "w": 60, "h": 60})).unwrap();
+        s2.execute("timeline.goto", &json!({"frame": 0})).unwrap();
+        s2.execute("timeline.create_shape_tween", &json!({})).unwrap();
+        let b_out = s2.execute("timeline.set_tween_options", &json!({"blend": "angular"})).unwrap();
+        assert_eq!(b_out["blend"], "angular");
+        assert!(s2.execute("timeline.set_tween_options", &json!({"snap": true})).is_err());
+        let (_, mid) = anicraft_doc::evaluate_layer_elements(s2.active_layer().unwrap(), 2).expect("midframe");
+        assert!(!mid.is_empty());
     }
 }

@@ -108,6 +108,8 @@ fn view_label(id: &str) -> &'static str {
         "view.panel.frame_picker" => tr_noop!("Frame Picker Panel"),
         "view.panel.tools" => tr_noop!("Tools Panel"),
         "view.panel.array" => tr_noop!("Array Panel"),
+        "view.panel.transform" => tr_noop!("Transform Panel"),
+        "view.panel.info" => tr_noop!("Info Panel"),
         "view.hide_panels" => tr_noop!("Hide Panels / Show Panels"),
         "view.close_document" => tr_noop!("Close Document"),
         "view.close_all_documents" => tr_noop!("Close All Documents"),

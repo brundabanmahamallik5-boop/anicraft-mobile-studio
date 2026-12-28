@@ -34,11 +34,33 @@ pub enum Panel {
     Tools,
     /// The frames of the selected graphic instance's symbol, to choose its first frame (ADR 0141).
     FramePicker,
+    /// Numerical transform & Duplicate and Transform (`Ctrl+T`, P-050).
+    Transform,
+    /// Live cursor coordinates, sampled color under pointer, selection and stage readout (`Ctrl+I`, P-050).
+    Info,
 }
 
 impl Panel {
     /// In the Window menu's order.
-    pub const ALL: [Panel; 15] = [Panel::Actions, Panel::Align, Panel::Array, Panel::Colour, Panel::FramePicker, Panel::History, Panel::LayerDepth, Panel::Library, Panel::MotionEditor, Panel::MovieExplorer, Panel::Output, Panel::Properties, Panel::Swatches, Panel::Timeline, Panel::Tools];
+    pub const ALL: [Panel; 17] = [
+        Panel::Actions,
+        Panel::Align,
+        Panel::Array,
+        Panel::Colour,
+        Panel::FramePicker,
+        Panel::History,
+        Panel::Info,
+        Panel::LayerDepth,
+        Panel::Library,
+        Panel::MotionEditor,
+        Panel::MovieExplorer,
+        Panel::Output,
+        Panel::Properties,
+        Panel::Swatches,
+        Panel::Timeline,
+        Panel::Tools,
+        Panel::Transform,
+    ];
 
     /// Its machine name, in the preferences (English, never translated).
     pub fn id(self) -> &'static str {
@@ -58,6 +80,8 @@ impl Panel {
             Panel::Swatches => "swatches",
             Panel::Tools => "tools",
             Panel::FramePicker => "frame_picker",
+            Panel::Transform => "transform",
+            Panel::Info => "info",
         }
     }
 
@@ -80,6 +104,8 @@ impl Panel {
             Panel::Tools => "view.panel.tools",
             Panel::Array => "view.panel.array",
             Panel::FramePicker => "view.panel.frame_picker",
+            Panel::Transform => "view.panel.transform",
+            Panel::Info => "view.panel.info",
         }
     }
 
@@ -109,6 +135,8 @@ impl Panel {
             Panel::Swatches => tr_noop!("Swatches"),
             Panel::Tools => tr_noop!("Tools"),
             Panel::FramePicker => tr_noop!("Frame Picker"),
+            Panel::Transform => tr_noop!("Transform"),
+            Panel::Info => tr_noop!("Info"),
         }
     }
 
@@ -125,6 +153,8 @@ impl Panel {
             // Two columns of tools.
             Panel::Tools => [MIN_TOOLS_FLOAT, 520.0],
             Panel::FramePicker => [380.0, 440.0],
+            Panel::Transform => [300.0, 300.0],
+            Panel::Info => [280.0, 220.0],
             _ => [320.0, 460.0],
         }
     }
@@ -741,6 +771,7 @@ fn default_home(p: Panel) -> Home {
         Panel::LayerDepth => (Side::Right, Some(Panel::Library)),
         // The Frame Picker opens floating, beside the stage it poses (it docks like any other).
         Panel::FramePicker => (Side::Right, Some(Panel::Library)),
+        Panel::Transform | Panel::Info => (Side::Right, Some(Panel::Align)),
         Panel::Tools => (Side::Left, None),
     };
     Home { side, near, floating: matches!(p, Panel::Actions | Panel::FramePicker), beside: None, bar: p == Panel::Tools }

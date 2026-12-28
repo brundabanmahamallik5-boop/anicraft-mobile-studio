@@ -58,7 +58,7 @@ pub fn specs() -> Vec<CommandSpec> {
         c("arrange.bring_forward", "Bring Forward", "Modify/Arrange", Some("Ctrl+Up"), "{} (within each layer)", true, |s, _| s.each_layer(true, |s| arrange_step(s, true))),
         c("arrange.send_backward", "Send Backward", "Modify/Arrange", Some("Ctrl+Down"), "{} (within each layer)", true, |s, _| s.each_layer(true, |s| arrange_step(s, false))),
         c("arrange.send_to_back", "Send to Back", "Modify/Arrange", Some("Ctrl+Shift+Down"), "{} (within each layer)", true, |s, _| s.each_layer(true, |s| arrange(s, false))),
-        c("modify.convert_to_symbol", "Convert to Symbol…", "Modify", Some("F8"), "{name? (default: the next free “Symbol n”; a name the folder holds gets a number), kind?: graphic|movie_clip|button (default: graphic), folder?: Library folder id (default: the top level)} → {symbol, instance, name, layer, folder} (a selection on several layers becomes one symbol with those layers inside; the instance lands on the topmost)", true, convert_to_symbol),
+        c("modify.convert_to_symbol", "Convert to Symbol…", "Modify", Some("F8"), "{name? (default: the next free “Symbol n”; a name the folder holds gets a number), kind?: graphic|movie_clip|button (default: graphic), folder?: Library folder id (default: the top level), registration?: tl|tc|tr|cl|c|cr|bl|bc|br (default: c — which point of the artwork's bounds becomes the symbol's (0, 0) registration point)} → {symbol, instance, name, layer, folder} (a selection on several layers becomes one symbol with those layers inside; the instance lands on the topmost)", true, convert_to_symbol),
         c(
             "modify.convert_to_bitmap",
             "Convert to Bitmap",
@@ -1037,20 +1037,36 @@ pub(crate) fn convert_to_symbol(s: &mut Session, p: &Value) -> Result<Value> {
         Some(n) => s.doc.unique_name(folder, n),
         None => s.doc.numbered_name(folder, "Symbol", s.doc.library.len() + 1),
     };
+    let reg = match opt_str(p, "registration")? {
+        None | Some("c") => [0.5_f32, 0.5_f32],
+        Some("tl") => [0.0, 0.0],
+        Some("tc") => [0.5, 0.0],
+        Some("tr") => [1.0, 0.0],
+        Some("cl") => [0.0, 0.5],
+        Some("cr") => [1.0, 0.5],
+        Some("bl") => [0.0, 1.0],
+        Some("bc") => [0.5, 1.0],
+        Some("br") => [1.0, 1.0],
+        Some(other) => return Err(EngineError::Param(format!("param 'registration' must be tl, tc, tr, cl, c, cr, bl, bc or br, not '{other}'"))),
+    };
     let bounds = s.selection_bounds();
-    let center = if bounds.is_empty() { Vec2::ZERO } else { bounds.center() };
+    let anchor = if bounds.is_empty() {
+        Vec2::ZERO
+    } else {
+        Vec2::new(bounds.min.x + bounds.width() * reg[0], bounds.min.y + bounds.height() * reg[1])
+    };
     let sym_id = SymbolId(s.doc.alloc_id());
     let first_layer = LayerId(s.doc.alloc_id());
     let inst_id = ElementId(s.doc.alloc_id());
     let instance = Element {
         id: inst_id,
         name: String::new(),
-        transform: Affine::translate(center.x, center.y),
+        transform: Affine::translate(anchor.x, anchor.y),
         color: ColorEffect::default(),
         kind: ElementKind::Symbol { symbol: sym_id, loop_mode: LoopMode::Loop, first_frame: 0, blend: anicraft_doc::BlendMode::Normal, filters: Vec::new(), events: Vec::new(), pivot: None },
     };
-    // Children are stored relative to the registration point (the selection centre).
-    let to_local = Affine::translate(-center.x, -center.y);
+    // Children are stored relative to the chosen registration point.
+    let to_local = Affine::translate(-anchor.x, -anchor.y);
     let single = layers.len() == 1;
     let mut inner: Vec<Arc<Layer>> = Vec::with_capacity(layers.len());
     for l in layers {

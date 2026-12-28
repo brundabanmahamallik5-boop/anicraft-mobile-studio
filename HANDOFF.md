@@ -7,10 +7,11 @@ Use this guide to resume development seamlessly from another account or machine.
 - **Cloud Run Service:** `anicraft-studio` (current live revision: `anicraft-studio-00001-8pg`, `Ready: True`, public `--allow-unauthenticated`)
 - **Live URL:** https://anicraft-studio-ejzcuzuwxq-de.a.run.app (also https://anicraft-studio-495460871334.asia-east1.run.app)
 - **Tutorial Video:** https://anicraft-studio-ejzcuzuwxq-de.a.run.app/tutorial.mp4 (`358 KB`, `34.75s`, `1280×720` H.264 `yuv420p`)
-- **Earlier Deployments (separate projects):**
-  - `v6` (`astral-quanta-wtpdm`, `asia-south1`): https://anicraft-studio-603351717931.asia-south1.run.app (`anicraft-studio-00009-r89`)
+- **Current Active Service (`astral-quanta-wtpdm`, `asia-south1`, Starter Tier):**
+  - `v9` (`anicraft-studio-00011-fzg`, `Ready: True`): https://anicraft-studio-603351717931.asia-south1.run.app/?r=9
+  - `v8` (`anicraft-studio-00010-2sz`): https://anicraft-studio-603351717931.asia-south1.run.app
   - Prototype (`toonstage-00001-qxk`): https://toonstage-603351717931.asia-south1.run.app
-- **Current Web Build Version:** `BUILD_VER = "7"` in `anicraft-web/public/index.html`
+- **Current Web Build Version:** `BUILD_VER = "9"` in `anicraft-web/public/index.html`
 
 > **Important:** The user communicates in simple, friendly **Roman Hindi / Hinglish**. Be honest about feature scope (never claim all 48 missing + 57 partial Adobe Animate features can be built in one turn). Keep the GitHub repo **PUBLIC** and Cloud Run deployments **unauthenticated/public** so the user can access from other accounts.
 
@@ -113,3 +114,28 @@ CLOUDSDK_CORE_INTERACTIVE_UX_STYLE=OFF gcloud alpha run deploy anicraft-studio \
      - `doc::PreviewMode` + `DisplayList::apply_preview_mode` + `render_service::FrameJob::with_preview_mode` + `stage.rs` `PlaybackView` + `View › Preview Mode` submenu + Command Palette entries (exports unaffected).
   4. **Timeline Frame Thumbnails (`Frame View › Preview` — `P-050`):**
      - `Prefs.timeline_preview` (off by default on startup), `Frame View › Preview` toggle, bounded `timeline::ThumbCache` (max 64 entries, <= 32 px textures, <= 2 newly rendered per frame; cleared immediately when turned off).
+
+---
+
+## Batch 5 (`v9`) — Symbol 3×3 Registration Point Grid, Transform Panel + Duplicate/Step Transform, Live Info Panel, & Tween Snap/Sync/Shape Blend
+- **Live Revision:** `anicraft-studio-00011-fzg` (`https://anicraft-studio-603351717931.asia-south1.run.app/?r=9`, `Ready: True`)
+- **`BUILD_VER`:** `"9"` in `anicraft-web/public/index.html` (`anicraft_bg.wasm` 24 MB / `.wasm.gz` 7.7 MB, `anicraft.js` 100 KB)
+- **Features added & verified:**
+  1. **Convert to Symbol (`F8`) 3×3 Registration Point Grid (`P-021`):**
+     - `modify.convert_to_symbol` supports optional `registration?: tl|tc|tr|cl|c|cr|bl|bc|br` (default `"c"`) in `crates/engine/src/cmds_draw.rs`.
+     - Interactive clickable 3×3 registration grid widget in `src/convert_symbol.rs` (`Registration` enum saved in `Last`).
+  2. **Transform Panel (`Window › Transform`, `Ctrl+T`) + `modify.duplicate_and_transform` (`Ctrl+Shift+Alt+T`, `P-050`):**
+     - `modify.duplicate_and_transform` (`cmds_modify.rs`) steps 1..=50 copies cumulatively with Scale W/H%, Rotate°, Skew H/V°, Move X/Y, and origin mode (`selection|registration|center`).
+     - `src/transform_panel.rs` renders Scale W/H% + Constrain lock, Rotate°, Skew H/V°, Move X/Y, Copies, `Apply`, `Duplicate`, `Reset`, `100% / 0°`, and current object readout.
+  3. **Live Info Panel (`Window › Info`, `Ctrl+I`, `P-050`):**
+     - `src/info_panel.rs` shows live cursor stage `X, Y`, cached 1×1 stage pixel color swatch + `#HEX R G B A` under pointer (only runs while `Panel::Info` is visible and cached by `(revision, frame, rounded x, rounded y)`), Selection `W/H/X/Y`, and Stage `W × H · fps`.
+  4. **Classic Tween `Snap` & `Sync` + Shape Tween `Blend` (`Distributive` / `Angular`, `P-041`):**
+     - `doc::ShapeBlend` (`Distributive` default, `Angular`) + `Tween::{snap, sync, blend}`, `geom::morph::morph_angular_hinted`, `timeline.set_tween_options` (snaps to attached Motion Guide when `snap: true`, syncs nested Graphic symbol frames when `sync: true`), XFL attributes, and Properties Tweening UI controls (`src/panels.rs`).
+- **Remaining Batch 6+ Candidates (for next iteration):**
+  - Asset Warp mesh rigging / soft & hard bones (`P-042`)
+  - Gradient & bitmap strokes, ragged/stipple/hatched styles (`P-032`)
+  - Live stage text editing (`P-019`)
+  - `.fla` / XFL export (`P-043`)
+  - Video export with audio in browser (`P-045`)
+  - 3D Rotation & Translation tools (`P-044`)
+

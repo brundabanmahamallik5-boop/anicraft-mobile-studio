@@ -114,7 +114,8 @@ pub use anicraft_svg as svg;
 pub use cmds_file::{Import, import_package, is_animate, is_image};
 pub use cmds_actions::{render_preview_html, scene_doc};
 pub use cmds_array::{ArrayEaseMode, ArrayEasing, ArrayPropertyStop, CLOSED_SWEEP_LIMIT, GridPropertyDistribution, GridStagger, GridStaggerAxis, MAX_ARRAY_INSTANCES, RadialDistribution, array_timeline_default_duration};
-pub use cmds_modify::{Item as SelectedItem, transform_origins};
+pub use cmds_modify::{Item as SelectedItem, linear_matrix, transform_origins};
+pub use cmds_shape::sample_at;
 
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {

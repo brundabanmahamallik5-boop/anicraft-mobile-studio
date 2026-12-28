@@ -190,6 +190,8 @@ pub fn panel_icon(p: Panel) -> Icon {
         Panel::Actions => Icon::PanelActions,
         Panel::Output => Icon::PanelOutput,
         Panel::Tools => Icon::Select,
+        Panel::Transform => Icon::Transform,
+        Panel::Info => Icon::Eye,
     }
 }
 
@@ -1097,6 +1099,18 @@ pub fn panel_body(app: &mut App, ui: &mut egui::Ui, p: Panel) {
         }
         Panel::Tools => {
             pad(6, 6).show(ui, |ui| crate::panels::tools(app, ui, crate::panels::ToolFlow::Grid));
+        }
+        Panel::Transform => {
+            scroll("transform").show(ui, |ui| {
+                held(ui);
+                pad(12, 8).show(ui, |ui| crate::transform_panel::panel(app, ui))
+            });
+        }
+        Panel::Info => {
+            scroll("info").show(ui, |ui| {
+                held(ui);
+                pad(12, 8).show(ui, |ui| crate::info_panel::panel(app, ui))
+            });
         }
     }
 }

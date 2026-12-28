@@ -368,3 +368,25 @@ fn library_counts_stay_quick_on_a_large_document() {
     assert!(uses.values().sum::<usize>() >= 1);
     assert!(counted.as_millis() < 500 && reach.as_millis() < 500, "counted {counted:?}, unused {reach:?}");
 }
+
+#[test]
+fn convert_to_symbol_honours_registration_point() {
+    let mut s = Session::default();
+    run(&mut s, "draw.rect", json!({"x": 20, "y": 40, "w": 100, "h": 60, "object": true}));
+    let tl = run(&mut s, "modify.convert_to_symbol", json!({"name": "TopLeft", "registration": "tl"}));
+    let inst_tl = anicraft_doc::ElementId(tl["instance"].as_u64().unwrap());
+    let el_tl = s.active_layer().unwrap().keyframes[0].elements.iter().find(|e| e.id == inst_tl).unwrap();
+    let p_tl = el_tl.transform.translation();
+    // Default stroke width 2px expands visual bounds by 1px on each side.
+    assert!((p_tl.x - 19.0).abs() < 1e-2 && (p_tl.y - 39.0).abs() < 1e-2, "tl at {p_tl:?}");
+
+    run(&mut s, "draw.rect", json!({"x": 20, "y": 40, "w": 100, "h": 60, "object": true}));
+    let br = run(&mut s, "modify.convert_to_symbol", json!({"name": "BottomRight", "registration": "br"}));
+    let inst_br = anicraft_doc::ElementId(br["instance"].as_u64().unwrap());
+    let el_br = s.active_layer().unwrap().keyframes[0].elements.iter().find(|e| e.id == inst_br).unwrap();
+    let p_br = el_br.transform.translation();
+    assert!((p_br.x - 121.0).abs() < 1e-2 && (p_br.y - 101.0).abs() < 1e-2, "br at {p_br:?}");
+
+    run(&mut s, "draw.rect", json!({"x": 0, "y": 0, "w": 10, "h": 10, "object": true}));
+    assert!(err(&mut s, "modify.convert_to_symbol", json!({"registration": "middle"})).contains("registration"));
+}

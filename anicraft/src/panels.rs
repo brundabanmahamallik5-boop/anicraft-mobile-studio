@@ -3386,8 +3386,36 @@ fn frame_props(app: &mut App, ui: &mut egui::Ui, layer: &anicraft_engine::doc::L
                             .response
                             .set_name(tr!("Tween kind"));
                         });
-                        // On a layer a motion guide steers: turn with the path.
                         let guided = layer.parent.is_some_and(|p| app.s.timeline().layer(p).is_some_and(|g| g.kind == anicraft_engine::doc::LayerKind::Guide));
+                        if shape {
+                            let is_ang = t.blend == anicraft_engine::doc::ShapeBlend::Angular;
+                            row_prose(ui, tr!("Blend"), |ui| {
+                                egui::ComboBox::from_id_salt("prop_shape_blend")
+                                    .width(crate::theme::fit(ui, 150.0))
+                                    .selected_text(if is_ang { tr!("Angular") } else { tr!("Distributive") })
+                                    .show_ui(ui, |ui| {
+                                        if ui.selectable_label(!is_ang, tr!("Distributive")).on_hover_text(tr!("Smooth curves across intermediate shapes")).clicked() && is_ang {
+                                            app.run("timeline.set_tween_options", json!({"blend": "distributive"}));
+                                        }
+                                        if ui.selectable_label(is_ang, tr!("Angular")).on_hover_text(tr!("Preserve sharp corners and straight edges")).clicked() && !is_ang {
+                                            app.run("timeline.set_tween_options", json!({"blend": "angular"}));
+                                        }
+                                    })
+                                    .response
+                                    .set_name(tr!("Shape tween blend"));
+                            });
+                        } else {
+                            ui.horizontal_wrapped(|ui| {
+                                let mut snap = t.snap;
+                                if crate::theme::checkbox(ui, &mut snap, tr!("Snap")).on_hover_text(tr!("Snap keyframes onto the attached motion guide")).named(tr!("Snap to guide")).changed() {
+                                    app.run("timeline.set_tween_options", json!({"snap": snap}));
+                                }
+                                let mut sync = t.sync;
+                                if crate::theme::checkbox(ui, &mut sync, tr!("Sync")).on_hover_text(tr!("Synchronize nested Graphic symbol frame numbers across keyframes")).named(tr!("Sync symbols")).changed() {
+                                    app.run("timeline.set_tween_options", json!({"sync": sync}));
+                                }
+                            });
+                        }
                         if guided {
                             let mut orient = t.orient;
                             if crate::theme::checkbox(ui, &mut orient, tr!("Orient to path")).on_hover_text(tr!("Turn with the motion guide as it bends")).changed() {

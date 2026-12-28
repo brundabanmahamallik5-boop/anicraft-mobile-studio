@@ -56,6 +56,8 @@ pub fn panel_topic(p: Panel) -> &'static str {
         Panel::Swatches => "drawing.md#swatches",
         Panel::FramePicker => "symbols-and-library.md#the-frame-picker",
         Panel::Tools => "drawing.md#the-tools",
+        Panel::Transform => "drawing.md#transforming-artwork",
+        Panel::Info => "workspace.md#properties",
     }
 }
 
