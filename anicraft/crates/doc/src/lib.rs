@@ -798,6 +798,7 @@ pub enum TextAlign {
     Left,
     Center,
     Right,
+    Justify,
 }
 
 /// A block of text: its source and style, and the outlines the engine laid out from them

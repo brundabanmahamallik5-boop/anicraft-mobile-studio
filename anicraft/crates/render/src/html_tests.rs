@@ -231,6 +231,7 @@ fn align_json(a: anicraft_doc::TextAlign) -> &'static str {
         anicraft_doc::TextAlign::Left => "left",
         anicraft_doc::TextAlign::Center => "center",
         anicraft_doc::TextAlign::Right => "right",
+        anicraft_doc::TextAlign::Justify => "justify",
     }
 }
 

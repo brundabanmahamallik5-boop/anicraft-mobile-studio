@@ -349,3 +349,29 @@ fn delete_takes_every_selected_layer() {
     assert!(s.execute("layer.delete", &json!({"layers": all})).is_err());
     assert_eq!(stack(&s), ["E", "D", "C", "B", "A"], "all or none");
 }
+
+#[test]
+fn multi_layer_toggles_and_move_up_down_act_together() {
+    let (mut s, [_a, b, _c, d, _e]) = five();
+    // Pick D and B, hide B first so both match !pivot (here pivot D is visible -> both hide).
+    run(&mut s, "layer.toggle_visible", json!({"layer": b.0}));
+    run(&mut s, "layer.select", json!({"layer": d.0}));
+    run(&mut s, "layer.select", json!({"layer": b.0, "add": "toggle"}));
+    let r = run(&mut s, "layer.toggle_visible", json!({}));
+    assert_eq!(r["on"], false);
+    assert!(!s.timeline().layer(d).unwrap().visible);
+    assert!(!s.timeline().layer(b).unwrap().visible);
+
+    // Explicit layers + pivot flips from pivot's opposite.
+    run(&mut s, "layer.toggle_visible", json!({"layers": [d.0, b.0], "layer": d.0}));
+    assert!(s.timeline().layer(d).unwrap().visible);
+    assert!(s.timeline().layer(b).unwrap().visible);
+
+    // Move up with [D, B] picked brings both together above E; move down steps them past E.
+    run(&mut s, "layer.move_up", json!({}));
+    assert_eq!(stack(&s), ["D", "B", "E", "C", "A"]);
+    run(&mut s, "layer.move_down", json!({}));
+    assert_eq!(stack(&s), ["E", "D", "B", "C", "A"]);
+    s.undo().unwrap();
+    assert_eq!(stack(&s), ["D", "B", "E", "C", "A"]);
+}

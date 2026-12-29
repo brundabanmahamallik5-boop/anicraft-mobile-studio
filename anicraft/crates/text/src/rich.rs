@@ -566,9 +566,37 @@ impl Fonts {
                 para_glyphs.extend(list);
             }
             let room = |first: bool| width.map(|w| w - ps.left_margin - ps.right_margin - if first { ps.indent } else { 0.0 });
-            for (n, range) in break_lines(&clusters, &room).into_iter().enumerate() {
+            let wrapped = break_lines(&clusters, &room);
+            let last_line = wrapped.len().saturating_sub(1);
+            for (n, range) in wrapped.into_iter().enumerate() {
                 let mut line = Line { para: pi, first: n == 0, width: 0.0, glyphs: Vec::new(), rtl: p.level % 2 == 1, boxes: Vec::new() };
-                for (k, at) in place(&clusters, range, p.level) {
+                let mut placed_row = place(&clusters, range, p.level);
+                if ps.align == Align::Justify
+                    && n < last_line
+                    && let Some(target_w) = room(n == 0).filter(|w| *w > 0.0)
+                {
+                    let natural_w = placed_row.last().map_or(0.0, |(_, b)| b.x1);
+                    let extra = (target_w - natural_w).max(0.0);
+                    let first_ink = placed_row.iter().position(|(k, _)| clusters.get(*k).is_some_and(|c| !c.space));
+                    let last_ink = placed_row.iter().rposition(|(k, _)| clusters.get(*k).is_some_and(|c| !c.space));
+                    if let (Some(a), Some(b)) = (first_ink, last_ink)
+                        && a < b
+                    {
+                        let gaps = placed_row.get(a..=b).unwrap_or(&[]).iter().filter(|(k, _)| clusters.get(*k).is_some_and(|c| c.space)).count();
+                        if gaps > 0 && extra > 0.0 {
+                            let add = extra / gaps as f32;
+                            let mut acc = 0.0f32;
+                            for (idx, (k, at)) in placed_row.iter_mut().enumerate() {
+                                at.x0 += acc;
+                                if idx >= a && idx <= b && clusters.get(*k).is_some_and(|c| c.space) {
+                                    acc += add;
+                                }
+                                at.x1 += acc;
+                            }
+                        }
+                    }
+                }
+                for (k, at) in placed_row {
                     let mut x = at.x0;
                     for g in clusters.get(k).and_then(|c| para_glyphs.get(c.glyphs.clone())).unwrap_or(&[]) {
                         line.glyphs.push((g.clone(), x));
@@ -645,6 +673,13 @@ impl Fonts {
                 Align::Left => start,
                 Align::Center => start + ((box_width - ps.right_margin - start) - l.width) * 0.5,
                 Align::Right => box_width - ps.right_margin - l.width,
+                Align::Justify => {
+                    if l.rtl {
+                        box_width - ps.right_margin - l.width
+                    } else {
+                        start
+                    }
+                }
             }
         };
 

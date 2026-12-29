@@ -585,6 +585,7 @@ impl<'a> Bake<'a> {
             TextAlign::Left => "left",
             TextAlign::Center => "center",
             TextAlign::Right => "right",
+            TextAlign::Justify => "justify",
         };
         let size = if t.size.is_finite() && t.size > 0.0 { t.size } else { 12.0 };
         let mut o = json!({
@@ -612,6 +613,7 @@ impl<'a> Bake<'a> {
             TextAlign::Left => "left",
             TextAlign::Center => "center",
             TextAlign::Right => "right",
+            TextAlign::Justify => "justify",
         };
         let style = |s: &anicraft_doc::CharStyle| {
             let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;

@@ -1,6 +1,6 @@
 # Command reference
 
-Everything you can do in AniCraft is a command: the menus, the shortcuts, the command palette (**Ctrl+K**, macOS **⌘K**), `anicraft-cli` and AI assistants over MCP all run the same 452 commands, listed here by menu. The id is what scripts and [working headless](../working-headless.md) use; the parameters are what a command takes as JSON. Commands that change the document are one undo step each. Your own shortcuts (**Edit › Keyboard Shortcuts**) replace the defaults shown here; see the [shortcut reference](shortcuts.md).
+Everything you can do in AniCraft is a command: the menus, the shortcuts, the command palette (**Ctrl+K**, macOS **⌘K**), `anicraft-cli` and AI assistants over MCP all run the same 453 commands, listed here by menu. The id is what scripts and [working headless](../working-headless.md) use; the parameters are what a command takes as JSON. Commands that change the document are one undo step each. Your own shortcuts (**Edit › Keyboard Shortcuts**) replace the defaults shown here; see the [shortcut reference](shortcuts.md).
 
 This page is generated from the command registry, so it always matches the version of AniCraft it came with.
 
@@ -185,9 +185,9 @@ This page is generated from the command registry, so it always matches the versi
 - **Delete Layer** `layer.delete` · Modify › Timeline · changes the document
   Parameters: `{layer? | layers?: [ids] (default: every layer selected in the layer list; a folder goes with its contents)}`
 - **Move Layer Up** `layer.move_up` · Modify › Timeline · changes the document
-  Parameters: `{layer?}`
+  Parameters: `{layer? | layers?: [ids] (default: every layer selected in the layer list; they move together)}`
 - **Move Layer Down** `layer.move_down` · Modify › Timeline · changes the document
-  Parameters: `{layer?}`
+  Parameters: `{layer? | layers?: [ids] (default: every layer selected in the layer list; they move together)}`
 - **Mask** `layer.toggle_mask` · Modify › Timeline · changes the document
   Parameters: `{layer?} turns the layer into a mask over the layer below, or back into a normal layer. A new mask is locked: unlocked, its edge shows on the stage in the layer colour, to pick and reshape it`
 - **Layer Properties** `layer.set_properties` · Modify › Timeline · changes the document
@@ -265,7 +265,7 @@ This page is generated from the command registry, so it always matches the versi
 - **Duplicate and Transform** `modify.duplicate_and_transform` · Modify › Transform · **Ctrl+Shift+Alt+T** (macOS **⌥⇧⌘T**) · changes the document
   Parameters: `{sx? (scale factor along X, default 1), sy? (scale factor along Y, default 1), rotate? (degrees clockwise, default 0), skew_x? (horizontal skew degrees in -89..89, default 0), skew_y? (vertical skew degrees in -89..89, default 0), tx? (horizontal offset per copy in px, default 0), ty? (vertical offset per copy in px, default 0), copies?: 1..=50 (default 1), origin?: selection|registration|center} duplicates the selection one or more times, stepping each copy's transform from the last and selecting the final copy → {copies, elements: [created element ids]}`
 - **Distribute to Layers** `modify.distribute_to_layers` · Modify › Timeline · **Ctrl+Shift+D** (macOS **⇧⌘D**) · changes the document
-  Parameters: `{} each selected object (symbol instance, group, drawing object, text, bitmap) on the keyframe at the playhead moves to a new layer of its own just above its layer, named after its symbol when it is an instance, for the same frames. Each new layer keeps its layer's settings (camera depth, attachment, the layer it follows). Raw shapes stay where they are; refused for a tweened keyframe or the end of a tween, an instance that goes on from the keyframe before or after, a layer below full opacity, and mask, guide and other special layers → {layers: [new layer ids], left_raw}`
+  Parameters: `{raw?} each selected object (symbol instance, group, drawing object, text, bitmap) on the keyframe at the playhead moves to a new layer of its own just above its layer, named after its symbol when it is an instance, for the same frames. When raw is true, or when only raw shapes are selected, touching groups of raw shapes are also distributed together (fills and outlines stay together); otherwise raw shapes stay where they are and count in left_raw. Each new layer keeps its layer's settings (camera depth, attachment, the layer it follows); refused for a tweened keyframe or the end of a tween, an instance that goes on from the keyframe before or after, a layer below full opacity, and mask, guide and other special layers → {layers: [new layer ids], left_raw}`
 - **Left** `align.left` · Modify › Align · **Ctrl+Alt+1** (macOS **⌥⌘1**) · changes the document
   Parameters: `{to_stage?}`
 - **Horizontal Center** `align.hcenter` · Modify › Align · **Ctrl+Alt+2** (macOS **⌥⌘2**) · changes the document
@@ -377,6 +377,8 @@ This page is generated from the command registry, so it always matches the versi
 
 These commands have no menu item: the panels, the stage and the timeline use them, and so can scripts and assistants.
 
+- **Paste SVG** `edit.paste_svg` · changes the document
+  Parameters: `{svg (SVG XML markup, up to 8 MB), x?, y? (top-left on the stage), cx?, cy? (centred on that point; default: stage centre), layer?: active (default) | new} places vector SVG artwork from the clipboard onto the stage as editable shapes and text → {layer, folder, layers, masks, texts, elements, width, height, report, skipped, missing_fonts}`
 - **Document Info** `doc.info`
   Parameters: `{}`
 - **Delete Template** `file.delete_template`
@@ -448,11 +450,11 @@ These commands have no menu item: the panels, the stage and the timeline use the
 - **Rename Layer** `layer.rename` · changes the document
   Parameters: `{name, layer?}`
 - **Show/Hide Layer** `layer.toggle_visible` · changes the document
-  Parameters: `{layer?, on?: bool (default: the other way), all?: true (every layer but the camera, as the eye above the layers: hides them all when all show, else shows them all)}`
+  Parameters: `{layer? | layers?: [ids] (default: every layer selected in the layer list), on?: bool (default: the other way), all?: true (every layer but the camera, as the eye above the layers: hides them all when all show, else shows them all)}`
 - **Lock/Unlock Layer** `layer.toggle_lock` · changes the document
-  Parameters: `{layer?, on?: bool (default: the other way), all?: true (every layer but the camera, as the padlock above the layers: unlocks them all when all are locked, else locks them all)}`
+  Parameters: `{layer? | layers?: [ids] (default: every layer selected in the layer list), on?: bool (default: the other way), all?: true (every layer but the camera, as the padlock above the layers: unlocks them all when all are locked, else locks them all)}`
 - **Outline Layer** `layer.toggle_outline` · changes the document
-  Parameters: `{layer?, on?: bool (default: the other way), all?: true (every layer but the camera, as the square above the layers: back to artwork when all are outlines, else all as outlines)}`
+  Parameters: `{layer? | layers?: [ids] (default: every layer selected in the layer list), on?: bool (default: the other way), all?: true (every layer but the camera, as the square above the layers: back to artwork when all are outlines, else all as outlines)}`
 - **Select Layer** `layer.select`
   Parameters: `{layer: id} or {index}, select?: bool (also select all of its artwork at the playhead, as a click on the layer's name does; nothing on a locked or hidden layer), add?: "toggle" (Ctrl-click: the layer joins or leaves the layers selected with the active one) | "range" (Shift-click: every layer from the active one to this one) → {layer: the active layer, layers: [the selected layers, top to bottom]}`
 - **Move Layer To** `layer.move` · changes the document
@@ -852,13 +854,13 @@ These commands have no menu item: the panels, the stage and the timeline use the
 - **Data Bindings** `data.bindings`
   Parameters: `{element? (default every binding in the document)} → {bindings: [{element, property, table, table_name, column, start, frames, from, to, interpolation, scale, offset, live (the table and column exist), value (at the playhead, or null)}]}`
 - **New Text** `text.create` · changes the document
-  Parameters: `{text (may be empty for an input field), type?: static|dynamic|input, x?, y? (top-left; default: centred), width?, font?, size? (px), bold?, italic?, color?, letter_spacing?, shift?: normal|superscript|subscript, underline?, url? ("": none), align?: left|center|right, indent? (px, first line), left_margin?, right_margin? (px), line_spacing? (px), runs?: [{chars, …character keys}] (styles of the text's characters in order; unset keys take the style above), paragraphs?: [{…paragraph keys}] (one per line of the text)} (ADR 0085)`
+  Parameters: `{text (may be empty for an input field), type?: static|dynamic|input, x?, y? (top-left; default: centred), width?, font?, size? (px), bold?, italic?, color?, letter_spacing?, shift?: normal|superscript|subscript, underline?, url? ("": none), align?: left|center|right|justify, indent? (px, first line), left_margin?, right_margin? (px), line_spacing? (px), runs?: [{chars, …character keys}] (styles of the text's characters in order; unset keys take the style above), paragraphs?: [{…paragraph keys}] (one per line of the text)} (ADR 0085)`
 - **Edit Text** `text.edit` · changes the document
-  Parameters: `{text? (the runs follow the change: typed characters continue the style before them), runs?, paragraphs? (as text.create: replace the styles), width? (px, wraps; null: one line per paragraph), font?, size? (px), bold?, italic?, color?, letter_spacing?, shift?: normal|superscript|subscript, underline?, url? ("": none) (every character), align?: left|center|right, indent? (px, first line), left_margin?, right_margin? (px), line_spacing? (px) (every paragraph)} on the selected text`
+  Parameters: `{text? (the runs follow the change: typed characters continue the style before them), runs?, paragraphs? (as text.create: replace the styles), width? (px, wraps; null: one line per paragraph), font?, size? (px), bold?, italic?, color?, letter_spacing?, shift?: normal|superscript|subscript, underline?, url? ("": none) (every character), align?: left|center|right|justify, indent? (px, first line), left_margin?, right_margin? (px), line_spacing? (px) (every paragraph)} on the selected text`
 - **Text Character Style** `text.style` · changes the document
   Parameters: `{start?, end? (characters; default: all), font?, size? (px), bold?, italic?, color?, letter_spacing?, shift?: normal|superscript|subscript, underline?, url? ("": none)} styles those characters of the selected text, splitting and joining its runs (ADR 0085)`
 - **Text Paragraph Style** `text.paragraph` · changes the document
-  Parameters: `{start?, end? (characters; default: all), align?: left|center|right, indent? (px, first line), left_margin?, right_margin? (px), line_spacing? (px)} sets the layout of the paragraphs those characters touch in the selected text (ADR 0085)`
+  Parameters: `{start?, end? (characters; default: all), align?: left|center|right|justify, indent? (px, first line), left_margin?, right_margin? (px), line_spacing? (px)} sets the layout of the paragraphs those characters touch in the selected text (ADR 0085)`
 - **Text Styles** `text.styles`
   Parameters: `{start?, end? (characters; default: all)} of the first selected text: its runs, paragraphs, and what those characters share (a mixed value is null) (ADR 0085)`
 - **Fonts** `text.fonts`

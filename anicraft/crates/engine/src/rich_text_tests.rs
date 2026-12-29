@@ -133,8 +133,10 @@ fn paragraphs_take_their_own_alignment_indent_and_margins() {
     // A line break typed in the centred title gives both halves its alignment.
     run(&mut s, "text.edit", json!({"text": "Ti\ntle\nbody text"}));
     assert_eq!(text_of(&s, id).paragraphs.iter().map(|p| p.align).collect::<Vec<_>>(), vec![TextAlign::Center, TextAlign::Center, TextAlign::Left]);
+    run(&mut s, "text.paragraph", json!({"start": 0, "end": 0, "align": "justify"}));
+    assert_eq!(text_of(&s, id).paragraphs[0].align, TextAlign::Justify);
     assert!(s.execute("text.paragraph", &json!({"indent": 1e6})).is_err());
-    assert!(s.execute("text.paragraph", &json!({"align": "justify"})).is_err());
+    assert!(s.execute("text.paragraph", &json!({"align": "bogus"})).is_err());
 }
 
 #[test]

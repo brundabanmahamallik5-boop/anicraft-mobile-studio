@@ -478,7 +478,6 @@ struct Styled {
     runs: Vec<TextRun>,
     paragraphs: Vec<ParagraphStyle>,
     missing: Vec<String>,
-    justified: bool,
 }
 
 impl TextRecord {
@@ -512,7 +511,7 @@ impl TextRecord {
         let mut text = String::new();
         let mut runs: Vec<TextRun> = Vec::new();
         let mut para_of_run: Vec<ParagraphStyle> = Vec::new();
-        let (mut chars, mut missing, mut justified) = (0usize, Vec::new(), false);
+        let (mut chars, mut missing) = (0usize, Vec::new());
         let mut cut = self.runs.len() > anicraft_doc::MAX_TEXT_RUNS;
         let kept = self.runs.get(..self.runs.len().min(anicraft_doc::MAX_TEXT_RUNS)).unwrap_or_default();
         for (idx, run) in kept.iter().enumerate() {
@@ -521,10 +520,7 @@ impl TextRecord {
                 Alignment::Left => TextAlign::Left,
                 Alignment::Right => TextAlign::Right,
                 Alignment::Center => TextAlign::Center,
-                Alignment::Justify => {
-                    justified = true;
-                    TextAlign::Left
-                }
+                Alignment::Justify => TextAlign::Justify,
             };
             let name: String = s.face.chars().take(256).collect();
             let face = faces.entry(name.clone()).or_insert_with(|| fonts.find_face(&name)).clone();
@@ -576,7 +572,7 @@ impl TextRecord {
             let k = ends.partition_point(|e| *e <= s).min(para_of_run.len().saturating_sub(1));
             para_of_run.get(k).copied().unwrap_or_default()
         }).collect();
-        Styled { text, runs, paragraphs, missing, justified }
+        Styled { text, runs, paragraphs, missing }
     }
 
     /// The record as a text block and where its box's top-left goes in the record's matrix
@@ -586,9 +582,6 @@ impl TextRecord {
     /// empty statics), or when the computer has no fonts (reported).
     pub fn block(&self, fonts: &Fonts, faces: &mut Faces, report: &mut Report) -> Option<(TextBlock, Vec2)> {
         let styled = self.styled(fonts, faces, report);
-        if styled.justified {
-            report.skip("justified text (drawn left-aligned)");
-        }
         let width = Some(self.width()).filter(|w| *w > 0.0 && w.is_finite()).map(|w| w.min(100_000.0));
         if self.kind != TextKind::Static {
             return self.field(fonts, report, styled, width);
@@ -682,6 +675,7 @@ fn lay_out(fonts: &Fonts, block: &mut TextBlock, shown: &str, wrap: Option<f32>)
         TextAlign::Left => Align::Left,
         TextAlign::Center => Align::Center,
         TextAlign::Right => Align::Right,
+        TextAlign::Justify => Align::Justify,
     };
     let runs: Vec<anicraft_text::Run> = block
         .styled_runs()

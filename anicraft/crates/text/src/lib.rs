@@ -45,6 +45,7 @@ pub enum Align {
     Left,
     Center,
     Right,
+    Justify,
 }
 
 /// How to lay text out.
@@ -276,7 +277,7 @@ pub fn on_path(glyphs: &[PlacedGlyph], path: &Path, how: PathPlacement) -> Optio
             continue;
         };
         let back = match how.align {
-            Align::Left => 0.0,
+            Align::Left | Align::Justify => 0.0,
             Align::Center => line.1 * 0.5,
             Align::Right => line.1,
         };

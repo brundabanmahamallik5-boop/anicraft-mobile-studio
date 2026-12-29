@@ -2863,7 +2863,7 @@ pub fn text_style_rows(app: &mut App, ui: &mut egui::Ui, st: &mut anicraft_engin
         }
         mixed_chars(ui, mx.bold || mx.italic);
         ui.separator();
-        for (a, label, name, key) in [(TextAlign::Left, tr!("Left"), tr!("Align left"), "left"), (TextAlign::Center, tr!("Centre"), tr!("Align centre"), "center"), (TextAlign::Right, tr!("Right"), tr!("Align right"), "right")] {
+        for (a, label, name, key) in [(TextAlign::Left, tr!("Left"), tr!("Align left"), "left"), (TextAlign::Center, tr!("Centre"), tr!("Align centre"), "center"), (TextAlign::Right, tr!("Right"), tr!("Align right"), "right"), (TextAlign::Justify, tr!("Justify"), tr!("Justify text"), "justify")] {
             if ui.selectable_label(st.align == a, label).named(name).on_hover_text(name).clicked() {
                 st.align = a;
                 out = Some((tr_noop!("Text alignment"), json!({"align": key})));

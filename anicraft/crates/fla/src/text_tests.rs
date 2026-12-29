@@ -357,10 +357,12 @@ fn a_dynamic_field_becomes_a_field_block_and_empty_statics_draw_nothing() {
     let empty = |field| text::decode(&record(&Head { field, ..Head::default() }, &[(Vec::new(), Style::default())]), 0).unwrap();
     assert!(empty(0x4003).to_element(ElementId(2), fonts, &mut faces, &mut report).is_some());
     assert!(empty(0x4000).to_element(ElementId(3), fonts, &mut faces, &mut report).is_none());
-    // Justified text is drawn left-aligned and reported, as the XFL importer does.
+    // Justified text keeps its alignment rather than falling back to left-aligned.
     let t = text::decode(&record(&Head::default(), &[(units("wide"), Style { align: 3, ..Style::default() })]), 0).unwrap();
-    assert!(t.to_element(ElementId(4), fonts, &mut faces, &mut report).is_some());
-    assert_eq!(report.skipped.get("justified text (drawn left-aligned)"), Some(&1));
+    let el = t.to_element(ElementId(4), fonts, &mut faces, &mut report).expect("justified text");
+    let ElementKind::Text(jb) = &el.kind else { panic!("text") };
+    assert_eq!(jb.align, anicraft_doc::TextAlign::Justify);
+    assert_eq!(report.skipped.get("justified text (drawn left-aligned)"), None);
 }
 
 #[test]

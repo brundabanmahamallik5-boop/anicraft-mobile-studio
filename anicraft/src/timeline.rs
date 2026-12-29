@@ -1122,7 +1122,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let name_rect = Rect::from_min_max(left.left_top(), pos2(name_end.max(left.left() + 8.0), left.bottom()));
         // The name stops before the row's toggles, with an ellipsis when it is longer than the
         // room (#440: a long name, such as an imported sound's file name, ran under them).
-        let mark_room = if has_selection { SEL_MARK + 14.0 } else { 0.0 };
+        let row_faded = ((layer.shown_opacity() * 100.0).round() as u32).min(100);
+        let row_fx = !is_camera && (!layer.effects.is_none() || layer.keyframes.iter().any(|k| !k.effects.is_none()));
+        let mark_room = (if has_selection { SEL_MARK + 14.0 } else { 0.0 })
+            + (if row_faded < 100 && !is_camera { 30.0 } else { 0.0 })
+            + (if row_fx { 18.0 } else { 0.0 });
         let name_galley = elided_name(&painter, &layer.name, name_color, name_room(name_x, name_rect.right(), mark_room));
         let name_right = name_x + name_galley.rect.width();
         painter.galley(pos2(name_x, left.center().y - name_galley.rect.height() / 2.0), name_galley, name_color);
@@ -1164,9 +1168,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let row_name = if has_selection { tr!("{row} · has selected artwork", row = row_name) } else { row_name };
         // A faded layer says so (ADR 0111): its opacity beside its name, and to screen readers.
         let faded = ((layer.shown_opacity() * 100.0).round() as u32).min(100);
+        let has_fx = !is_camera && (!layer.effects.is_none() || layer.keyframes.iter().any(|k| !k.effects.is_none()));
         let row_name = if faded < 100 { tr!("{row} · {percent} % opacity", row = row_name, percent = faded) } else { row_name };
+        let row_name = if has_fx { tr!("{row} · effects", row = row_name) } else { row_name };
+        let mut badge_right = name_rect.right() - 2.0;
         if faded < 100 && !is_camera {
-            painter.text(pos2(name_rect.right() - 2.0, name_rect.center().y), egui::Align2::RIGHT_CENTER, format!("{faded}%"), crate::theme::font(Type::DataSmall), T.text_faint);
+            let r = painter.text(pos2(badge_right, name_rect.center().y), egui::Align2::RIGHT_CENTER, format!("{faded}%"), crate::theme::font(Type::DataSmall), T.text_faint);
+            badge_right = r.left() - 4.0;
+        }
+        if has_fx {
+            // i18n-exempt: Adobe Animate standard "fx" timeline indicator
+            painter.text(pos2(badge_right, name_rect.center().y), egui::Align2::RIGHT_CENTER, "fx", crate::theme::font(Type::DataSmall), T.accent_text);
         }
         a11y::control(ui, &nr, Role::Button, &row_name, Some(is_picked));
         // Ctrl+F6 lands on the active layer, or on the top row shown when it is scrolled away
@@ -1186,7 +1198,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             a11y::control(ui, &rr, Role::CheckBox, &label, Some(on));
             let rr = if salt == "outline" { rr.on_hover_text(tr!("View as outlines in the layer's colour (on the stage only)")) } else { rr };
             if rr.clicked() {
-                app.run(id, json!({"layer": layer.id.0}));
+                if is_picked && picked.len() > 1 && (salt != "outline" || !is_camera) {
+                    let ids: Vec<u64> = picked.iter().filter(|pid| salt != "outline" || tl_now.layer(**pid).is_some_and(|l| l.kind != LayerKind::Camera)).map(|pid| pid.0).collect();
+                    app.run(id, json!({"layers": ids, "layer": layer.id.0}));
+                } else {
+                    app.run(id, json!({"layer": layer.id.0}));
+                }
             }
         }
         if let Some(at) = attach_t {
@@ -1460,13 +1477,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             } else {
                 cp.circle_filled(kc, 4.0 * scale, mark);
             }
-            // Keyframes that run actions carry an "a" after the dot (Animate puts one there too).
-            let after = if k.script.is_some() {
+            // Keyframes that run actions carry an "a" after the dot (Animate puts one there too),
+            // and keyframes with frame filters / colour / blend effects carry "fx".
+            let mut after = 0.0;
+            if k.script.is_some() {
                 cp.text(kc + vec2(6.5, -1.0), Align2::LEFT_CENTER, "a", font(Type::DataSmall), mark);
-                9.0
-            } else {
-                0.0
-            };
+                after += 9.0;
+            }
+            if !k.effects.is_none() {
+                // i18n-exempt: Adobe Animate standard "fx" keyframe indicator
+                cp.text(kc + vec2(6.5 + after, -1.0), Align2::LEFT_CENTER, "fx", font(Type::DataSmall), mark);
+                after += 14.0;
+            }
             if !k.label.is_empty() {
                 let dark = mark.r() > 128;
                 let (label_col, prefix) = match k.label_kind {

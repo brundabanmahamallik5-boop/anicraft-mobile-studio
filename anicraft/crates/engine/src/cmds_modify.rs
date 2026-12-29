@@ -56,7 +56,7 @@ pub fn specs() -> Vec<CommandSpec> {
             true,
             duplicate_and_transform,
         ),
-        c("modify.distribute_to_layers", "Distribute to Layers", "Modify/Timeline", Some("Ctrl+Shift+D"), "{} each selected object (symbol instance, group, drawing object, text, bitmap) on the keyframe at the playhead moves to a new layer of its own just above its layer, named after its symbol when it is an instance, for the same frames. Each new layer keeps its layer's settings (camera depth, attachment, the layer it follows). Raw shapes stay where they are; refused for a tweened keyframe or the end of a tween, an instance that goes on from the keyframe before or after, a layer below full opacity, and mask, guide and other special layers → {layers: [new layer ids], left_raw}", true, distribute_to_layers),
+        c("modify.distribute_to_layers", "Distribute to Layers", "Modify/Timeline", Some("Ctrl+Shift+D"), "{raw?} each selected object (symbol instance, group, drawing object, text, bitmap) on the keyframe at the playhead moves to a new layer of its own just above its layer, named after its symbol when it is an instance, for the same frames. When raw is true, or when only raw shapes are selected, touching groups of raw shapes are also distributed together (fills and outlines stay together); otherwise raw shapes stay where they are and count in left_raw. Each new layer keeps its layer's settings (camera depth, attachment, the layer it follows); refused for a tweened keyframe or the end of a tween, an instance that goes on from the keyframe before or after, a layer below full opacity, and mask, guide and other special layers → {layers: [new layer ids], left_raw}", true, distribute_to_layers),
         c("align.left", "Left", "Modify/Align", Some("Ctrl+Alt+1"), "{to_stage?}", true, |s, p| align(s, p, Edge::Left)),
         c("align.hcenter", "Horizontal Center", "Modify/Align", Some("Ctrl+Alt+2"), "{to_stage?}", true, |s, p| align(s, p, Edge::HCenter)),
         c("align.right", "Right", "Modify/Align", Some("Ctrl+Alt+3"), "{to_stage?}", true, |s, p| align(s, p, Edge::Right)),
@@ -580,9 +580,13 @@ fn moves_for(units: &[Unit], target: Rect, edge: Edge) -> Vec<(Item, Vec2)> {
 /// Distribute to Layers (#517): each selected object at the playhead to a new layer of its own,
 /// directly above the layer it was on (in the same folder or under the same mask), stacked as
 /// the objects were. The new layer holds it for the frames its keyframe covered.
-fn distribute_to_layers(s: &mut Session, _: &Value) -> Result<Value> {
+fn distribute_to_layers(s: &mut Session, p: &Value) -> Result<Value> {
     let frame = s.frame;
+    let raw_opt = opt_bool(p, "raw")?;
+    let has_objects = s.selected_elements().iter().any(|(_, e)| crate::merge::mergeable(e).is_none());
+    let include_raw = raw_opt.unwrap_or(!has_objects);
     let mut made: Vec<(LayerId, ElementId)> = Vec::new();
+    let mut created_layers: Vec<u64> = Vec::new();
     let mut left_raw = 0;
     for source in s.selected_layers() {
         let Some(layer) = s.timeline().layer(source).cloned() else { continue };
@@ -604,31 +608,59 @@ fn distribute_to_layers(s: &mut Session, _: &Value) -> Result<Value> {
         }
         // Bottom first, each new layer going in just above the last: the topmost object ends
         // up on the topmost new layer.
-        let moving: Vec<Arc<Element>> = kf.elements.iter().filter(|e| s.selection.contains(source, e.id)).cloned().collect();
-        left_raw += moving.iter().filter(|e| crate::merge::mergeable(e).is_some()).count();
-        let moving: Vec<Arc<Element>> = moving.into_iter().filter(|e| crate::merge::mergeable(e).is_none()).collect();
-        if moving.is_empty() {
+        let selected: Vec<Arc<Element>> = kf.elements.iter().filter(|e| s.selection.contains(source, e.id)).cloned().collect();
+        let mut units: Vec<(usize, Vec<Arc<Element>>)> = Vec::new();
+        let mut raw_pieces: Vec<(usize, Arc<Element>, Rect)> = Vec::new();
+        for (idx, el) in selected.into_iter().enumerate() {
+            if crate::merge::mergeable(&el).is_none() {
+                units.push((idx, vec![el]));
+            } else if include_raw {
+                let b = s.element_bounds_on(source, el.id);
+                let b = if b.is_empty() { el.local_bounds(&s.doc).transformed(&el.transform) } else { b };
+                raw_pieces.push((idx, el, b));
+            } else {
+                left_raw += 1;
+            }
+        }
+        if !raw_pieces.is_empty() {
+            let boxes: Vec<Rect> = raw_pieces.iter().map(|(_, _, b)| *b).collect();
+            for group in crate::merge::touching_groups(&boxes) {
+                let mut members: Vec<(usize, Arc<Element>)> = group.into_iter().filter_map(|i| raw_pieces.get(i).map(|(idx, e, _)| (*idx, e.clone()))).collect();
+                members.sort_by_key(|(idx, _)| *idx);
+                if let Some((first_idx, _)) = members.first() {
+                    let first_idx = *first_idx;
+                    units.push((first_idx, members.into_iter().map(|(_, e)| e).collect()));
+                }
+            }
+        }
+        units.sort_by_key(|(idx, _)| *idx);
+        let units: Vec<Vec<Arc<Element>>> = units.into_iter().map(|(_, u)| u).collect();
+        if units.is_empty() {
             continue;
         }
         let goes_on = |id: ElementId| [before, after].into_iter().flatten().any(|k| k.elements.iter().any(|e| e.id == id));
-        if moving.iter().any(|e| matches!(e.kind, ElementKind::Symbol { .. }) && goes_on(e.id)) {
+        if units.iter().flatten().any(|e| matches!(e.kind, ElementKind::Symbol { .. }) && goes_on(e.id)) {
             return Err(EngineError::State("a selected instance goes on from the keyframe before or after: on a layer of its own it would start playing again. Insert a blank keyframe around it first".into()));
         }
-        if s.timeline().layers.len() + moving.len() > 1000 {
+        if s.timeline().layers.len() + units.len() > 1000 {
             return Err(EngineError::State("too many layers (limit 1000)".into()));
         }
-        let ids: Vec<ElementId> = moving.iter().map(|e| e.id).collect();
+        let ids: Vec<ElementId> = units.iter().flatten().map(|e| e.id).collect();
         s.with_layer(source, |s| -> Result<()> {
             let kf = s.editable_keyframe()?;
             kf.elements.retain(|e| !ids.contains(&e.id));
             Ok(())
         })?;
         let mut above = source;
-        for el in moving {
-            let named = match &el.kind {
-                ElementKind::Symbol { symbol, .. } => s.doc.symbol(*symbol).map(|x| x.name.clone()),
+        for unit in units {
+            let named = match unit.as_slice() {
+                [el] => match &el.kind {
+                    ElementKind::Symbol { symbol, .. } => s.doc.symbol(*symbol).map(|x| x.name.clone()),
+                    _ => None,
+                },
                 _ => None,
             };
+            let unit_ids: Vec<ElementId> = unit.iter().map(|e| e.id).collect();
             let count = s.timeline().layers.len();
             let id = LayerId(s.doc.alloc_id());
             // The source's settings (folder or mask it is in, camera depth and attachment, the
@@ -643,7 +675,7 @@ fn distribute_to_layers(s: &mut Session, _: &Value) -> Result<Value> {
                 keys.push(Arc::new(anicraft_doc::Keyframe::new(0, start)));
             }
             let mut k = anicraft_doc::Keyframe::new(start, duration);
-            k.elements.push(el.clone());
+            k.elements = unit;
             keys.push(Arc::new(k));
             new.keyframes = keys;
             let tl = crate::editing::edited_mut(&mut s.doc, s.scene, &s.editing)?;
@@ -651,7 +683,10 @@ fn distribute_to_layers(s: &mut Session, _: &Value) -> Result<Value> {
             tl.layers.insert(at, Arc::new(new));
             tl.repair_masks();
             above = id;
-            made.push((id, el.id));
+            created_layers.push(id.0);
+            for eid in unit_ids {
+                made.push((id, eid));
+            }
         }
     }
     if made.is_empty() {
@@ -662,7 +697,7 @@ fn distribute_to_layers(s: &mut Session, _: &Value) -> Result<Value> {
     for (l, e) in &made {
         s.selection.extend_on(*l, [*e]);
     }
-    Ok(json!({"layers": made.iter().map(|(l, _)| l.0).collect::<Vec<_>>(), "left_raw": left_raw}))
+    Ok(json!({"layers": created_layers, "left_raw": left_raw}))
 }
 
 /// Moves each element by its own amount, on its own layer.

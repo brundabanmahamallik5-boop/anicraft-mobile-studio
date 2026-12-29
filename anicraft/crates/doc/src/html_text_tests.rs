@@ -70,7 +70,7 @@ fn the_subset_becomes_runs_and_paragraphs() {
     assert_eq!(read("<p>one</p>").text, "one");
     assert_eq!(read("a<p>b</p>").text, "a\nb");
     assert_eq!(read("<p>a</p><p></p><p>b</p>").text, "a\n\nb");
-    assert_eq!(read("<P ALIGN=\"JUSTIFY\">j</P>").styles.paragraphs, vec![ParagraphStyle::default()]);
+    assert_eq!(read("<P ALIGN=\"JUSTIFY\">j</P>").styles.paragraphs, vec![ParagraphStyle { align: TextAlign::Justify, ..ParagraphStyle::default() }]);
     // Entities; an unfinished one is text.
     assert_eq!(read("1 &lt; 2 &amp;&amp; 3 &gt; 2 &quot;q&quot; &apos;a&apos; a&nbsp;b &#65;&#x42; &copy; AT&T &").text, "1 < 2 && 3 > 2 \"q\" 'a' a\u{a0}b AB &copy; AT&T &");
     // Empty input is an empty field in the base style.

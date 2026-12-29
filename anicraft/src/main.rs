@@ -110,6 +110,7 @@ mod rulers;
 mod scale_grid;
 mod shape_envelope;
 mod shape_distort;
+mod primitive_handles;
 mod primitives;
 mod lasso;
 mod shape_dialogs;

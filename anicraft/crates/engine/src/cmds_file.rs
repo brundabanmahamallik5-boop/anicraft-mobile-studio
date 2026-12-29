@@ -39,6 +39,15 @@ pub fn specs() -> Vec<CommandSpec> {
             mutates: true,
             run: import_to_stage,
         },
+        CommandSpec {
+            id: "edit.paste_svg",
+            label: "Paste SVG",
+            menu: "",
+            shortcut: None,
+            params: "{svg (SVG XML markup, up to 8 MB), x?, y? (top-left on the stage), cx?, cy? (centred on that point; default: stage centre), layer?: active (default) | new} places vector SVG artwork from the clipboard onto the stage as editable shapes and text → {layer, folder, layers, masks, texts, elements, width, height, report, skipped, missing_fonts}",
+            mutates: true,
+            run: paste_svg,
+        },
         CommandSpec { id: "file.export_svg", label: "Export Frame as SVG…", menu: "File/Export", shortcut: None, params: "{path, frame? (in the current scene), confirm?}", mutates: false, run: export_svg },
         CommandSpec {
             id: "file.export_video",
@@ -484,16 +493,10 @@ pub(crate) fn import_to_stage(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(EngineError::Format(format!("{} is too large to import", path.display())));
     }
     let bytes = crate::vfs::read(&path)?;
-    struct StageLayer {
-        name: Option<String>,
-        visible: bool,
-        mask: Option<anicraft_svg::ImportedMask>,
-        elements: Vec<anicraft_svg::ImportedElement>,
-    }
     // Reading a PSD adds its bitmaps and ids to the document as it goes: kept, so a refusal below
     // puts the document back as it was.
     let mut kept_doc: Option<Document> = None;
-    let (width, height, mut layers, bitmap, report_summary, skipped, missing_fonts) = if ext.as_deref() == Some("svg") {
+    let (width, height, layers, bitmap, report_summary, skipped, missing_fonts) = if ext.as_deref() == Some("svg") {
         let drawing = anicraft_svg::import(&bytes).map_err(|e| EngineError::Format(format!("{}: {e}", path.display())))?;
         if drawing.is_empty() {
             return Err(EngineError::State(format!("{} has no shapes AniCraft can import yet. {}", path.display(), drawing.report.summary())));
@@ -527,6 +530,60 @@ pub(crate) fn import_to_stage(s: &mut Session, p: &Value) -> Result<Value> {
         let mapped: Vec<StageLayer> = drawing.layers.into_iter().map(|l| StageLayer { name: None, visible: true, mask: l.mask, elements: l.elements }).collect();
         (w, h, mapped, s.doc.bitmaps.last().map(|b| b.id.0), summary, rpt.skipped, rpt.missing_fonts)
     };
+    let name: String = path.file_stem().map_or_else(|| "Imported".into(), |n| n.to_string_lossy().chars().take(128).collect());
+    let err_label = path.display().to_string();
+    place_stage_layers(s, p, name, &err_label, onto_active, in_tween, &mut kept_doc, match_stage, (width, height), layers, bitmap, report_summary, skipped, missing_fonts)
+}
+
+const MAX_PASTE_SVG_BYTES: usize = 8 * 1024 * 1024;
+
+/// `edit.paste_svg`: parses SVG XML markup pasted from the clipboard and places it on the stage.
+fn paste_svg(s: &mut Session, p: &Value) -> Result<Value> {
+    let svg = str_req(p, "svg")?;
+    if svg.len() > MAX_PASTE_SVG_BYTES {
+        return Err(EngineError::Format("the pasted SVG is larger than 8 MB".into()));
+    }
+    let onto_active = match opt_str(p, "layer")? {
+        None | Some("active") => true,
+        Some("new") => false,
+        Some(other) => return Err(EngineError::Param(format!("param 'layer' must be active or new, not '{other}'"))),
+    };
+    let in_tween = onto_active && inside_motion_tween(s);
+    let drawing = anicraft_svg::import(svg.as_bytes()).map_err(|e| EngineError::Format(format!("pasted SVG: {e}")))?;
+    if drawing.is_empty() {
+        return Err(EngineError::State(format!("the pasted SVG has no shapes AniCraft can import yet. {}", drawing.report.summary())));
+    }
+    let report_summary = drawing.report.summary();
+    let (width, height, rpt) = (drawing.width, drawing.height, drawing.report);
+    let layers: Vec<StageLayer> = drawing.layers.into_iter().map(|l| StageLayer { name: None, visible: true, mask: l.mask, elements: l.elements }).collect();
+    let mut kept_doc = None;
+    place_stage_layers(s, p, "Pasted SVG".into(), "the pasted SVG", onto_active, in_tween, &mut kept_doc, false, (width, height), layers, None, report_summary, rpt.skipped, rpt.missing_fonts)
+}
+
+struct StageLayer {
+    name: Option<String>,
+    visible: bool,
+    mask: Option<anicraft_svg::ImportedMask>,
+    elements: Vec<anicraft_svg::ImportedElement>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn place_stage_layers(
+    s: &mut Session,
+    p: &Value,
+    name: String,
+    err_label: &str,
+    onto_active: bool,
+    in_tween: bool,
+    kept_doc: &mut Option<Document>,
+    match_stage: bool,
+    (width, height): (f32, f32),
+    mut layers: Vec<StageLayer>,
+    bitmap: Option<u64>,
+    report_summary: String,
+    skipped: std::collections::BTreeMap<String, usize>,
+    missing_fonts: std::collections::BTreeSet<String>,
+) -> Result<Value> {
     let mut stage = s.doc.stage;
     let (default_x, default_y) = if match_stage {
         stage.width = svg_stage_edge(width)?;
@@ -548,7 +605,6 @@ pub(crate) fn import_to_stage(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(EngineError::Param("'x' and 'y' must be numbers".into()));
     }
     let place = anicraft_geom::Affine::translate(x, y);
-    let name: String = path.file_stem().map_or_else(|| "Imported".into(), |n| n.to_string_lossy().chars().take(128).collect());
     let frame = s.frame;
     let end = s.frame_count().max(frame + 1);
     let elements = |s: &mut Session, list: Vec<anicraft_svg::ImportedElement>| -> Vec<Arc<anicraft_doc::Element>> {
@@ -623,7 +679,7 @@ pub(crate) fn import_to_stage(s: &mut Session, p: &Value) -> Result<Value> {
         let made = layers.len() + masks + 1;
         let tl = s.timeline();
         if tl.layers.len() + made > 1000 {
-            return Err(EngineError::State(format!("importing {} would make {made} layers; a timeline holds at most 1000", path.display())));
+            return Err(EngineError::State(format!("importing {err_label} would make {made} layers; a timeline holds at most 1000")));
         }
         // Above the active layer, beside it; above its whole mask group when it is masked.
         let mut at = s.active_layer_index().unwrap_or(0);

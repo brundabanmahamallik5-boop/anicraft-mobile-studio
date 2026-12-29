@@ -361,3 +361,20 @@ fn arabic_with_a_number_reads_the_right_way_round_in_any_face() {
         assert_eq!(in_family.missing, 0, "{family}: the letters it lacks come from a fallback face");
     }
 }
+
+#[test]
+fn justified_text_stretches_wrapped_lines_and_keeps_last_line() {
+    let f = both();
+    let text = "one two three four five";
+    let run = [Run { chars: usize::MAX, style: RunStyle { family: "Test Both".into(), size: 20.0, ..RunStyle::default() } }];
+    let para = [ParaStyle { align: Align::Justify, ..ParaStyle::default() }];
+    let wrapped = f.layout_rich(&RichText { text, runs: &run, paragraphs: &para, width: Some(150.0) }, true).unwrap();
+    assert!(wrapped.lines >= 2, "must wrap: {} lines", wrapped.lines);
+    let first_line = &wrapped.carets[0];
+    let last_box = first_line.boxes.last().expect("first line boxes");
+    assert!((last_box.x1 - 150.0).abs() < 1e-3, "wrapped non-final line should stretch to 150: x1={}", last_box.x1);
+    let final_line = wrapped.carets.last().expect("last line");
+    let final_end = final_line.boxes.last().map_or(0.0, |b| b.x1);
+    assert!(final_end < 149.0, "final short line should remain natural left width: {final_end}");
+}
+

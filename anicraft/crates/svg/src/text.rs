@@ -497,6 +497,7 @@ impl<'a> Builder<'a> {
                 TextAlign::Left => Align::Left,
                 TextAlign::Center => Align::Center,
                 TextAlign::Right => Align::Right,
+                TextAlign::Justify => Align::Justify,
             },
         };
         let Some(set) = anicraft_text::on_path_boxed(&layout.glyphs, &on.path, how) else { return Ok(None) };

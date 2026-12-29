@@ -64,12 +64,12 @@ pub fn specs() -> Vec<CommandSpec> {
         c("layer.cut", "Cut Layers", "Edit/Timeline", None, "{layer? | layers?: [ids]} (copies the selected layers, or a folder and its contents, and deletes them)", true, cut_layers),
         c("layer.paste", "Paste Layers", "Edit/Timeline", None, "{layer?} (pastes copied layers above the target or active layer, keeping folder and mask structure)", true, paste_layers),
         c("layer.rename", "Rename Layer", "", None, "{name, layer?}", true, rename_layer),
-        c("layer.toggle_visible", "Show/Hide Layer", "", None, "{layer?, on?: bool (default: the other way), all?: true (every layer but the camera, as the eye above the layers: hides them all when all show, else shows them all)}", true, |s, p| toggle(s, p, |l| &mut l.visible, true)),
-        c("layer.toggle_lock", "Lock/Unlock Layer", "", None, "{layer?, on?: bool (default: the other way), all?: true (every layer but the camera, as the padlock above the layers: unlocks them all when all are locked, else locks them all)}", true, |s, p| toggle(s, p, |l| &mut l.locked, false)),
-        c("layer.toggle_outline", "Outline Layer", "", None, "{layer?, on?: bool (default: the other way), all?: true (every layer but the camera, as the square above the layers: back to artwork when all are outlines, else all as outlines)}", true, |s, p| toggle(s, p, |l| &mut l.outline, false)),
+        c("layer.toggle_visible", "Show/Hide Layer", "", None, "{layer? | layers?: [ids] (default: every layer selected in the layer list), on?: bool (default: the other way), all?: true (every layer but the camera, as the eye above the layers: hides them all when all show, else shows them all)}", true, |s, p| toggle(s, p, |l| &mut l.visible, true, true)),
+        c("layer.toggle_lock", "Lock/Unlock Layer", "", None, "{layer? | layers?: [ids] (default: every layer selected in the layer list), on?: bool (default: the other way), all?: true (every layer but the camera, as the padlock above the layers: unlocks them all when all are locked, else locks them all)}", true, |s, p| toggle(s, p, |l| &mut l.locked, false, true)),
+        c("layer.toggle_outline", "Outline Layer", "", None, "{layer? | layers?: [ids] (default: every layer selected in the layer list), on?: bool (default: the other way), all?: true (every layer but the camera, as the square above the layers: back to artwork when all are outlines, else all as outlines)}", true, |s, p| toggle(s, p, |l| &mut l.outline, false, false)),
         c("layer.select", "Select Layer", "", None, "{layer: id} or {index}, select?: bool (also select all of its artwork at the playhead, as a click on the layer's name does; nothing on a locked or hidden layer), add?: \"toggle\" (Ctrl-click: the layer joins or leaves the layers selected with the active one) | \"range\" (Shift-click: every layer from the active one to this one) → {layer: the active layer, layers: [the selected layers, top to bottom]}", false, select_layer),
-        c("layer.move_up", "Move Layer Up", "Modify/Timeline", None, "{layer?}", true, |s, p| move_layer(s, p, -1)),
-        c("layer.move_down", "Move Layer Down", "Modify/Timeline", None, "{layer?}", true, |s, p| move_layer(s, p, 1)),
+        c("layer.move_up", "Move Layer Up", "Modify/Timeline", None, "{layer? | layers?: [ids] (default: every layer selected in the layer list; they move together)}", true, |s, p| move_layer(s, p, -1)),
+        c("layer.move_down", "Move Layer Down", "Modify/Timeline", None, "{layer? | layers?: [ids] (default: every layer selected in the layer list; they move together)}", true, |s, p| move_layer(s, p, 1)),
         c(
             "layer.move",
             "Move Layer To",
@@ -1307,7 +1307,7 @@ fn rename_layer(s: &mut Session, p: &Value) -> Result<Value> {
 /// above the layer names, as in Animate, #422). `rest` is the state layers start in (shown,
 /// unlocked, artwork): while any layer is at rest `all` takes every layer away from it (hide,
 /// lock, outline), and once none is it brings them all back, so one click gets them alike.
-fn toggle(s: &mut Session, p: &Value, field: fn(&mut Layer) -> &mut bool, rest: bool) -> Result<Value> {
+fn toggle(s: &mut Session, p: &Value, field: fn(&mut Layer) -> &mut bool, rest: bool, camera_allowed: bool) -> Result<Value> {
     let on = opt_bool(p, "on")?;
     if opt_bool(p, "all")? == Some(true) {
         let tl = crate::editing::edited_mut(&mut s.doc, s.scene, &s.editing)?;
@@ -1324,8 +1324,45 @@ fn toggle(s: &mut Session, p: &Value, field: fn(&mut Layer) -> &mut bool, rest: 
         }
         return Ok(json!({"all": true, "on": to, "changed": changed}));
     }
-    let lid = opt_u64(p, "layer")?.map(LayerId);
-    let layer = s.layer_mut(lid)?;
+    let has_layers = opt_u64_list(p, "layers")?.is_some();
+    let explicit_layer = opt_u64(p, "layer")?.map(LayerId);
+    let targets = layer_targets(s, p)?;
+    if has_layers || (explicit_layer.is_none() && targets.len() > 1) {
+        let tl = crate::editing::edited_mut(&mut s.doc, s.scene, &s.editing)?;
+        let read = |l: &anicraft_doc::Layer| *field(&mut l.clone());
+        let skip_cam = !camera_allowed && targets.len() > 1;
+        let pivot = explicit_layer.unwrap_or_else(|| {
+            targets
+                .iter()
+                .copied()
+                .find(|id| !skip_cam || tl.layer(*id).is_some_and(|l| l.kind != LayerKind::Camera))
+                .unwrap_or_else(|| targets.first().copied().unwrap_or(s.layer))
+        });
+        let pivot_layer = tl.layer(pivot).ok_or_else(|| EngineError::State(format!("no layer with id {}", pivot.0)))?;
+        let to = on.unwrap_or(!read(pivot_layer));
+        let mut changed = 0;
+        for id in &targets {
+            if let Some(l) = tl.layers.iter_mut().find(|l| l.id == *id) {
+                if skip_cam && l.kind == LayerKind::Camera {
+                    continue;
+                }
+                if read(l) != to {
+                    *field(Arc::make_mut(l)) = to;
+                    changed += 1;
+                }
+            }
+        }
+        let pv = tl.layer(pivot);
+        return Ok(json!({
+            "layers": targets.iter().map(|l| l.0).collect::<Vec<_>>(),
+            "on": to,
+            "changed": changed,
+            "visible": pv.is_some_and(|l| l.visible),
+            "locked": pv.is_some_and(|l| l.locked),
+            "outline": pv.is_some_and(|l| l.outline),
+        }));
+    }
+    let layer = s.layer_mut(explicit_layer)?;
     let f = field(layer);
     *f = on.unwrap_or(!*f);
     Ok(json!({"visible": layer.visible, "locked": layer.locked, "outline": layer.outline}))
@@ -1518,7 +1555,60 @@ fn move_blocks(tl: &mut anicraft_doc::Timeline, heads: &[LayerId], to: Landing) 
 /// or out of its folder at either end. Any other layer swaps with its neighbour and then belongs
 /// where it landed: moving it in under a folder or mask puts it inside, moving it out frees it.
 fn move_layer(s: &mut Session, p: &Value, d: i64) -> Result<Value> {
-    let id = opt_u64(p, "layer")?.map_or(s.layer, LayerId);
+    let has_layers = opt_u64_list(p, "layers")?.is_some();
+    let explicit_layer = opt_u64(p, "layer")?.map(LayerId);
+    let ids = layer_targets(s, p)?;
+    if has_layers || (explicit_layer.is_none() && ids.len() > 1) {
+        let tl = crate::editing::edited_mut(&mut s.doc, s.scene, &s.editing)?;
+        let mut heads = block_heads(tl, &ids);
+        if heads.len() > 1 {
+            heads.retain(|id| tl.layer(*id).is_some_and(|l| l.kind != LayerKind::Camera));
+        }
+        if heads.is_empty() {
+            return Err(EngineError::State("no layer to move".into()));
+        }
+        if heads.len() > 1 || has_layers {
+            let pos = |tl: &anicraft_doc::Timeline, l: LayerId| tl.layers.iter().position(|x| x.id == l);
+            let first = heads.first().copied().and_then(|id| pos(tl, id)).unwrap_or(0);
+            let last = heads.last().copied().and_then(|id| pos(tl, id)).unwrap_or(0);
+            let parent = tl.layers.get(first).and_then(|l| l.parent);
+            if d < 0 {
+                if let Some(a) = first.checked_sub(1) {
+                    if let Some(p_id) = parent
+                        && pos(tl, p_id) == Some(a)
+                    {
+                        return move_blocks(tl, &heads, Landing::Before(p_id));
+                    }
+                    if tl.layers.get(a).is_some_and(|l| l.kind == LayerKind::Camera) {
+                        return Ok(json!({"index": first, "moved": 0}));
+                    }
+                    let mut top = a;
+                    while let Some(p_id) = tl.layers.get(top).and_then(|l| l.parent).filter(|p_id| Some(*p_id) != parent) {
+                        match pos(tl, p_id) {
+                            Some(t) if t < top => top = t,
+                            _ => break,
+                        }
+                    }
+                    if let Some(target) = tl.layers.get(top).map(|l| l.id) {
+                        return move_blocks(tl, &heads, Landing::Before(target));
+                    }
+                }
+                return Ok(json!({"index": first, "moved": 0}));
+            }
+            let after_row = tl.group_range(last).end;
+            if after_row < tl.layers.len()
+                && tl.layers.get(after_row).is_some_and(|l| l.parent == parent)
+                && let Some(target) = tl.layers.get(after_row).map(|l| l.id)
+            {
+                return move_blocks(tl, &heads, Landing::After(target));
+            }
+            if let Some(p_id) = parent {
+                return move_blocks(tl, &heads, Landing::After(p_id));
+            }
+            return Ok(json!({"index": first, "moved": 0}));
+        }
+    }
+    let id = explicit_layer.unwrap_or(s.layer);
     let tl = crate::editing::edited_mut(&mut s.doc, s.scene, &s.editing)?;
     let i = tl.layers.iter().position(|l| l.id == id).ok_or_else(|| EngineError::State(format!("no layer with id {}", id.0)))?;
     let n = tl.layers.len();

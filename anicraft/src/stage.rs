@@ -674,6 +674,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     None => CursorIcon::Default,
                 }
             }
+            _ if matches!(app.drag, Drag::Primitive { .. }) => CursorIcon::Grabbing,
+            Tool::Select | Tool::Subselect | Tool::RectPrimitive | Tool::OvalPrimitive if app.drag == Drag::None && pointer.is_some_and(|p| crate::primitive_handles::over_handle(app, xf, p)) => CursorIcon::Grab,
             Tool::Lasso | Tool::Rect | Tool::Oval | Tool::RectPrimitive | Tool::OvalPrimitive | Tool::Star | Tool::Line | Tool::Pen | Tool::Pencil | Tool::Brush | Tool::PaintBrush | Tool::Eraser | Tool::PaintBucket | Tool::InkBottle | Tool::Eyedropper | Tool::Bone | Tool::Bind | Tool::Warp => CursorIcon::Crosshair,
             Tool::Text => CursorIcon::Text,
             Tool::RotateView => if matches!(app.drag, Drag::RotateView { .. }) { CursorIcon::Grabbing } else { CursorIcon::Grab },
@@ -749,6 +751,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 Tool::Select | Tool::Transform if multi => crate::onion::drag_start(app, sp, shift, zoom),
                 // On an armature, a drag poses it (ADR 0043).
                 Tool::Select if let Some(d) = crate::bone_tool::select_drag_start(app, xf, press) => d,
+                Tool::Select if !multi && let Some(d) = crate::primitive_handles::drag_start(app, xf, press) => d,
                 Tool::Select => {
                     let (drag, is_copy) = select_press(app, sp, shift, command, alt, zoom);
                     copied = is_copy;
@@ -787,6 +790,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         },
                     }
                 }
+                Tool::Subselect if !multi && let Some(d) = crate::primitive_handles::drag_start(app, xf, press) => d,
                 Tool::Subselect => crate::pathtools::subselect_drag_start(app, press, shift, alt, xf),
                 Tool::Lasso if app.lasso_mode.freehand() => {
                     app.lasso = vec![to_v(sp)];
@@ -807,6 +811,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 // With the Faucet on, the eraser deletes on a click instead.
                 Tool::Eraser if !app.eraser.faucet => crate::erasertool::start(app, to_v(sp)),
                 Tool::Pen | Tool::Text | Tool::PaintBucket | Tool::InkBottle | Tool::Eyedropper | Tool::Eraser => Drag::None,
+                Tool::RectPrimitive | Tool::OvalPrimitive if !multi && let Some(d) = crate::primitive_handles::drag_start(app, xf, press) => d,
                 // The press snaps to points, lines and fill edges (ADR 0045).
                 Tool::Rect | Tool::Oval | Tool::RectPrimitive | Tool::OvalPrimitive | Tool::Star | Tool::Line => {
                     let start = snap_draw(app, sp, zoom);
@@ -1046,6 +1051,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 let d = *d;
                 crate::shape_distort::drag_to(app, d, to_v(c), shift);
             }
+            (d @ Drag::Primitive { .. }, Some(c)) => {
+                let d = *d;
+                crate::primitive_handles::drag_to(app, d, to_v(c), shift);
+            }
             (Drag::Pencil, Some(c)) => crate::pathtools::pencil_sample(app, to_v(c), xf),
             (Drag::Brush, Some(c)) => crate::brushtool::sample(app, to_v(c), pressure, xf, now),
             (Drag::Eraser, Some(c)) => crate::brushtool::sample(app, to_v(c), None, xf, now),
@@ -1088,6 +1097,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             Drag::Gradient { .. } => crate::gradient_tool::drag_end(app),
             Drag::Envelope { .. } => crate::shape_envelope::drag_end(app),
             Drag::Distort { .. } => crate::shape_distort::drag_end(app),
+            Drag::Primitive { .. } => crate::primitive_handles::drag_end(app),
             Drag::MotionPath { .. } => crate::motion_path::drag_end(app),
             Drag::PointMarquee { start, cur } => crate::pathtools::marquee_points(app, start, cur, shift),
             Drag::BindMarquee { start, cur } => crate::bind_tool::drag_end(app, start, cur, shift, command),
@@ -1149,7 +1159,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         app.status_ok(tr!("The text follows the shape's outline. {undo} to undo.", undo = app.undo_key()));
                     }
                 }
-                Tool::Subselect if !panning => {
+                Tool::Subselect if !panning && !crate::primitive_handles::over_handle(app, xf, p) => {
                     if !crate::motion_path::click(app, p, xf, shift) {
                         crate::pathtools::subselect_click(app, p, shift, xf);
                     }
@@ -1193,8 +1203,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 Tool::Select | Tool::Transform if !panning && multi => crate::onion::click(app, sp, shift, zoom),
                 // A click on a bone picks it (ADR 0043).
                 Tool::Select if !panning && let Some((layer, bone, _)) = crate::bone_tool::hit(app, xf, p) => crate::bone_tool::select(app, layer, Some(bone)),
-                // A click on a hint marker leaves the selection alone.
-                Tool::Select | Tool::Transform if !panning && hint_at(p).is_none() => {
+                // A click on a hint marker or primitive handle leaves the selection alone.
+                Tool::Select | Tool::Transform if !panning && hint_at(p).is_none() && (app.tool != Tool::Select || !crate::primitive_handles::over_handle(app, xf, p)) => {
                     app.bone_sel = None;
                     app.run("element.pick", json!({"x": sp.x, "y": sp.y, "slop": pick_slop(zoom), "add": shift}));
                     if app.tool == Tool::Select && !shift {
@@ -2086,6 +2096,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     crate::gradient_tool::draw_overlay(app, &painter, xf, pointer.filter(|p| canvas.contains(*p) && !panning));
     crate::shape_envelope::draw_overlay(app, &painter, xf, pointer.filter(|p| canvas.contains(*p) && !panning));
     crate::shape_distort::draw_overlay(app, &painter, xf, pointer.filter(|p| canvas.contains(*p) && !panning));
+    crate::primitive_handles::draw_overlay(app, &painter, xf, pointer.filter(|p| canvas.contains(*p) && !panning));
     crate::lasso::draw_overlay(app, &painter, xf, pointer.filter(|p| canvas.contains(*p) && !panning));
     // Strokes on their way into the document (ADR 0129), under the one in hand.
     crate::ink::draw(app, &painter, xf);

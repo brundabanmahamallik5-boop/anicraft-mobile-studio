@@ -8,11 +8,12 @@ Use this guide to resume development seamlessly from another account or machine.
 - **Live URL:** https://anicraft-studio-ejzcuzuwxq-de.a.run.app (also https://anicraft-studio-495460871334.asia-east1.run.app)
 - **Tutorial Video:** https://anicraft-studio-ejzcuzuwxq-de.a.run.app/tutorial.mp4 (`358 KB`, `34.75s`, `1280×720` H.264 `yuv420p`)
 - **Current Active Service (`astral-quanta-wtpdm`, `asia-south1`, Starter Tier):**
+  - `v11` (`anicraft-studio-00013-2tj`, `Ready: True`): https://anicraft-studio-603351717931.asia-south1.run.app/?r=11
   - `v10` (`anicraft-studio-00012-b5k`, `Ready: True`): https://anicraft-studio-603351717931.asia-south1.run.app/?r=10
   - `v9` (`anicraft-studio-00011-fzg`): https://anicraft-studio-603351717931.asia-south1.run.app/?r=9
   - `v8` (`anicraft-studio-00010-2sz`): https://anicraft-studio-603351717931.asia-south1.run.app
   - Prototype (`toonstage-00001-qxk`): https://toonstage-603351717931.asia-south1.run.app
-- **Current Web Build Version:** `BUILD_VER = "10"` in `anicraft-web/public/index.html`
+- **Current Web Build Version:** `BUILD_VER = "11"` in `anicraft-web/public/index.html`
 
 > **Important:** The user communicates in simple, friendly **Roman Hindi / Hinglish**. Be honest about feature scope (never claim all 48 missing + 57 partial Adobe Animate features can be built in one turn). Keep the GitHub repo **PUBLIC** and Cloud Run deployments **unauthenticated/public** so the user can access from other accounts.
 
@@ -148,12 +149,30 @@ CLOUDSDK_CORE_INTERACTIVE_UX_STYLE=OFF gcloud alpha run deploy anicraft-studio \
      - `doc::Dash::{Ragged, Stipple, Hatched}`, `render::stroke::artistic_polygons`, SVG/HTML/Lottie vector outline export, native `.fla` & `.xfl` import without solid fallback, `stroke.set_style`, and Properties live previews + Spacing control.
   6. **Smart Snap Align Guides (`P-030`):**
      - `ViewAids.snap_align` (default `true`), `view.snap_align`, `View › Snapping › Snap Align`, independent X/Y edge & center snapping to sibling objects and stage bounds in `cmds_draw::translate`, and dashed smart alignment overlay lines in `src/stage.rs`.
-- **Remaining Adobe Animate Parity Candidates (Batch 7+):**
+---
+
+## Batch 7 (`v11`) — Primitive Stage Handles, Justified Text, Live Trace Preview, Raw Distribute to Layers, Multi-Layer Toggles/Move + Timeline `fx` Indicators & SVG Clipboard Paste
+- **Live Revision:** `anicraft-studio-00013-2tj` (`https://anicraft-studio-603351717931.asia-south1.run.app/?r=11`, `Ready: True`)
+- **`BUILD_VER`:** `"11"` in `anicraft-web/public/index.html` (`anicraft_bg.wasm` 24 MB / `.wasm.gz` 7.7 MB, `anicraft.js` 100 KB)
+- **Features added & verified:**
+  1. **Interactive Primitive Stage Handles (`P-020`):**
+     - `anicraft/src/primitive_handles.rs`, `src/app.rs` (`Drag::Primitive`), `src/stage.rs`: live stage corner-radius handles for `Primitive::Rect` (linked or Shift single corner) and start-angle, end-angle, and inner-radius handles for `Primitive::Oval` (Shift 15° snap), applied via `modify.primitive` as one undo step.
+  2. **Justified Text Alignment (`TextAlign::Justify`, `P-033`):**
+     - Full typographic inter-word spacing across wrapped non-final paragraph lines in `anicraft-doc`, `anicraft-text`, `anicraft-xfl`, `anicraft-fla`, `anicraft-svg`, `anicraft-engine` (`cmds_text.rs`), `anicraft-render` (`html.rs`, `canvas.js`, `player.js`), `src/rich_edit.rs`, and `src/panels.rs` (`Justify` alignment button).
+  3. **Live Vector Preview in Trace Bitmap (`P-038` / `modify.trace_bitmap`):**
+     - `anicraft/src/trace_dialog.rs`: cached downsampled vector trace preview (`PREVIEW_TRACE_SIDE = 144`) rendered with `evaluate` + `render`, live preview shape count readout, and `Preview` checkbox toggle.
+  4. **Distribute to Layers for Raw Shapes (`P-021`):**
+     - `anicraft/crates/engine/src/cmds_modify.rs` & `src/app.rs`: `modify.distribute_to_layers` accepts `raw?: bool` (passed as `true` from the UI, or inferred when only raw shapes are selected), grouping connected raw fills + edge strokes via `merge::touching_groups` onto their own layers.
+  5. **Multi-Layer Toggles, Multi-Layer Move Up/Down & Timeline `fx` Indicators (`P-027`):**
+     - `anicraft/crates/engine/src/cmds_timeline.rs` & `src/timeline.rs`: `layer.toggle_visible`, `layer.toggle_lock`, `layer.toggle_outline`, `layer.move_up`, and `layer.move_down` accept `layers?: [ids]` and act across all picked layers together; Timeline layer rows and keyframe dots render `"fx"` badges when Layer/Keyframe Effects (`Effects`) are present.
+  6. **External SVG Vector Clipboard Paste (`P-038`):**
+     - `anicraft/crates/engine/src/cmds_file.rs` (`edit.paste_svg`, `8 MB` cap) & `src/app.rs` (`looks_like_svg`, `paste_svg`, `Event::Paste` capture): pasting copied `<svg>...</svg>` markup from design tools or browsers imports editable vector paths centered in the current view in one undo step.
+- **Remaining Adobe Animate Parity Candidates (Batch 8+):**
   - Gradient & bitmap strokes (`P-032`)
   - 3D Rotation & 3D Translation tools + 3D tweening (`P-044`)
-  - Canvas rotation & Time Scrub stage gestures (`P-029`)
-  - Live stage text editing (`P-019`) & Justified / Vertical text (`P-033`)
+  - Live stage text editing (`P-019`) & Vertical text (`P-033`)
   - Asset Warp soft/hard bones on mesh (`P-042`)
-  - Primitive radius/angle stage handles (`P-020`) & Distribute to Layers for raw shapes (`P-021`)
-  - `.fla` / XFL export (`P-043`) & Photoshop `.psd` layered import (`P-038`)
+  - Paint Art & Pattern Brushes (`P-032`)
+  - `.fla` / XFL export (`P-043`)
+  - Full ActionScript 1.0/2.0 & JS frame scripting (`P-031`)
 

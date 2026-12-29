@@ -2249,7 +2249,8 @@ var AniCraft = (function () {
           const v = asciiLower(rustTrim(a[1]));
           if (v === "center") r.para.al = "center";
           else if (v === "right") r.para.al = "right";
-          else if (v === "left" || v === "justify") r.para.al = "left";
+          else if (v === "justify") r.para.al = "justify";
+          else if (v === "left") r.para.al = "left";
         }
       } else if (name === "p") {
         endParagraph();
@@ -2520,7 +2521,7 @@ var AniCraft = (function () {
       left -= 1;
       return run;
     };
-    const flush = (toks, para, firstRun) => {
+    const flush = (toks, para, firstRun, isLastInPara) => {
       while (toks.length > 0 && toks[toks.length - 1].space) toks.pop();
       // Room above and below the baseline: the most any stretch needs (an empty line: the run
       // its paragraph starts in).
@@ -2541,18 +2542,25 @@ var AniCraft = (function () {
       }
       const al = (paras[para] || paras[paras.length - 1] || { al: "left" }).al;
       let x = al === "center" ? (tf.w - w) / 2 : al === "right" ? tf.w - 2 - w : 2;
+      let spaceAdd = 0;
+      if (al === "justify" && wrap > 0 && !isLastInPara) {
+        let gaps = 0;
+        for (const t of toks) if (t.space) gaps += 1;
+        if (gaps > 0 && wrap > w) spaceAdd = (wrap - w) / gaps;
+      }
       const segs = [];
       for (const t of toks) {
+        const tw = t.space ? t.w + spaceAdd : t.w;
         const last = segs[segs.length - 1];
-        // Neighbours in one style and face draw as one stretch.
-        if (last && last.st === t.st && last.face === t.face) {
+        // Neighbours in one style and face draw as one stretch (split only on widened justify gaps).
+        if (last && last.st === t.st && last.face === t.face && !(t.space && spaceAdd > 0)) {
           last.text += t.text;
-          last.w += t.w;
-        } else segs.push({ text: t.text, st: t.st, x: x, w: t.w, face: t.face });
-        x += t.w;
+          last.w += tw;
+        } else segs.push({ text: t.text, st: t.st, x: x, w: tw, face: t.face });
+        x += tw;
       }
       const h = Math.max(asc + below + lsp, 1);
-      if (lines.length < MAX_LINES) lines.push({ top: top, base: top + asc, h: h, w: w, segs: segs });
+      if (lines.length < MAX_LINES) lines.push({ top: top, base: top + asc, h: h, w: w + (spaceAdd > 0 ? wrap - w : 0), segs: segs });
       top += h;
     };
     let para = 0;
@@ -2565,7 +2573,7 @@ var AniCraft = (function () {
       if (wrap && !t.space && width + t.w > wrap && toks.length > 0) {
         // Wrap: at the last space if there is one, else here.
         const rest = breakAt >= 0 ? toks.splice(breakAt) : [];
-        flush(toks, para, firstRun);
+        flush(toks, para, firstRun, false);
         toks = rest;
         width = rest.reduce((s, x) => s + x.w, 0);
         breakAt = -1;
@@ -2582,7 +2590,7 @@ var AniCraft = (function () {
       }
       if (c === "\n") {
         endWord();
-        flush(toks, para, firstRun);
+        flush(toks, para, firstRun, true);
         toks = [];
         width = 0;
         breakAt = -1;
@@ -2599,7 +2607,7 @@ var AniCraft = (function () {
     endWord();
     // An empty last line is in the style the text ends in.
     if (!started) firstRun = run;
-    flush(toks, para, firstRun);
+    flush(toks, para, firstRun, true);
     return lines;
   }
 

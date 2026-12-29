@@ -332,8 +332,8 @@ pub fn parse(html: &str, base: &CharStyle, para: &ParagraphStyle) -> Parsed {
                     r.para.align = match v.trim().to_ascii_lowercase().as_str() {
                         "center" => TextAlign::Center,
                         "right" => TextAlign::Right,
-                        // Justified text is drawn left-aligned (ADR 0085).
-                        "left" | "justify" => TextAlign::Left,
+                        "justify" => TextAlign::Justify,
+                        "left" => TextAlign::Left,
                         _ => r.para.align,
                     };
                 }
@@ -427,6 +427,7 @@ pub fn write(text: &str, styles: &RichStyles) -> String {
             TextAlign::Left => "left",
             TextAlign::Center => "center",
             TextAlign::Right => "right",
+            TextAlign::Justify => "justify",
         };
         out.push_str("<p align=\"");
         out.push_str(align);

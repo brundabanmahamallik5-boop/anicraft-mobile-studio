@@ -311,6 +311,8 @@ pub enum Drag {
     /// Distort (ADR 0142): dragging handle `index` (0 to 3 a corner, 4 to 7 a side) of the frame
     /// `frame` (as it was when the drag began at stage point `press`).
     Distort { index: usize, frame: crate::shape_distort::Frame, press: anicraft_engine::geom::Vec2 },
+    /// Interactive stage handles on Rectangle / Oval Primitives (`P-020`).
+    Primitive { id: anicraft_engine::doc::ElementId, handle: crate::primitive_handles::Handle },
     /// Free transform: `applied` is the transform already sent to the engine this gesture.
     Transform { kind: XfKind, start: egui::Pos2, bounds: [f32; 4], applied: anicraft_engine::geom::Affine },
     /// Dragging shape hint `index` on the side the frame shows (ADR 0023).
@@ -768,6 +770,7 @@ pub struct App {
     /// screenshot runs and tests, which must not depend on what this computer last copied.
     system_clipboard: bool,
     swallowed_paste: platform::SwallowedPaste,
+    pasted_text_event: Option<String>,
     /// Document revision at the end of the last frame (edits schedule a repaint).
     pub(crate) last_revision: u64,
     title: String,
@@ -1128,6 +1131,7 @@ impl App {
             web_archive_failed: None,
             system_clipboard: !shot_mode && !platform::WEB,
             swallowed_paste: platform::SwallowedPaste::default(),
+            pasted_text_event: None,
             last_revision: 0,
             title: String::new(),
             keymap,
@@ -4482,6 +4486,10 @@ impl App {
             crate::convert_symbol::open_for_motion_tween(self);
             return;
         }
+        if id == "modify.distribute_to_layers" {
+            self.request(id, json!({"raw": true}));
+            return;
+        }
         // A picture copied in another app (a paint program, a screenshot) is what Paste means
         // when it is the newest thing copied (#263).
         if matches!(id, "edit.paste" | "edit.paste_in_place") && self.paste_from_system() {
@@ -4660,16 +4668,34 @@ impl App {
     /// AniCraft's own Copy leaves a note as text on the system clipboard, so while that note is
     /// still there the artwork copied here is the newest thing.
     fn paste_from_system(&mut self) -> bool {
-        if !self.system_clipboard {
+        let event_text = self.pasted_text_event.take();
+        let sys_text = if event_text.is_none() && self.system_clipboard { platform::clipboard_text() } else { None };
+        let text = event_text.as_deref().or(sys_text.as_deref());
+        let own = !self.s.clipboard.is_empty() && text.is_some_and(|t| t == tr!("Copied from AniCraft"));
+        if own {
             return false;
         }
-        let own = !self.s.clipboard.is_empty() && platform::clipboard_text().is_some_and(|t| t == tr!("Copied from AniCraft"));
-        if own {
+        if let Some(svg) = text
+            && looks_like_svg(svg)
+        {
+            self.paste_svg(svg);
+            return true;
+        }
+        if !self.system_clipboard {
             return false;
         }
         let Some(image) = platform::clipboard_image() else { return false };
         self.paste_image(&image);
         true
+    }
+
+    /// Places clipboard `svg` XML markup onto the stage centred in the view as editable vectors.
+    pub(crate) fn paste_svg(&mut self, svg: &str) {
+        let c = self.view_center_stage();
+        if let Some(v) = self.run("edit.paste_svg", json!({"svg": svg, "cx": c.x, "cy": c.y})) {
+            let n = v["elements"].as_u64().unwrap_or(0) as usize;
+            self.status_ok(trn!("Pasted {n} SVG vector element — {undo} to undo", "Pasted {n} SVG vector elements — {undo} to undo", n, undo = self.undo_key()));
+        }
     }
 
     /// Places `image` in the middle of the view as a bitmap, in the Library too (as an image
@@ -4978,6 +5004,7 @@ impl App {
             }
             return;
         }
+        self.pasted_text_event = ctx.input(|i| i.events.iter().rev().find_map(|e| match e { egui::Event::Paste(t) => Some(t.clone()), _ => None }));
         // (A browser sends these keys as presses already, with its clipboard events after.)
         if !platform::WEB {
             ctx.input_mut(clipboard_keys_as_presses);
@@ -4985,6 +5012,7 @@ impl App {
         // Ctrl/⌘+V with a picture on the clipboard never arrives as a key or a paste (#263).
         let swallowed = ctx.input(|i| self.swallowed_paste.frame(i));
         if swallowed && self.paste_from_system() {
+            self.pasted_text_event = None;
             return;
         }
         let tool_menu_open = self.tool_flyout.is_open(ctx);
@@ -5089,6 +5117,10 @@ impl App {
                 _ => self.invoke(id),
             }
         }
+        if self.pasted_text_event.as_deref().is_some_and(looks_like_svg) {
+            self.paste_from_system();
+        }
+        self.pasted_text_event = None;
         if let Some(t) = tool {
             self.keyboard_tool(ctx, t);
         }
@@ -5904,12 +5936,33 @@ fn clipboard_keys_as_presses(i: &mut egui::InputState) {
     i.events.extend(keys.into_iter().map(|key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }));
 }
 
+/// True when `text` looks like standalone SVG markup copied from an illustration or design app.
+pub(crate) fn looks_like_svg(text: &str) -> bool {
+    let mut s = text.trim_start_matches('\u{feff}').trim_start();
+    loop {
+        if let Some(after) = s.strip_prefix("<?") {
+            let Some(end) = after.find("?>") else { return false };
+            s = after[end + 2..].trim_start();
+        } else if let Some(after) = s.strip_prefix("<!--") {
+            let Some(end) = after.find("-->") else { return false };
+            s = after[end + 3..].trim_start();
+        } else if s.get(..9).is_some_and(|p| p.eq_ignore_ascii_case("<!doctype")) {
+            let Some(end) = s.find('>') else { return false };
+            s = s[end + 1..].trim_start();
+        } else {
+            break;
+        }
+    }
+    let Some(head) = s.get(..4) else { return false };
+    head.eq_ignore_ascii_case("<svg") && s.as_bytes().get(4).is_some_and(|b| b.is_ascii_whitespace() || matches!(b, b'>' | b'/'))
+}
+
 /// #263: a picture copied in another app pastes as a bitmap.
 #[cfg(test)]
 mod system_paste_tests {
     use super::App;
     use crate::platform::{ClipboardImage, SwallowedPaste};
-    use egui::{Event, Key, Modifiers, RawInput};
+    use egui::{Event, Key, Modifiers, RawInput, Rect, pos2, vec2};
 
     /// The picture lands in the middle of the view, selected, with its bitmap in the Library;
     /// one undo takes both away.
@@ -5931,6 +5984,26 @@ mod system_paste_tests {
         assert!(app.status.as_ref().is_some_and(|s| !s.error), "{:?}", app.status.as_ref().map(|s| &s.text));
         app.run("edit.undo", serde_json::json!({}));
         assert!(app.s.doc == before, "one undo");
+    }
+
+    #[test]
+    fn a_copied_svg_event_pastes_vector_shapes_in_the_middle_of_the_view() {
+        assert!(super::looks_like_svg(r#"<?xml version="1.0"?><svg width="10" height="10"><rect width="10" height="10"/></svg>"#));
+        assert!(!super::looks_like_svg("AniCraft artwork"));
+        let ctx = egui::Context::default();
+        let mut app = App::with_context(&ctx, anicraft_engine::Session::default(), Some(std::path::PathBuf::from("unused.png")));
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="60" height="30"><rect width="60" height="30" fill="#22aa44"/></svg>"##;
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 720.0))),
+            events: vec![Event::Paste(svg.into())],
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| app.frame(ui));
+        out.textures_delta.clear();
+        assert_eq!(app.s.selection.len(), 1, "pasted SVG vector shape is selected");
+        let (b, c) = (app.s.selection_bounds(), app.view_center_stage());
+        assert!((b.width() - 60.0).abs() < 0.5 && (b.height() - 30.0).abs() < 0.5, "{b:?}");
+        assert!((b.center().x - c.x).abs() < 1.0 && (b.center().y - c.y).abs() < 1.0, "centred on view: {b:?} vs {c:?}");
     }
 
     /// With a picture on the clipboard, Ctrl+V reaches the app only as the release of V. That

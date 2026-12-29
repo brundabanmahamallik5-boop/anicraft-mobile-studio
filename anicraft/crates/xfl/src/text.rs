@@ -42,13 +42,11 @@ pub struct Placed {
 
 /// What a field used that AniCraft draws differently, reported once per field.
 #[derive(Default)]
-struct Flags {
-    justified: bool,
-}
+struct Flags {}
 
 /// One run's character and paragraph style, as `DOMTextAttrs` gives it (the face still a
 /// PostScript name).
-fn run_style(attrs: Option<craft_xfl::text::TextStyle<'_, X>>, url: &str, flags: &mut Flags) -> (CharStyle, ParagraphStyle) {
+fn run_style(attrs: Option<craft_xfl::text::TextStyle<'_, X>>, url: &str, _flags: &mut Flags) -> (CharStyle, ParagraphStyle) {
     let Some(a) = attrs else {
         return (CharStyle { size: 12.0, ..CharStyle::default() }, ParagraphStyle { line_spacing: LINE_SPACING, ..ParagraphStyle::default() });
     };
@@ -56,10 +54,7 @@ fn run_style(attrs: Option<craft_xfl::text::TextStyle<'_, X>>, url: &str, flags:
     let align = match a.alignment() {
         Some("center") => TextAlign::Center,
         Some("right") => TextAlign::Right,
-        Some(j) if j.starts_with("justify") => {
-            flags.justified = true;
-            TextAlign::Left
-        }
+        Some(j) if j.starts_with("justify") => TextAlign::Justify,
         _ => TextAlign::Left,
     };
     let shift = match a.character_position() {
@@ -166,6 +161,7 @@ fn lay_out(fonts: &Fonts, block: &mut TextBlock, shown: &str, wrap: Option<f32>)
         TextAlign::Left => Align::Left,
         TextAlign::Center => Align::Center,
         TextAlign::Right => Align::Right,
+        TextAlign::Justify => Align::Justify,
     };
     let runs: Vec<anicraft_text::Run> = block
         .styled_runs()
@@ -207,9 +203,6 @@ pub fn field(el: &X, fonts: &Fonts, faces: &mut HashMap<String, FaceMatch>, repo
     // Filters on text come across: the importer sets them on each block (ADR 0099).
     let mut flags = Flags::default();
     let styled = read_runs(el, &native, fonts, faces, report, &mut flags);
-    if flags.justified {
-        report.skip("justified text (drawn left-aligned)");
-    }
     if native.kind() != craft_xfl::text::TextFieldKind::Static {
         return text_field(native, fonts, report, styled).into_iter().collect();
     }

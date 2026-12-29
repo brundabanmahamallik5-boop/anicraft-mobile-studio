@@ -123,6 +123,7 @@ fn para_json(p: &ParagraphStyle) -> Value {
         anicraft_engine::doc::TextAlign::Left => "left",
         anicraft_engine::doc::TextAlign::Center => "center",
         anicraft_engine::doc::TextAlign::Right => "right",
+        anicraft_engine::doc::TextAlign::Justify => "justify",
     };
     json!({"align": align, "indent": p.indent, "left_margin": p.left_margin, "right_margin": p.right_margin, "line_spacing": p.line_spacing})
 }

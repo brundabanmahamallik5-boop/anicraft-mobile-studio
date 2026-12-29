@@ -385,6 +385,7 @@ pub const PATH_PARAMS: &[(&str, &[(&str, Access)])] = &[
 pub const NOT_FILES: &[&str] = &[
     // "Library folder" is the document Library, not a place on disk.
     "array.create",
+    "edit.paste_svg",
     "find.goto",
     "layer.copy",
     "layer.cut",

@@ -45,7 +45,7 @@ impl Default for TextStyle {
 }
 
 const CHAR_KEYS: &str = "font?, size? (px), bold?, italic?, color?, letter_spacing?, shift?: normal|superscript|subscript, underline?, url? (\"\": none)";
-const PARA_KEYS: &str = "align?: left|center|right, indent? (px, first line), left_margin?, right_margin? (px), line_spacing? (px)";
+const PARA_KEYS: &str = "align?: left|center|right|justify, indent? (px, first line), left_margin?, right_margin? (px), line_spacing? (px)";
 
 pub fn specs() -> Vec<CommandSpec> {
     let c = |id, label, menu, shortcut, params, mutates, run| CommandSpec { id, label, menu, shortcut, params, mutates, run };
@@ -89,7 +89,8 @@ fn align_of(p: &Value, key: &str) -> Result<Option<TextAlign>> {
         Some("left") => Some(TextAlign::Left),
         Some("center" | "centre") => Some(TextAlign::Center),
         Some("right") => Some(TextAlign::Right),
-        Some(other) => return Err(EngineError::Param(format!("'{key}' is left, center or right, not '{other}'"))),
+        Some("justify") => Some(TextAlign::Justify),
+        Some(other) => return Err(EngineError::Param(format!("'{key}' is left, center, right or justify, not '{other}'"))),
     })
 }
 
@@ -262,6 +263,7 @@ fn align_text(a: TextAlign) -> Align {
         TextAlign::Left => Align::Left,
         TextAlign::Center => Align::Center,
         TextAlign::Right => Align::Right,
+        TextAlign::Justify => Align::Justify,
     }
 }
 
@@ -409,7 +411,7 @@ fn field_lay(fonts: &Fonts, rich: &anicraft_text::RichText, align: TextAlign, fi
     let mut l = fonts.layout_rich(rich, false)?;
     let inner = (box_width - 2.0 * FIELD_GUTTER).max(0.0);
     let shift = match (field.wrap_width(box_width), align) {
-        (Some(_), _) | (None, TextAlign::Left) => 0.0,
+        (Some(_), _) | (None, TextAlign::Left | TextAlign::Justify) => 0.0,
         (None, TextAlign::Center) => ((inner - l.width) * 0.5).max(0.0),
         (None, TextAlign::Right) => (inner - l.width).max(0.0),
     };
@@ -542,7 +544,7 @@ fn attach_path(s: &mut Session, p: &Value) -> Result<Value> {
         }
         let ElementKind::Text(t) = &e.kind else { continue };
         let offset = offset.unwrap_or(match t.align {
-            TextAlign::Left => 0.0,
+            TextAlign::Left | TextAlign::Justify => 0.0,
             TextAlign::Center => length * 0.5,
             TextAlign::Right => length,
         });
@@ -873,6 +875,7 @@ fn align_key(a: TextAlign) -> &'static str {
         TextAlign::Left => "left",
         TextAlign::Center => "center",
         TextAlign::Right => "right",
+        TextAlign::Justify => "justify",
     }
 }
 

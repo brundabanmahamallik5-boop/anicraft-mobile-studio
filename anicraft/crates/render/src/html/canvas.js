@@ -294,32 +294,32 @@
   }
   function fieldAlign(tf) {
     const a = tf.font && tf.font.align;
-    return a === "center" || a === "right" ? a : "left";
+    return a === "center" || a === "right" || a === "justify" ? a : "left";
   }
   function fieldColour(f) {
     const p = movie.paints[f.tf.f];
     return css(AniCraft.applyEffect(f.c, p && p.s ? p.s : [0, 0, 0, 1]));
   }
   // `text` as the field's lines: broken where it breaks, and in a Multiline field wrapped at the
-  // box less its gutters (greedily, at spaces).
+  // box less its gutters (greedily, at spaces). Each entry notes whether it ends a paragraph.
   function fieldLines(g, tf, text) {
     const out = [];
     const wrap = tf.ln === "multiline" ? Math.max(tf.w - 4, 1) : 0;
     for (const para of text.split("\n")) {
       if (out.length >= MAX_LINES) break;
       if (!wrap) {
-        out.push(para);
+        out.push({ text: para, last: true });
         continue;
       }
       let line = "";
       for (const word of para.split(" ")) {
         const next = line === "" ? word : line + " " + word;
         if (line !== "" && g.measureText(next).width > wrap) {
-          out.push(line);
+          out.push({ text: line, last: false });
           line = word;
         } else line = next;
       }
-      out.push(line);
+      out.push({ text: line, last: true });
     }
     return out;
   }
@@ -331,15 +331,31 @@
     g.fillStyle = fieldColour(f);
     g.textBaseline = "top";
     const align = fieldAlign(tf);
-    g.textAlign = align;
+    g.textAlign = align === "justify" ? "left" : align;
     if ("letterSpacing" in g) g.letterSpacing = ((tf.font && tf.font.ls) || 0) + "px";
     const x = align === "center" ? tf.w / 2 : align === "right" ? tf.w - 2 : 2;
+    const wrap = tf.ln === "multiline" ? Math.max(tf.w - 4, 1) : 0;
     const lh = lineHeight(tf);
     const lines = fieldLines(g, tf, shown);
     for (let i = 0; i < lines.length; i++) {
       const y = 2 + i * lh;
       if (y > tf.h) break;
-      g.fillText(lines[i], x, y);
+      const item = lines[i];
+      if (align === "justify" && wrap > 0 && !item.last) {
+        const words = item.text.split(" ").filter((w) => w.length > 0);
+        if (words.length > 1) {
+          let ww = 0;
+          for (const w of words) ww += g.measureText(w).width;
+          const gap = Math.max((wrap - ww) / (words.length - 1), g.measureText(" ").width);
+          let cx = 2;
+          for (const w of words) {
+            g.fillText(w, cx, y);
+            cx += g.measureText(w).width + gap;
+          }
+          continue;
+        }
+      }
+      g.fillText(item.text, x, y);
     }
   }
   // A style's font for the canvas.

@@ -364,6 +364,33 @@ fn distribute_to_layers_gives_each_object_its_own_layer() {
     assert!(e.to_string().contains("tweened"), "{e}");
 }
 
+#[test]
+fn distribute_to_layers_moves_raw_shapes_by_connected_group() {
+    let mut s = Session::default();
+    let home = s.layer;
+    // Two disjoint raw shapes: a filled+stroked square (multiple raw pieces touching) and a fill-only square.
+    run(&mut s, "draw.rect", json!({"x": 20, "y": 20, "w": 60, "h": 60, "fill": "#ff0000", "stroke": "#000000", "stroke_width": 2, "object": false}));
+    run(&mut s, "draw.rect", json!({"x": 220, "y": 20, "w": 50, "h": 50, "fill": "#0000ff", "stroke": null, "object": false}));
+    run(&mut s, "edit.select_all", json!({}));
+    let v = run(&mut s, "modify.distribute_to_layers", json!({}));
+    assert_eq!(v["left_raw"].as_u64(), Some(0), "{v}");
+    let created = v["layers"].as_array().expect("layers array");
+    assert_eq!(created.len(), 2, "two disjoint raw shapes -> two layers (stroke stays with fill): {created:?}");
+    let home_left = s.timeline().layer(home).and_then(|l| l.keyframe_at(0)).map(|k| k.elements.len());
+    assert_eq!(home_left, Some(0), "source layer should now be empty");
+    let first_new = anicraft_doc::LayerId(created[0].as_u64().unwrap_or(0));
+    let first_elems = s.timeline().layer(first_new).and_then(|l| l.keyframe_at(0)).map(|k| k.elements.len()).unwrap_or(0);
+    assert!(first_elems >= 2, "stroked rectangle fill + outline kept together: {first_elems}");
+    run(&mut s, "edit.undo", json!({}));
+
+    // Mixed objects + raw shapes with raw: true distributes both.
+    run(&mut s, "draw.rect", json!({"x": 380, "y": 20, "w": 40, "h": 40, "stroke": null, "object": true}));
+    run(&mut s, "edit.select_all", json!({}));
+    let v2 = run(&mut s, "modify.distribute_to_layers", json!({"raw": true}));
+    assert_eq!(v2["left_raw"].as_u64(), Some(0), "{v2}");
+    assert_eq!(v2["layers"].as_array().map(Vec::len), Some(3), "2 raw groups + 1 drawing object: {v2}");
+}
+
 /// #566: Match Size makes every selected object the largest one's size (or the stage's),
 /// each keeping its top-left corner; Space Evenly makes the gaps between neighbours equal,
 /// leaving the outer two where they are.
@@ -2658,6 +2685,26 @@ fn imported_svg_text_is_editable_text() {
 }
 
 #[test]
+fn pasting_svg_places_vector_shapes_centered_and_undoes_in_one_step() {
+    let mut s = Session::default();
+    let home = s.layer;
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><rect x="0" y="0" width="80" height="40" fill="#ff3300"/><circle cx="40" cy="20" r="10" fill="#ffffff"/></svg>"##;
+    let v = run(&mut s, "edit.paste_svg", json!({"svg": svg, "cx": 200, "cy": 150}));
+    assert_eq!(v["elements"].as_u64(), Some(2));
+    assert_eq!(v["layers"].as_u64(), Some(0), "single-layer unmasked SVG lands on active layer");
+    assert_eq!(s.selection.len(), 2, "pasted SVG vector elements are selected");
+    assert_eq!(s.timeline().layer(home).and_then(|l| l.keyframe_at(0)).map(|k| k.elements.len()), Some(2));
+    let b = s.selection_bounds();
+    assert!((b.center().x - 200.0).abs() < 0.5 && (b.center().y - 150.0).abs() < 0.5, "centered at (200, 150): {b:?}");
+
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(s.timeline().layer(home).and_then(|l| l.keyframe_at(0)).map(|k| k.elements.len()), Some(0));
+
+    let e = s.execute("edit.paste_svg", &json!({"svg": "<svg width='10' height='10'></svg>"})).expect_err("empty svg rejected");
+    assert!(e.to_string().contains("no shapes"), "{e}");
+}
+
+#[test]
 fn mask_layers_reveal_hide_pick_and_move_as_a_group() {
     let mut s = Session::default();
     let art = s.layer;
@@ -3377,7 +3424,9 @@ fn text_lays_out_renders_edits_saves_and_breaks_apart() {
     assert_eq!(text(&s).text, "Hello");
     run(&mut s, "edit.redo", json!({}));
     assert!(s.execute("text.edit", &json!({"text": "  "})).is_err());
-    assert!(s.execute("text.edit", &json!({"align": "justify"})).is_err());
+    run(&mut s, "text.edit", json!({"align": "justify"}));
+    assert_eq!(text(&s).align, anicraft_doc::TextAlign::Justify);
+    assert!(s.execute("text.edit", &json!({"align": "bogus"})).is_err());
     assert!(s.execute("text.create", &json!({"text": "x", "size": 0})).is_err());
     let next = run(&mut s, "text.create", json!({"text": "again"}));
     let next_id = ElementId(next["element"].as_u64().unwrap());

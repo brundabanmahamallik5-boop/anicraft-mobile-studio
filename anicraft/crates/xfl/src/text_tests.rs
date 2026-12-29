@@ -193,14 +193,14 @@ fn dynamic_and_input_text_become_fields_with_their_names() {
     let f = t[1].1.field.as_ref().unwrap();
     assert_eq!((f.lines, f.max_chars, f.variable.as_str()), (LineType::Password, 8, "_root.pw"));
     assert_eq!(t[1].1.text, "type here", "the value is kept; it is drawn as stars");
+    assert_eq!(t[1].1.align, TextAlign::Justify);
     let n = &t[2].1;
     assert_eq!((n.text.as_str(), n.field.as_ref().map(|f| f.lines), n.box_height), ("", Some(LineType::Multiline), 60.0), "an empty input field is kept");
     assert_eq!(report.runs.get("dynamic text fields"), Some(&1));
     assert_eq!(report.runs.get("input text fields"), Some(&2));
     assert_eq!(report.kept.get("text field variables (ActionScript 1.0 and 2.0)"), Some(&1));
-    for (what, n) in [("justified text (drawn left-aligned)", 1), ("vertical text (drawn horizontal)", 1)] {
-        assert_eq!(report.skipped.get(what), Some(&n), "{what}: {report:?}");
-    }
+    assert_eq!(report.skipped.get("vertical text (drawn horizontal)"), Some(&1), "{report:?}");
+    assert_eq!(report.skipped.get("justified text (drawn left-aligned)"), None);
     assert!(report.missing_fonts.is_empty(), "no face asks for the default family");
     // Indents and superscripts are kept now (ADR 0085).
     let st = &t[3].1;
