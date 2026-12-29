@@ -905,6 +905,7 @@ impl<'a> Builder<'a> {
             join: style.join,
             miter_limit: style.miter_limit,
             dash,
+            ..StrokeStyle::default()
         }))
     }
 

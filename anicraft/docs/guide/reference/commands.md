@@ -1,6 +1,6 @@
 # Command reference
 
-Everything you can do in AniCraft is a command: the menus, the shortcuts, the command palette (**Ctrl+K**, macOS **⌘K**), `anicraft-cli` and AI assistants over MCP all run the same 449 commands, listed here by menu. The id is what scripts and [working headless](../working-headless.md) use; the parameters are what a command takes as JSON. Commands that change the document are one undo step each. Your own shortcuts (**Edit › Keyboard Shortcuts**) replace the defaults shown here; see the [shortcut reference](shortcuts.md).
+Everything you can do in AniCraft is a command: the menus, the shortcuts, the command palette (**Ctrl+K**, macOS **⌘K**), `anicraft-cli` and AI assistants over MCP all run the same 452 commands, listed here by menu. The id is what scripts and [working headless](../working-headless.md) use; the parameters are what a command takes as JSON. Commands that change the document are one undo step each. Your own shortcuts (**Edit › Keyboard Shortcuts**) replace the defaults shown here; see the [shortcut reference](shortcuts.md).
 
 This page is generated from the command registry, so it always matches the version of AniCraft it came with.
 
@@ -134,6 +134,8 @@ This page is generated from the command registry, so it always matches the versi
   Parameters: `{} removes every guide from this scene (undoable)`
 - **Snap to Pixels** `view.snap_pixels` · View › Snapping
   Parameters: `{on?: bool} (default: toggle) points being drawn, dragged or moved go to whole stage pixels where nothing else snaps them`
+- **Snap Align** `view.snap_align` · View › Snapping
+  Parameters: `{on?: bool} (default: toggle) smart alignment guides snap edges and centres to sibling objects and stage bounds while moving`
 
 ## Insert
 
@@ -436,7 +438,7 @@ These commands have no menu item: the panels, the stage and the timeline use the
 - **Orient to Path** `timeline.set_orient` · changes the document
   Parameters: `{orient: bool, layer?, frame?}`
 - **Tween Options** `timeline.set_tween_options` · changes the document
-  Parameters: `{snap?: bool (classic tween: snap keyframes onto attached motion guide), sync?: bool (classic tween: synchronize nested graphic symbol frames across keyframes), blend?: distributive|angular (shape tween blend mode), layer?, frame?} → {snap, sync, blend}`
+  Parameters: `{snap?: bool (classic tween), sync?: bool (classic tween), rotate?: auto|none|cw|ccw (classic tween spin direction), rotate_times?: 0..=99 (extra full rotations for cw/ccw), blend?: distributive|angular (shape tween blend mode), layer?, frame?} → {snap, sync, rotate, rotate_times, blend}`
 - **Keep Area** `timeline.set_keep_area` · changes the document
   Parameters: `{keep_area: bool, layer?, frame?}: squash and stretch that keeps the object's area (ADR 0115). The span's tween (classic, shape or motion) moves scale X and Y geometrically between keys instead of in straight lines, so keys of one area keep it on every frame; on a motion tween a scale axis without keys of its own follows the other inversely. Off by default`
 - **Frame Label** `timeline.set_label` · changes the document
@@ -626,7 +628,7 @@ These commands have no menu item: the panels, the stage and the timeline use the
 - **Select at Point** `element.pick`
   Parameters: ``{x, y, add?: bool, view?: stage|camera, slop?: number} the topmost element there on a visible, unlocked layer; slop adds hit tolerance in stage or camera output units (default 2); `add` (Shift) adds it to the selection, or lets go of it, on any layer; with `view: camera` the point is on the movie's picture as the camera shows it (each layer through its depth)``
 - **Move** `element.translate` · changes the document
-  Parameters: ``{dx, dy, snap?, from?: [x, y]} moves the selection, on every layer; with `snap` (a distance) one of its corners or ends, or its box's corners or centre (the nearest to `from`), then snaps within that distance by the snap engine's priority (ADR 0076): a point, guide, line or fill edge of the rest, the grid, a whole pixel``
+  Parameters: ``{dx, dy, snap?, from?: [x, y]} moves the selection, on every layer; with `snap` (a distance) snaps to points/guides/grid/pixels or aligns edges and centres to sibling objects and stage bounds when Snap Align is on → {moved, dx, dy, snapped, align}``
 - **Transform** `element.set_transform` · changes the document
   Parameters: `{x?, y?, sx?, sy?, rotation? (degrees)} x and y place the registration point. A new scale or rotation alone is applied about a symbol instance's transformation point when it has one (modify.transformation_point), else about the registration point`
 - **Fill Colour** `element.set_fill` · changes the document
@@ -810,9 +812,9 @@ These commands have no menu item: the panels, the stage and the timeline use the
 - **Lock Fill** `paint.lock_fill`
   Parameters: `{on?: bool (default: toggle)} Lock Fill: a gradient or bitmap from the fill swatch is poured where it lies on the stage, running on across shapes; off, each shape gets it fitted to its bounds → {on}`
 - **Swatches** `swatch.list`
-  Parameters: `{} the document's swatches, in the Swatches panel's order → {swatches: [{index, name, type, color | stops, ..}], count}`
+  Parameters: `{} the document's swatches, in the Swatches panel's order → {swatches: [{index, name, type, color | stops, tagged?, ..}], count}`
 - **Add Swatch** `swatch.add` · changes the document
-  Parameters: `{from?: fill|stroke (default fill: the fill swatch's colour or gradient; stroke: the stroke colour), or the swatch itself: type?: solid|linear|radial, color? ("#rrggbb" | "#rrggbbaa", solid), stops?: [{offset: 0..1, color}, ..] (2 to 15), spread?: extend|reflect|repeat, linear_rgb?: bool, focal?: -0.98..0.98 (radial); name?, at? (index; default: the end)} → {index, count}`
+  Parameters: `{from?: fill|stroke (default fill: the fill swatch's colour or gradient; stroke: the stroke colour), or the swatch itself: type?: solid|linear|radial, color? ("#rrggbb" | "#rrggbbaa", solid), stops?: [{offset: 0..1, color}, ..] (2 to 15), spread?: extend|reflect|repeat, linear_rgb?: bool, focal?: -0.98..0.98 (radial); name?, tagged?: bool, at? (index; default: the end)} → {index, count}`
 - **Delete Swatch** `swatch.remove` · changes the document
   Parameters: `{index} → {count}`
 - **Move Swatch** `swatch.move` · changes the document
@@ -821,6 +823,10 @@ These commands have no menu item: the panels, the stage and the timeline use the
   Parameters: `{index} puts a copy right after it → {index, count}`
 - **Rename Swatch** `swatch.rename` · changes the document
   Parameters: `{index, name} (empty: no name, the hex shows on hover)`
+- **Tag Swatch** `swatch.set_tag` · changes the document
+  Parameters: `{index, tagged: bool} marks a swatch as tagged (global sync): editing it updates every matching fill, stroke, and text colour across the document → {index, tagged}`
+- **Edit Swatch** `swatch.edit` · changes the document
+  Parameters: ``{index, color? | stops?, spread?, linear_rgb?, focal?, type?, name?, tagged?, propagate?: bool (default true)} edits a swatch; if tagged and `propagate` is true, updates every matching fill, stroke, and text colour across scenes, groups, and symbols → {index, tagged, changed, swatch}``
 - **Apply Swatch** `swatch.apply` · changes the document
   Parameters: ``{index, target?: fill|stroke (default fill), selection?: bool (default true)} sets the fill swatch (as paint.set_fill: a gradient is fitted to each shape) or the stroke colour, and unless `selection` is false the selected shapes' fills or strokes. A gradient swatch can't be a stroke (strokes are one colour) → {target, changed}``
 - **Clear Swatches** `swatch.clear` · changes the document
@@ -870,7 +876,7 @@ These commands have no menu item: the panels, the stage and the timeline use the
 - **Width at Point** `stroke.width_at`
   Parameters: `{x, y, id? (default: the topmost stroke there on the active layer), slop?}`
 - **Stroke Style** `stroke.set_style` · changes the document
-  Parameters: `{cap?: none|round|square, join?: miter|round|bevel, miter? (limit, 1..=100; a corner whose point is longer than this many widths is bevelled), style?: solid|dashed|dotted, dash? ([on, off, ..] lengths in the shape's units; implies dashed), dash_offset?, dot_spacing? (between dots, edge to edge; implies dotted), id? (default: the selected shapes)}`
+  Parameters: `{cap?: none|round|square, join?: miter|round|bevel, miter? (limit, 1..=100; a corner whose point is longer than this many widths is bevelled), style?: solid|dashed|dotted|ragged|stipple|hatched, dash? ([on, off, ..] lengths in the shape's units; implies dashed), dash_offset?, dot_spacing? (spacing for dotted/ragged/stipple/hatched), scale?: normal|horizontal|vertical|none, hairline?: bool, id? (default: the selected shapes)}`
 - **Sample Colour** `paint.sample`
   Parameters: `{x, y, scale? (the view's zoom, 0.01..=64, default 1: the colour of one screen pixel there)} the colour drawn at a point of what is being edited, over the stage colour: fills, gradients, bitmaps, lines, symbols and effects alike, as the CPU renderer draws them (the colour picker's eyedropper, #288) → {color: "#rrggbb", r, g, b}`
 - **Run Plug-in** `plugin.run` · changes the document

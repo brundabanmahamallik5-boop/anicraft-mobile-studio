@@ -1140,7 +1140,23 @@ fn prepare(item: &DisplayItem, view: &Affine, surface: IRect, soft: bool, cut: b
         return out;
     }
     // Cull before flattening: control-point bounds are a cheap, conservative superset.
-    let pad = if is_mask { 1.0 } else { item.stroke.as_ref().map_or(0.0, anicraft_doc::Stroke::reach) + 1.0 };
+    let pad = if is_mask {
+        1.0
+    } else {
+        match &item.stroke {
+            None => 1.0,
+            Some(st) if st.style.hairline => 2.0,
+            Some(st) => {
+                let r = st.reach();
+                if st.style.scale == anicraft_doc::StrokeScale::Normal {
+                    r + 1.0
+                } else {
+                    let min_axis = item.transform.m[0].hypot(item.transform.m[1]).min(item.transform.m[2].hypot(item.transform.m[3])).max(0.01);
+                    r / min_axis.min(1.0) + 1.0
+                }
+            }
+        }
+    };
     let bounds = item.path.bounds().inflate(pad).transformed(&m);
     let surface_rect = Rect::new(0.0, 0.0, surface.x1 as f32, surface.y1 as f32);
     if bounds.is_empty() || bounds.intersect(&surface_rect).is_empty() {
@@ -1152,7 +1168,8 @@ fn prepare(item: &DisplayItem, view: &Affine, surface: IRect, soft: bool, cut: b
     // changes nothing: a fill alone (a stroke's dashes and width follow the length along the
     // whole line), not a hairline, and a path that spans the surface (see `spans`).
     let outlined = item.outline.is_some() && item.masks.is_none();
-    let filled_only = !outlined && (is_mask || item.stroke.is_none());
+    let has_hairline = item.stroke.as_ref().is_some_and(|st| st.style.hairline);
+    let filled_only = !outlined && !has_hairline && (is_mask || item.stroke.is_none());
     let lines = if cut && filled_only && spans(&item.path, &m, surface) {
         let far = far(surface);
         item.path.flatten_with(&m, TOLERANCE, |hull| hull.iter().all(|p| p.is_finite()) && unseen(hull, surface, far))
@@ -1206,10 +1223,35 @@ fn prepare(item: &DisplayItem, view: &Affine, surface: IRect, soft: bool, cut: b
     }
     // The stroke is outlined from the flattened lines first, so the fill can then take them
     // without a copy; it is still drawn after the fill.
-    let stroke = item.stroke.as_ref().and_then(|st| {
-        // Caps, joins, dashes (ADR 0046) and width profiles (ADR 0018); thin strokes and
-        // sub-pixel dash patterns fade instead of dropping out.
-        let (polys, alpha) = stroke::stroke_geometry(&lines, st, &m, true)?;
+    let hairline_stroke = item.stroke.as_ref().filter(|st| st.style.hairline).and_then(|st| {
+        let shader = Shader::new(&Paint::Solid(st.color), &m, &item.color, None);
+        if shader.is_solid().is_some_and(|c| c[3] <= 0.0) {
+            return None;
+        }
+        let polys: Vec<Vec<Vec2>> = lines
+            .iter()
+            .map(|l| {
+                let mut pts = l.points.clone();
+                if l.closed
+                    && let Some(&first) = pts.first()
+                {
+                    pts.push(first);
+                }
+                pts
+            })
+            .collect();
+        Some((polys, shader))
+    });
+    let stroke = item.stroke.as_ref().filter(|st| !st.style.hairline).and_then(|st| {
+        // Caps, joins, dashes (ADR 0046), Stroke Scale modes (P-032) and width profiles (ADR 0018);
+        // thin strokes and sub-pixel dash patterns fade instead of dropping out.
+        let scale = match st.style.scale {
+            anicraft_doc::StrokeScale::Normal => m.mean_scale(),
+            anicraft_doc::StrokeScale::Horizontal => m.m[0].hypot(m.m[1]),
+            anicraft_doc::StrokeScale::Vertical => m.m[2].hypot(m.m[3]),
+            anicraft_doc::StrokeScale::None => view.mean_scale(),
+        };
+        let (polys, alpha) = stroke::stroke_geometry_scaled(&lines, st, &m, scale, true)?;
         let fx = ColorTransform::alpha(alpha).concat(&item.color);
         Some((polys, Shader::new(&Paint::Solid(st.color), &m, &fx, None)))
     });
@@ -1231,6 +1273,11 @@ fn prepare(item: &DisplayItem, view: &Affine, surface: IRect, soft: bool, cut: b
     }
     if let Some((polys, shader)) = stroke {
         push(polys, FillRule::NonZero, shader, 0);
+    }
+    if let Some((polys, shader)) = hairline_stroke
+        && let Some(b) = hairline::bounds(&polys, surface)
+    {
+        out.push(Prepared { polys, rule: FillRule::NonZero, shader, bounds: b, clip, masks, group, layer: None, hairline: true, run: 0 });
     }
     out
 }

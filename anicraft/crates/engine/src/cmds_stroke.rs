@@ -16,7 +16,7 @@ pub fn specs() -> Vec<CommandSpec> {
         label: "Stroke Style",
         menu: "",
         shortcut: None,
-        params: "{cap?: none|round|square, join?: miter|round|bevel, miter? (limit, 1..=100; a corner whose point is longer than this many widths is bevelled), style?: solid|dashed|dotted, dash? ([on, off, ..] lengths in the shape's units; implies dashed), dash_offset?, dot_spacing? (between dots, edge to edge; implies dotted), id? (default: the selected shapes)}",
+        params: "{cap?: none|round|square, join?: miter|round|bevel, miter? (limit, 1..=100; a corner whose point is longer than this many widths is bevelled), style?: solid|dashed|dotted|ragged|stipple|hatched, dash? ([on, off, ..] lengths in the shape's units; implies dashed), dash_offset?, dot_spacing? (spacing for dotted/ragged/stipple/hatched), scale?: normal|horizontal|vertical|none, hairline?: bool, id? (default: the selected shapes)}",
         mutates: true,
         run: |s, p| s.each_layer(false, |s| set_style(s, p)),
     }]
@@ -24,13 +24,13 @@ pub fn specs() -> Vec<CommandSpec> {
 
 /// What a style is, as commands report it.
 pub(crate) fn describe(st: &StrokeStyle) -> Value {
-    let mut v = json!({"cap": st.cap.key(), "join": st.join.key(), "miter": st.miter_limit, "style": st.dash_kind().key()});
+    let mut v = json!({"cap": st.cap.key(), "join": st.join.key(), "miter": st.miter_limit, "style": st.dash_kind().key(), "scale": st.scale.key(), "hairline": st.hairline});
     match &st.dash {
         Some(Dash::Dashed { lengths, offset }) => {
             v["dash"] = json!(lengths.to_vec());
             v["dash_offset"] = json!(offset);
         }
-        Some(Dash::Dotted { spacing }) => v["dot_spacing"] = json!(spacing),
+        Some(Dash::Dotted { spacing } | Dash::Ragged { spacing } | Dash::Stipple { spacing } | Dash::Hatched { spacing }) => v["dot_spacing"] = json!(spacing),
         None => {}
     }
     v
@@ -119,7 +119,7 @@ mod tests {
             json!({"join": 3}),
             json!({"miter": 0.5}),
             json!({"miter": 1e9}),
-            json!({"style": "ragged"}),
+            json!({"style": "zigzag"}),
             json!({"dash": []}),
             json!({"dash": [5, 0]}),
             json!({"dash": [-1, 2]}),
@@ -171,5 +171,64 @@ mod tests {
         assert_eq!((v["cap"].as_str(), v["style"].as_str()), (Some("square"), Some("dashed")), "{v}");
         assert_eq!(s.style.line.dash, Dash::dashed(12.0, 4.0), "as drawn: twice as long");
         assert!(stroke(&s, id).is_some());
+    }
+
+    #[test]
+    fn stroke_scale_modes_and_hairline_render_and_export_cleanly() {
+        use anicraft_doc::StrokeScale;
+        let mut s = Session::default();
+        let rect = s.execute("draw.rect", &json!({"x": 40, "y": 40, "w": 60, "h": 40, "stroke": "#112233", "stroke_width": 6.0})).unwrap();
+        let id = rect["element"].as_u64().unwrap();
+        s.execute("element.set_transform", &json!({"sx": 4.0, "sy": 1.0})).unwrap();
+
+        let ink_pixels = |doc: &anicraft_doc::Document| -> usize {
+            let dl = anicraft_doc::evaluate(doc, 0);
+            let view = anicraft_render::View { transform: anicraft_geom::Affine::IDENTITY, width: 600, height: 400, background: None };
+            let (pm, _) = anicraft_render::render(&dl, &view).unwrap();
+            pm.to_rgba8().as_chunks::<4>().0.iter().filter(|p| p[3] > 0).count()
+        };
+
+        s.execute("stroke.set_style", &json!({"scale": "none"})).unwrap();
+        assert_eq!(stroke(&s, id).unwrap().style.scale, StrokeScale::None);
+        let px_none = ink_pixels(&s.doc);
+        let svg_none = crate::cmds_file::frame_svg(&s.doc, 0);
+        assert!(svg_none.contains("stroke-width=\"6\""), "{svg_none}");
+        assert!(svg_none.contains("vector-effect=\"non-scaling-stroke\""), "{svg_none}");
+
+        s.execute("stroke.set_style", &json!({"scale": "horizontal"})).unwrap();
+        assert_eq!(stroke(&s, id).unwrap().style.scale, StrokeScale::Horizontal);
+        let px_h = ink_pixels(&s.doc);
+        assert!(px_h > px_none, "horizontal scaling (4x) should draw thicker stroke than scale=none ({px_h} vs {px_none})");
+
+        s.execute("stroke.set_style", &json!({"hairline": true})).unwrap();
+        assert!(stroke(&s, id).unwrap().style.hairline);
+        let px_hl = ink_pixels(&s.doc);
+        assert!(px_hl > 0 && px_hl < px_none, "1px hairline should render thinner than 6px stroke ({px_hl} vs {px_none})");
+        let svg_hl = crate::cmds_file::frame_svg(&s.doc, 0);
+        assert!(svg_hl.contains("stroke-width=\"1\" vector-effect=\"non-scaling-stroke\""), "{svg_hl}");
+
+        s.undo().unwrap();
+        assert!(!stroke(&s, id).unwrap().style.hairline);
+    }
+
+    #[test]
+    fn artistic_styles_ragged_stipple_hatched_render_and_export() {
+        use anicraft_doc::DashKind;
+        let mut s = Session::default();
+        let rect = s.execute("draw.rect", &json!({"x": 40, "y": 40, "w": 80, "h": 50, "stroke": "#112233", "stroke_width": 6.0})).unwrap();
+        let id = rect["element"].as_u64().unwrap();
+
+        for (style, kind) in [("ragged", DashKind::Ragged), ("stipple", DashKind::Stipple), ("hatched", DashKind::Hatched)] {
+            s.execute("stroke.set_style", &json!({"style": style})).unwrap();
+            assert_eq!(stroke(&s, id).unwrap().style.dash_kind(), kind);
+            let dl = anicraft_doc::evaluate(&s.doc, 0);
+            let view = anicraft_render::View { transform: anicraft_geom::Affine::IDENTITY, width: 400, height: 300, background: None };
+            let (pm, _) = anicraft_render::render(&dl, &view).unwrap();
+            assert!(pm.to_rgba8().as_chunks::<4>().0.iter().any(|p| p[3] > 0), "{style} should render ink pixels");
+            let svg = crate::cmds_file::frame_svg(&s.doc, 0);
+            assert!(svg.contains("fill=\"#112233\"") && !svg.contains("stroke=\"#112233\""), "{style} SVG should outline artistic stroke as fill: {svg}");
+        }
+        s.undo().unwrap();
+        assert_eq!(stroke(&s, id).unwrap().style.dash_kind(), DashKind::Stipple);
     }
 }

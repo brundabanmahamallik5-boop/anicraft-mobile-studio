@@ -115,9 +115,10 @@ fn add_params(app: &App) -> Option<serde_json::Value> {
         ColourTarget::Fill => {
             let (paint, _) = crate::colour_panel::current(app);
             let sw = SwatchPaint::from_paint(&paint)?;
-            let mut v = anicraft_engine::cmds_swatch::swatch_json(&anicraft_engine::doc::Swatch { name: String::new(), paint: sw });
+            let mut v = anicraft_engine::cmds_swatch::swatch_json(&anicraft_engine::doc::Swatch::new("", sw));
             if let Some(o) = v.as_object_mut() {
                 o.remove("name");
+                o.remove("tagged");
             }
             Some(v)
         }
@@ -192,6 +193,23 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
             && let Some(i) = sel
         {
             delete(app, i);
+        }
+        if let Some(i) = sel
+            && let Some(sw) = app.s.doc.swatches.get(i).cloned()
+        {
+            ui.add_space(4.0);
+            let mut tagged = sw.tagged;
+            let tag_tip = tr!("Tagged swatch: editing its colour updates every matching fill, stroke, and text colour across the document");
+            if ui.selectable_label(tagged, tr!("Tag")).on_hover_text(tag_tip).clicked() {
+                tagged = !tagged;
+                app.run("swatch.set_tag", json!({"index": i, "tagged": tagged}));
+            }
+            if let SwatchPaint::Solid { color } = sw.paint {
+                let mut rgba = to_color32(color).to_array();
+                if crate::colour::button_alpha(ui, &mut rgba).on_hover_text(tr!("Edit swatch colour")).changed() {
+                    app.run("swatch.edit", json!({"index": i, "color": crate::colour::to_hex(rgba, true)}));
+                }
+            }
         }
         ui.add_space(6.0);
         let more = bar_button(ui, tr!("Swatch options: import, export, defaults"), Icon::Ellipsis, true);
@@ -269,6 +287,12 @@ fn grid(app: &mut App, ui: &mut egui::Ui) {
         a11y::control(ui, &resp, Role::Button, &tr!("Swatch {n}: {name}", n = i + 1, name = name.as_str()), Some(selected));
         let p = ui.painter();
         preview(p, r, &sw.paint);
+        if sw.tagged {
+            let c = r.right_bottom();
+            let tag = 7.0;
+            let pts = vec![c, pos2(c.x - tag, c.y), pos2(c.x, c.y - tag)];
+            p.add(egui::Shape::convex_polygon(pts, T.panel, Stroke::new(1.0, T.border)));
+        }
         let edge = if selected {
             Stroke::new(2.0, T.accent)
         } else if resp.hovered() {
@@ -319,8 +343,12 @@ fn grid(app: &mut App, ui: &mut egui::Ui) {
             ColourTarget::Fill => tr!("Click to set the fill"),
             ColourTarget::Stroke => tr!("Click to set the stroke"),
         };
+        let is_tagged = sw.tagged;
         let resp = resp.on_hover_ui(|ui| {
             ui.label(text(if sw.name.is_empty() { Type::Data } else { Type::Body }, name.clone()));
+            if is_tagged {
+                ui.label(text(Type::Caption, tr!("Tagged swatch (syncs edits across the document)")));
+            }
             ui.label(text(Type::Caption, tip_target));
         });
         resp.context_menu(|ui| {
@@ -333,6 +361,12 @@ fn grid(app: &mut App, ui: &mut egui::Ui) {
             let r = ui.add_enabled(solid, egui::Button::new(tr!("Apply to Stroke")));
             if r.on_disabled_hover_text(tr!("Strokes are one colour")).clicked() {
                 app.run("swatch.apply", json!({"index": i, "target": "stroke"}));
+                ui.close();
+            }
+            ui.separator();
+            let mut tagged = sw.tagged;
+            if ui.checkbox(&mut tagged, tr!("Tagged Swatch (Sync)")).on_hover_text(tr!("Editing this swatch updates every matching fill, stroke, and text colour across the document")).clicked() {
+                app.run("swatch.set_tag", json!({"index": i, "tagged": tagged}));
                 ui.close();
             }
             ui.separator();
@@ -414,9 +448,10 @@ pub fn for_pickers(ctx: &egui::Context) -> std::sync::Arc<Vec<anicraft_engine::d
 
 /// The fill a gradient swatch makes, as `paint.set_fill` params.
 pub fn fill_params(sw: &SwatchPaint) -> serde_json::Value {
-    let mut v = anicraft_engine::cmds_swatch::swatch_json(&anicraft_engine::doc::Swatch { name: String::new(), paint: sw.clone() });
+    let mut v = anicraft_engine::cmds_swatch::swatch_json(&anicraft_engine::doc::Swatch::new("", sw.clone()));
     if let Some(o) = v.as_object_mut() {
         o.remove("name");
+        o.remove("tagged");
     }
     v
 }

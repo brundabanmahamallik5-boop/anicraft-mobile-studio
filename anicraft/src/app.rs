@@ -575,6 +575,8 @@ pub struct App {
     pub raw_ends: Vec<anicraft_engine::geom::Vec2>,
     /// Where what is being dragged snapped this frame (stage space): the snap ring.
     pub snap_ring: Option<anicraft_engine::geom::Vec2>,
+    /// Smart Snap Align guide segments active during a move drag (stage space, P-030).
+    pub snap_align: Vec<(bool, f32, f32, f32)>,
     /// A guide being dragged out of a ruler (ADR 0076).
     pub new_guide: Option<crate::rulers::NewGuide>,
     /// Edit Grid and Edit Guides, while open.
@@ -1026,6 +1028,7 @@ impl App {
             raw_anchors: Vec::new(),
             raw_ends: Vec::new(),
             snap_ring: None,
+            snap_align: Vec::new(),
             new_guide: None,
             aids_dialogs: Default::default(),
             pencil_mode: pathtools::PencilMode::default(),

@@ -108,7 +108,7 @@ pub const MAX_DASH_LENGTH: f32 = 10_000.0;
 /// A pattern shorter than this (shape units) draws solid.
 const MIN_PERIOD: f32 = 1e-3;
 
-/// A broken line: dashes, or round dots.
+/// A broken or artistic stroke line: dashes, round dots, ragged ink, stipple dots, or hatched ticks.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Dash {
@@ -122,6 +122,12 @@ pub enum Dash {
     },
     /// Round dots one stroke width across, `spacing` apart edge to edge.
     Dotted { spacing: f32 },
+    /// Jagged hand-drawn ink stroke whose edge teeth step every `spacing` units.
+    Ragged { spacing: f32 },
+    /// Scattered ink stipple dots inside the stroke band, stepped every `spacing` units.
+    Stipple { spacing: f32 },
+    /// Diagonal cross-hatched ink ticks across the centerline, stepped every `spacing` units.
+    Hatched { spacing: f32 },
 }
 
 /// The line styles Properties offers.
@@ -131,16 +137,22 @@ pub enum DashKind {
     Solid,
     Dashed,
     Dotted,
+    Ragged,
+    Stipple,
+    Hatched,
 }
 
 impl DashKind {
-    pub const ALL: [DashKind; 3] = [DashKind::Solid, DashKind::Dashed, DashKind::Dotted];
+    pub const ALL: [DashKind; 6] = [DashKind::Solid, DashKind::Dashed, DashKind::Dotted, DashKind::Ragged, DashKind::Stipple, DashKind::Hatched];
 
     pub fn key(self) -> &'static str {
         match self {
             DashKind::Solid => "solid",
             DashKind::Dashed => "dashed",
             DashKind::Dotted => "dotted",
+            DashKind::Ragged => "ragged",
+            DashKind::Stipple => "stipple",
+            DashKind::Hatched => "hatched",
         }
     }
 
@@ -149,6 +161,9 @@ impl DashKind {
             DashKind::Solid => "Solid",
             DashKind::Dashed => "Dashed",
             DashKind::Dotted => "Dotted",
+            DashKind::Ragged => "Ragged",
+            DashKind::Stipple => "Stipple",
+            DashKind::Hatched => "Hatched",
         }
     }
 
@@ -171,6 +186,21 @@ impl Dash {
     /// Dots `spacing` apart (sanitized).
     pub fn dotted(spacing: f32) -> Option<Dash> {
         Dash::Dotted { spacing }.sanitized()
+    }
+
+    /// Ragged hand-drawn ink teeth `spacing` apart (sanitized).
+    pub fn ragged(spacing: f32) -> Option<Dash> {
+        Dash::Ragged { spacing }.sanitized()
+    }
+
+    /// Stipple ink dots stepped `spacing` apart (sanitized).
+    pub fn stipple(spacing: f32) -> Option<Dash> {
+        Dash::Stipple { spacing }.sanitized()
+    }
+
+    /// Cross-hatched ink ticks stepped `spacing` apart (sanitized).
+    pub fn hatched(spacing: f32) -> Option<Dash> {
+        Dash::Hatched { spacing }.sanitized()
     }
 
     /// The pattern as stored, cleaned up (a file, a command): lengths finite and in range, an
@@ -201,6 +231,9 @@ impl Dash {
                 Some(Dash::Dashed { lengths: v.into(), offset })
             }
             Dash::Dotted { spacing } => Some(Dash::Dotted { spacing: length(spacing) }),
+            Dash::Ragged { spacing } => Some(Dash::Ragged { spacing: length(spacing).max(1.0) }),
+            Dash::Stipple { spacing } => Some(Dash::Stipple { spacing: length(spacing) }),
+            Dash::Hatched { spacing } => Some(Dash::Hatched { spacing: length(spacing) }),
         }
     }
 
@@ -208,7 +241,15 @@ impl Dash {
         match self {
             Dash::Dashed { .. } => DashKind::Dashed,
             Dash::Dotted { .. } => DashKind::Dotted,
+            Dash::Ragged { .. } => DashKind::Ragged,
+            Dash::Stipple { .. } => DashKind::Stipple,
+            Dash::Hatched { .. } => DashKind::Hatched,
         }
+    }
+
+    /// Whether this pattern needs full outline synthesis rather than a simple SVG `stroke-dasharray`.
+    pub fn is_artistic(&self) -> bool {
+        matches!(self, Dash::Ragged { .. } | Dash::Stipple { .. } | Dash::Hatched { .. })
     }
 
     /// The on/off lengths and the start offset for a stroke `width` wide (shape units). Dots are
@@ -217,6 +258,9 @@ impl Dash {
         match self {
             Dash::Dashed { lengths, offset } => (lengths.to_vec(), *offset),
             Dash::Dotted { spacing } => (vec![0.0, length(width) + spacing], 0.0),
+            Dash::Ragged { spacing } => (vec![length(width).max(2.0), (*spacing * 0.25).max(0.5)], 0.0),
+            Dash::Stipple { spacing } => (vec![0.0, (length(width) * 0.5 + spacing).max(1.0)], 0.0),
+            Dash::Hatched { spacing } => (vec![length(width).max(1.0) * 0.4, spacing.max(1.0)], 0.0),
         }
     }
 
@@ -226,6 +270,9 @@ impl Dash {
         match self {
             Dash::Dashed { lengths, offset } => Dash::Dashed { lengths: lengths.iter().map(|&x| length(x * k)).collect(), offset: offset * k },
             Dash::Dotted { spacing } => Dash::Dotted { spacing: length(spacing * k) },
+            Dash::Ragged { spacing } => Dash::Ragged { spacing: length(spacing * k).max(1.0) },
+            Dash::Stipple { spacing } => Dash::Stipple { spacing: length(spacing * k) },
+            Dash::Hatched { spacing } => Dash::Hatched { spacing: length(spacing * k) },
         }
     }
 
@@ -238,12 +285,66 @@ impl Dash {
                 Dash::Dashed { lengths: la.iter().zip(lb.iter()).map(|(&x, &y)| mix(x, y)).collect(), offset: mix(*oa, *ob) }.sanitized()
             }
             (Some(Dash::Dotted { spacing: sa }), Some(Dash::Dotted { spacing: sb })) => Dash::Dotted { spacing: mix(*sa, *sb) }.sanitized(),
+            (Some(Dash::Ragged { spacing: sa }), Some(Dash::Ragged { spacing: sb })) => Dash::Ragged { spacing: mix(*sa, *sb) }.sanitized(),
+            (Some(Dash::Stipple { spacing: sa }), Some(Dash::Stipple { spacing: sb })) => Dash::Stipple { spacing: mix(*sa, *sb) }.sanitized(),
+            (Some(Dash::Hatched { spacing: sa }), Some(Dash::Hatched { spacing: sb })) => Dash::Hatched { spacing: mix(*sa, *sb) }.sanitized(),
             _ => if t >= 1.0 { b.cloned() } else { a.cloned() },
         }
     }
 }
 
-/// Caps, joins, miter limit and dashes: everything about a stroke's outline but its width.
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+/// How a stroke's thickness transforms when its shape or instance scales (Adobe Animate Stroke Scale).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StrokeScale {
+    /// Scale thickness normally with the object (mean scale; Animate's default).
+    #[default]
+    Normal,
+    /// Scale thickness only by the object's local horizontal scale.
+    Horizontal,
+    /// Scale thickness only by the object's local vertical scale.
+    Vertical,
+    /// Keep thickness fixed in stage/view units when the object scales.
+    None,
+}
+
+impl StrokeScale {
+    pub const ALL: [StrokeScale; 4] = [StrokeScale::Normal, StrokeScale::Horizontal, StrokeScale::Vertical, StrokeScale::None];
+
+    pub fn is_normal(&self) -> bool {
+        *self == StrokeScale::Normal
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            StrokeScale::Normal => "normal",
+            StrokeScale::Horizontal => "horizontal",
+            StrokeScale::Vertical => "vertical",
+            StrokeScale::None => "none",
+        }
+    }
+
+    pub fn from_key(s: &str) -> Option<StrokeScale> {
+        let s = s.trim().to_ascii_lowercase();
+        StrokeScale::ALL.into_iter().find(|k| k.key() == s)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            StrokeScale::Normal => "Normal",
+            StrokeScale::Horizontal => "Horizontal",
+            StrokeScale::Vertical => "Vertical",
+            StrokeScale::None => "None",
+        }
+    }
+}
+
+/// Caps, joins, miter limit, dashes, scaling and hairline: everything about a stroke's outline
+/// but its width.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StrokeStyle {
@@ -255,16 +356,22 @@ pub struct StrokeStyle {
     /// `None`: a solid line.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dash: Option<Dash>,
+    /// How thickness scales when the object is scaled (`normal` by default).
+    #[serde(default, skip_serializing_if = "StrokeScale::is_normal")]
+    pub scale: StrokeScale,
+    /// Draw as a crisp 1 px hairline regardless of zoom or transform.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hairline: bool,
 }
 
 impl Default for StrokeStyle {
     fn default() -> Self {
-        StrokeStyle { cap: Cap::Round, join: Join::Round, miter_limit: DEFAULT_MITER_LIMIT, dash: None }
+        StrokeStyle { cap: Cap::Round, join: Join::Round, miter_limit: DEFAULT_MITER_LIMIT, dash: None, scale: StrokeScale::Normal, hairline: false }
     }
 }
 
 impl StrokeStyle {
-    /// Round caps and joins, solid: how strokes were before styles (written as nothing).
+    /// Round caps and joins, solid, scaling normally: how strokes were before styles (written as nothing).
     pub fn is_default(&self) -> bool {
         *self == StrokeStyle::default()
     }
@@ -279,9 +386,9 @@ impl StrokeStyle {
         self.dash.as_ref().map_or(DashKind::Solid, Dash::kind)
     }
 
-    /// The cap the ends of each piece get: dots are always round.
+    /// The cap the ends of each piece get: dots and stipples are always round.
     pub fn effective_cap(&self) -> Cap {
-        if matches!(self.dash, Some(Dash::Dotted { .. })) { Cap::Round } else { self.cap }
+        if matches!(self.dash, Some(Dash::Dotted { .. } | Dash::Stipple { .. })) { Cap::Round } else { self.cap }
     }
 
     /// The farthest the outline reaches from the path, as a multiple of the half-width: miter
@@ -298,10 +405,18 @@ impl StrokeStyle {
     }
 
     /// `t` of the way to `o` (shape tweens): the miter limit and the dash lengths blend; the
-    /// caps and joins of the start hold until the end keyframe.
+    /// caps, joins, scale mode and hairline of the start hold until the end keyframe.
     pub fn lerp(&self, o: &StrokeStyle, t: f32) -> StrokeStyle {
         let pick = if t >= 1.0 { o } else { self };
-        StrokeStyle { cap: pick.cap, join: pick.join, miter_limit: self.miter_limit + (o.miter_limit - self.miter_limit) * t, dash: Dash::lerp(self.dash.as_ref(), o.dash.as_ref(), t) }.sanitized()
+        StrokeStyle {
+            cap: pick.cap,
+            join: pick.join,
+            miter_limit: self.miter_limit + (o.miter_limit - self.miter_limit) * t,
+            dash: Dash::lerp(self.dash.as_ref(), o.dash.as_ref(), t),
+            scale: pick.scale,
+            hairline: pick.hairline,
+        }
+        .sanitized()
     }
 }
 
@@ -378,14 +493,19 @@ mod tests {
     #[test]
     fn style_files_round_trip_and_default_to_round() {
         assert!(StrokeStyle::default().is_default());
-        let st = StrokeStyle { cap: Cap::Square, join: Join::Miter, miter_limit: 6.0, dash: Dash::dashed(6.0, 3.0) };
+        let st = StrokeStyle { cap: Cap::Square, join: Join::Miter, miter_limit: 6.0, dash: Dash::dashed(6.0, 3.0), ..StrokeStyle::default() };
         let s = serde_json::to_string(&st).unwrap();
         assert_eq!(s, r#"{"cap":"square","join":"miter","miter_limit":6.0,"dash":{"kind":"dashed","lengths":[6.0,3.0],"offset":0.0}}"#);
         assert_eq!(serde_json::from_str::<StrokeStyle>(&s).unwrap(), st);
+        let scaled = StrokeStyle { scale: StrokeScale::None, hairline: true, ..StrokeStyle::default() };
+        let ss = serde_json::to_string(&scaled).unwrap();
+        assert_eq!(ss, r#"{"cap":"round","join":"round","miter_limit":3.0,"scale":"none","hairline":true}"#);
+        assert_eq!(serde_json::from_str::<StrokeStyle>(&ss).unwrap(), scaled);
         // Missing fields take the defaults.
         assert_eq!(serde_json::from_str::<StrokeStyle>(r#"{"join":"bevel"}"#).unwrap(), StrokeStyle { join: Join::Bevel, ..StrokeStyle::default() });
         assert_eq!(Cap::from_key("none"), Some(Cap::Butt));
         assert_eq!(Join::from_key("Mitre"), Some(Join::Miter));
+        assert_eq!(StrokeScale::from_key("Horizontal"), Some(StrokeScale::Horizontal));
     }
 
     #[test]

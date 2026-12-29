@@ -252,14 +252,14 @@ pub fn opt_profile(p: &Value, key: &str) -> Result<Option<Option<WidthProfile>>>
 
 /// What the stroke style params take (`stroke.set_style`, `element.set_stroke`, the drawing
 /// commands, `paint.ink`).
-pub const STROKE_STYLE_PARAMS: &str = "cap?: none|round|square, join?: miter|round|bevel, miter? (limit, 1..=100), style?: solid|dashed|dotted, dash? ([on, off, ..] lengths; implies dashed), dash_offset?, dot_spacing? (implies dotted)";
+pub const STROKE_STYLE_PARAMS: &str = "cap?: none|round|square, join?: miter|round|bevel, miter? (limit, 1..=100), style?: solid|dashed|dotted, dash? ([on, off, ..] lengths; implies dashed), dash_offset?, dot_spacing? (implies dotted), scale?: normal|horizontal|vertical|none, hairline?: bool";
 
 /// The stroke style params (ADR 0046) applied to `base`, for a stroke `width` wide (which sizes
 /// a new dash pattern or dot spacing); `None` when none are given.
 pub fn opt_stroke_style(p: &Value, base: &anicraft_doc::StrokeStyle, width: f32) -> Result<Option<anicraft_doc::StrokeStyle>> {
     use anicraft_doc::stroke_style::{MAX_DASH_ENTRIES, MAX_DASH_LENGTH, MAX_MITER_LIMIT, MIN_MITER_LIMIT};
-    use anicraft_doc::{Cap, Dash, DashKind, Join};
-    let keys = ["cap", "join", "miter", "style", "dash", "dash_offset", "dot_spacing"];
+    use anicraft_doc::{Cap, Dash, DashKind, Join, StrokeScale};
+    let keys = ["cap", "join", "miter", "style", "dash", "dash_offset", "dot_spacing", "scale", "hairline"];
     if !keys.iter().any(|k| p.get(*k).is_some_and(|v| !v.is_null())) {
         return Ok(None);
     }
@@ -269,6 +269,12 @@ pub fn opt_stroke_style(p: &Value, base: &anicraft_doc::StrokeStyle, width: f32)
     }
     if let Some(j) = opt_str(p, "join")? {
         st.join = Join::from_key(j).ok_or_else(|| bad("join", "miter, round or bevel"))?;
+    }
+    if let Some(sc) = opt_str(p, "scale")? {
+        st.scale = StrokeScale::from_key(sc).ok_or_else(|| bad("scale", "normal, horizontal, vertical or none"))?;
+    }
+    if let Some(hl) = opt_bool(p, "hairline")? {
+        st.hairline = hl;
     }
     if let Some(m) = opt_f32(p, "miter")? {
         if !(MIN_MITER_LIMIT..=MAX_MITER_LIMIT).contains(&m) {
@@ -303,9 +309,12 @@ pub fn opt_stroke_style(p: &Value, base: &anicraft_doc::StrokeStyle, width: f32)
         return Err(bad("dot_spacing", &format!("in 0..={MAX_DASH_LENGTH}")));
     }
     let kind = match opt_str(p, "style")? {
-        Some(k) => DashKind::from_key(k).ok_or_else(|| bad("style", "solid, dashed or dotted"))?,
+        Some(k) => DashKind::from_key(k).ok_or_else(|| bad("style", "solid, dashed, dotted, ragged, stipple or hatched"))?,
         None if dash.is_some() || offset.is_some() => DashKind::Dashed,
-        None if spacing.is_some() => DashKind::Dotted,
+        None if spacing.is_some() => match st.dash_kind() {
+            k @ (DashKind::Ragged | DashKind::Stipple | DashKind::Hatched) => k,
+            _ => DashKind::Dotted,
+        },
         None => st.dash_kind(),
     };
     // A new pattern is sized by the stroke: dashes three widths long with two-width gaps, dots
@@ -328,6 +337,27 @@ pub fn opt_stroke_style(p: &Value, base: &anicraft_doc::StrokeStyle, width: f32)
                 _ => w.max(2.0),
             };
             Dash::dotted(spacing.unwrap_or(old))
+        }
+        DashKind::Ragged => {
+            let old = match &st.dash {
+                Some(Dash::Ragged { spacing }) => *spacing,
+                _ => (w * 1.5).max(3.0),
+            };
+            Dash::ragged(spacing.unwrap_or(old))
+        }
+        DashKind::Stipple => {
+            let old = match &st.dash {
+                Some(Dash::Stipple { spacing }) => *spacing,
+                _ => w.max(2.5),
+            };
+            Dash::stipple(spacing.unwrap_or(old))
+        }
+        DashKind::Hatched => {
+            let old = match &st.dash {
+                Some(Dash::Hatched { spacing }) => *spacing,
+                _ => (w * 1.2).max(3.0),
+            };
+            Dash::hatched(spacing.unwrap_or(old))
         }
     };
     Ok(Some(st.sanitized()))

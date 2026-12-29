@@ -3,7 +3,7 @@
 use crate::params::*;
 use crate::{CommandSpec, EngineError, Result, Selection, Session};
 use anicraft_doc::{ColorEffect, ColorStyle, Element, ElementId, ElementKind, Layer, LayerId, LibraryEntry, LibraryItem, LoopMode, Paint, ScaleGrid, Shape, Stroke, Symbol, SymbolId, SymbolKind, Timeline};
-use anicraft_geom::{Affine, Decomposed, Path, Vec2};
+use anicraft_geom::{Affine, Decomposed, Path, Rect, Vec2};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -26,7 +26,7 @@ pub fn specs() -> Vec<CommandSpec> {
         c("edit.duplicate", "Duplicate", "Edit", Some("Ctrl+D"), "{dx?, dy?} (each copy on its original's layer)", true, |s, p| s.each_layer(true, |s| duplicate(s, p))),
         c("element.select", "Select Elements", "", None, "{ids: [..], add?: bool, toggle?: bool, layer?} selects elements on any visible, unlocked layer at the playhead (ids are unique; `layer` looks only there); `toggle` takes each one that is selected out of the selection and adds the others (Shift+Space on a stage element); the active layer becomes the first one's unless it has some of them", false, select),
         c("element.pick", "Select at Point", "", None, "{x, y, add?: bool, view?: stage|camera, slop?: number} the topmost element there on a visible, unlocked layer; slop adds hit tolerance in stage or camera output units (default 2); `add` (Shift) adds it to the selection, or lets go of it, on any layer; with `view: camera` the point is on the movie's picture as the camera shows it (each layer through its depth)", false, pick),
-        c("element.translate", "Move", "", None, "{dx, dy, snap?, from?: [x, y]} moves the selection, on every layer; with `snap` (a distance) one of its corners or ends, or its box's corners or centre (the nearest to `from`), then snaps within that distance by the snap engine's priority (ADR 0076): a point, guide, line or fill edge of the rest, the grid, a whole pixel", true, translate),
+        c("element.translate", "Move", "", None, "{dx, dy, snap?, from?: [x, y]} moves the selection, on every layer; with `snap` (a distance) snaps to points/guides/grid/pixels or aligns edges and centres to sibling objects and stage bounds when Snap Align is on → {moved, dx, dy, snapped, align}", true, translate),
         c("element.set_transform", "Transform", "", None, "{x?, y?, sx?, sy?, rotation? (degrees)} x and y place the registration point. A new scale or rotation alone is applied about a symbol instance's transformation point when it has one (modify.transformation_point), else about the registration point", true, |s, p| s.each_layer(true, |s| set_transform(s, p))),
         c("element.set_fill", "Fill Colour", "", None, "{color: \"#rrggbb\" | \"#rrggbbaa\" | null, or on: true | false, or alpha: 0..1 (alone: only the opacity of each selected solid fill, which keeps its colour; gradient and bitmap fills are left as they are → {changed})} (the alpha is the fill's own; 00 is a clear fill, not the same as null. on: false turns the fill off like null; on: true puts back the fill each shape had before, else the tool's fill colour. With only raw lines selected the fill goes to what they surround)", true, |s, p| s.each_layer(false, |s| set_fill(s, p))),
         c("element.set_stroke", "Stroke", "", None, "{on?: true | false (false removes the stroke like color: null; true puts back the stroke each shape had before, else the tool's), color?: \"#rrggbb\" | \"#rrggbbaa\" | null, width?, profile?: uniform|taper_both|taper_start|taper_end|bulge|pinch | [[t, left, right], ..], cap?, join?, miter?, style?, dash?, dash_offset?, dot_spacing? (as stroke.set_style)}", true, |s, p| s.each_layer(false, |s| set_stroke(s, p))),
@@ -358,7 +358,92 @@ fn translate(s: &mut Session, p: &Value) -> Result<Value> {
         (dx, dy) = (dx + extra.x, dy + extra.y);
         snapped = json!({"x": at.x, "y": at.y, "to": kind.key()});
     }
-    Ok(json!({"moved": n, "dx": dx, "dy": dy, "snapped": snapped}))
+    let mut align = Vec::new();
+    if snapped.is_null() && snap > 0.0 && s.aids.snap_align && s.style.snap_objects {
+        let (ad, guides) = align_snap(s, snap);
+        if ad.x != 0.0 || ad.y != 0.0 {
+            move_by(s, ad)?;
+            (dx, dy) = (dx + ad.x, dy + ad.y);
+        }
+        align = guides;
+    }
+    let mut out = json!({"moved": n, "dx": dx, "dy": dy, "snapped": snapped});
+    if !align.is_empty()
+        && let Some(o) = out.as_object_mut()
+    {
+        o.insert("align".into(), Value::Array(align));
+    }
+    Ok(out)
+}
+
+fn align_snap(s: &Session, radius: f32) -> (Vec2, Vec<Value>) {
+    let selected: Vec<ElementId> = s.selection.on(s.layer);
+    if selected.is_empty() || !(radius.is_finite() && radius > 0.0) {
+        return (Vec2::ZERO, Vec::new());
+    }
+    let mut sel_rect = Rect::EMPTY;
+    for &id in &selected {
+        let b = s.element_bounds(id);
+        if !b.is_empty() {
+            sel_rect = sel_rect.union(&b);
+        }
+    }
+    if sel_rect.is_empty() {
+        return (Vec2::ZERO, Vec::new());
+    }
+    let (sw, sh) = (s.doc.stage.width as f32, s.doc.stage.height as f32);
+    let mut targets: Vec<Rect> = vec![Rect::new(0.0, 0.0, sw, sh)];
+    for layer in &s.timeline().layers {
+        if !layer.visible || layer.kind == anicraft_doc::LayerKind::Folder {
+            continue;
+        }
+        if let Some(kf) = layer.keyframe_at(s.frame) {
+            for el in &kf.elements {
+                if layer.id == s.layer && selected.contains(&el.id) {
+                    continue;
+                }
+                let b = s.element_bounds_on(layer.id, el.id);
+                if !b.is_empty() {
+                    targets.push(b);
+                }
+            }
+        }
+    }
+    let sel_xs = [sel_rect.min.x, sel_rect.center().x, sel_rect.max.x];
+    let sel_ys = [sel_rect.min.y, sel_rect.center().y, sel_rect.max.y];
+
+    let mut best_x: Option<(f32, f32, f32, f32, f32)> = None; // (err, dx, guide_x, y0, y1)
+    let mut best_y: Option<(f32, f32, f32, f32, f32)> = None; // (err, dy, guide_y, x0, x1)
+    for tgt in &targets {
+        for sx in sel_xs {
+            for tx in [tgt.min.x, tgt.center().x, tgt.max.x] {
+                let d = tx - sx;
+                if d.abs() <= radius && best_x.is_none_or(|b| d.abs() < b.0) {
+                    best_x = Some((d.abs(), d, tx, sel_rect.min.y.min(tgt.min.y), sel_rect.max.y.max(tgt.max.y)));
+                }
+            }
+        }
+        for sy in sel_ys {
+            for ty in [tgt.min.y, tgt.center().y, tgt.max.y] {
+                let d = ty - sy;
+                if d.abs() <= radius && best_y.is_none_or(|b| d.abs() < b.0) {
+                    best_y = Some((d.abs(), d, ty, sel_rect.min.x.min(tgt.min.x), sel_rect.max.x.max(tgt.max.x)));
+                }
+            }
+        }
+    }
+    let mut adx = 0.0f32;
+    let mut ady = 0.0f32;
+    let mut guides = Vec::new();
+    if let Some((_, d, x, y0, y1)) = best_x {
+        adx = d;
+        guides.push(json!({"axis": "x", "pos": x, "from": y0, "to": y1}));
+    }
+    if let Some((_, d, y, x0, x1)) = best_y {
+        ady = d;
+        guides.push(json!({"axis": "y", "pos": y, "from": x0, "to": x1}));
+    }
+    (Vec2::new(adx, ady), guides)
 }
 
 /// Moves the selection by `d` on every layer it is on; how many elements moved.
@@ -1519,4 +1604,27 @@ fn place_bitmap(s: &mut Session, bitmap: anicraft_doc::BitmapId, x: f32, y: f32)
     };
     s.editable_keyframe()?.elements.push(Arc::new(el));
     Ok(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snap_align_snaps_edges_and_stage_center_with_guides() {
+        let mut s = Session::default();
+        s.execute("draw.rect", &json!({"x": 100, "y": 80, "w": 60, "h": 40, "fill": "#ff0000", "stroke": null})).unwrap();
+        let moved = s.execute("draw.rect", &json!({"x": 96, "y": 200, "w": 60, "h": 40, "fill": "#0000ff", "stroke": null})).unwrap();
+        let id = ElementId(moved["element"].as_u64().unwrap());
+
+        assert!(s.aids.snap_align);
+        let out = s.execute("element.translate", &json!({"dx": 0, "dy": 0, "snap": 10.0})).unwrap();
+        let align = out["align"].as_array().unwrap();
+        assert!(!align.is_empty(), "expected alignment guide matching left edge at x=100: {out}");
+        let b = s.element_bounds(id);
+        assert!((b.min.x - 100.0).abs() < 1e-3, "left edge should snap to x=100, got {:?}", b);
+
+        let off = s.execute("view.snap_align", &json!({"on": false})).unwrap();
+        assert_eq!(off["snap_align"], false);
+    }
 }

@@ -13,7 +13,7 @@
 //! is still covered once, and the renderers' sum of signed areas is the stroke's true coverage.
 
 use anicraft_doc::width::left_normal;
-use anicraft_doc::{Cap, DisplayItem, DisplayList, Join, Stroke, WidthProfile};
+use anicraft_doc::{Cap, Dash, DisplayItem, DisplayList, Join, Stroke, WidthProfile};
 use anicraft_geom::{Affine, Path, Polyline, Vec2, polygons};
 
 #[cfg(test)]
@@ -618,7 +618,10 @@ fn resample(pl: &Polyline) -> Vec<Vec2> {
 /// the output lines, scaled like the width (by the mean scale of `m`), so vector exports, which
 /// write `stroke-dasharray` the same way, draw the same dashes.
 pub fn stroke_geometry(lines: &[Polyline], st: &Stroke, m: &Affine, raster: bool) -> Option<(Vec<Vec<Vec2>>, f32)> {
-    let scale = m.mean_scale();
+    stroke_geometry_scaled(lines, st, m, m.mean_scale(), raster)
+}
+
+pub fn stroke_geometry_scaled(lines: &[Polyline], st: &Stroke, m: &Affine, scale: f32, raster: bool) -> Option<(Vec<Vec<Vec2>>, f32)> {
     let mut pw = st.width * scale;
     if !(pw.is_finite() && pw > 0.0) {
         return None;
@@ -634,6 +637,15 @@ pub fn stroke_geometry(lines: &[Polyline], st: &Stroke, m: &Affine, raster: bool
     }
     let style = &st.style;
     let cap = style.effective_cap();
+    let (to_local, flip) = match &st.profile {
+        Some(_) => (m.inverse(), m.determinant() < 0.0),
+        None => (None, false),
+    };
+    if style.dash.as_ref().is_some_and(Dash::is_artistic) {
+        let outline = Outline { cap, join: style.join, miter_limit: style.miter_limit, dash: None };
+        let polys = artistic_polygons(lines, pw, st, scale, &outline, to_local.as_ref(), flip);
+        return Some((polys, alpha));
+    }
     let pattern = style.dash.as_ref().map(|d| {
         let (l, o) = d.pattern(st.width);
         (l.into_iter().map(|x| x * scale).collect::<Vec<f32>>(), o * scale)
@@ -652,12 +664,119 @@ pub fn stroke_geometry(lines: &[Polyline], st: &Stroke, m: &Affine, raster: bool
         }
     }
     let outline = Outline { cap, join: style.join, miter_limit: style.miter_limit, dash };
-    let (to_local, flip) = match &st.profile {
-        Some(_) => (m.inverse(), m.determinant() < 0.0),
-        None => (None, false),
-    };
     let polys = styled_polygons(lines, pw * 0.5, &outline, st.profile.as_ref(), to_local.as_ref(), flip);
     Some((polys, alpha))
+}
+
+fn artistic_hash(idx: usize) -> f32 {
+    let x = (idx as u32).wrapping_mul(2_654_435_761) ^ ((idx as u32) >> 13);
+    let y = x.wrapping_mul(2_246_822_519);
+    ((y >> 16) & 0xff) as f32 / 255.0
+}
+
+fn artistic_polygons(lines: &[Polyline], pw: f32, st: &Stroke, scale: f32, outline: &Outline, to_local: Option<&Affine>, flip: bool) -> Vec<Vec<Vec2>> {
+    let mut out = Vec::new();
+    let mut budget = MAX_DASHES;
+    let hw = pw * 0.5;
+    let Some(dash) = &st.style.dash else { return out };
+    let profile = st.profile.as_ref();
+    for pl in lines {
+        let pts = resample(pl);
+        let n = pts.len();
+        if n < 2 {
+            continue;
+        }
+        let closed = pl.closed && pts.first().zip(pts.last()).is_some_and(|(a, b)| a.distance(*b) < 1e-4);
+        let cum = cumulative(&pts);
+        let total = cum.last().copied().unwrap_or(0.0);
+        if !(total.is_finite() && total > 1e-4) {
+            continue;
+        }
+        let widths: Vec<(f32, f32)> = match profile {
+            Some(pr) => {
+                let local: Vec<Vec2> = match to_local {
+                    Some(m) => pts.iter().map(|p| m.apply(*p)).collect(),
+                    None => pts.clone(),
+                };
+                let lc = cumulative(&local);
+                let ltot = lc.last().copied().filter(|d| d.is_finite() && *d > 0.0).unwrap_or(1.0);
+                lc.iter().map(|c| side_widths(pr, c / ltot, hw, flip)).collect()
+            }
+            None => vec![(hw, hw); n],
+        };
+        let mut cut = Cutter { pts: &pts, cum: &cum, widths: &widths, seg: 0 };
+        match dash {
+            Dash::Ragged { spacing } => {
+                let step = (spacing * scale).clamp(2.5, 48.0);
+                let count = ((total / step).ceil() as usize).clamp(2, budget.min(4096));
+                let mut rpts = Vec::with_capacity(count + 1);
+                let mut rws = Vec::with_capacity(count + 1);
+                for idx in 0..=count {
+                    let s = if idx == count { total } else { (idx as f32 / count as f32) * total };
+                    let (p, d, (l, r)) = cut.at(s);
+                    let nrm = left_normal(d);
+                    let h0 = artistic_hash(idx * 2 + 1);
+                    let h1 = artistic_hash(idx * 2 + 2);
+                    let jitter = (h0 - 0.5) * l.min(r) * 0.4;
+                    let q = p + nrm * jitter;
+                    let wl = (l * (0.45 + 1.15 * h0)).max(0.25);
+                    let wr = (r * (0.45 + 1.15 * h1)).max(0.25);
+                    rpts.push(q);
+                    rws.push((wl, wr));
+                }
+                if closed
+                    && rpts.len() >= 2
+                    && let (Some(&first), Some(&fw)) = (rpts.first(), rws.first())
+                    && let (Some(lp), Some(lw)) = (rpts.last_mut(), rws.last_mut())
+                {
+                    *lp = first;
+                    *lw = fw;
+                }
+                stroke_piece(&rpts, &rws, closed, outline, &mut out);
+            }
+            Dash::Stipple { spacing } => {
+                let step = (spacing * scale + pw * 0.4).clamp(2.0, 64.0);
+                let mut s = step * 0.25;
+                let mut idx = 0usize;
+                while s < total && budget > 0 {
+                    budget = budget.saturating_sub(1);
+                    let (p, d, (l, r)) = cut.at(s);
+                    let nrm = left_normal(d);
+                    for sub in 0..2 {
+                        let h_pos = artistic_hash(idx * 4 + sub * 2);
+                        let h_rad = artistic_hash(idx * 4 + sub * 2 + 1);
+                        let off = (h_pos * 1.4 - 0.7) * ((l + r) * 0.5);
+                        let rad = (hw * (0.24 + 0.28 * h_rad)).max(0.55);
+                        out.extend(dot(p + nrm * off, d, (rad, rad), Cap::Round));
+                    }
+                    s += step;
+                    idx += 1;
+                }
+            }
+            Dash::Hatched { spacing } => {
+                let step = (spacing * scale + pw * 0.45).clamp(2.5, 80.0);
+                let mut s = step * 0.35;
+                let mut idx = 0usize;
+                while s < total && budget > 0 {
+                    budget = budget.saturating_sub(1);
+                    let (p, d, (l, r)) = cut.at(s);
+                    let nrm = left_normal(d);
+                    let dir = if idx.is_multiple_of(3) {
+                        Vec2::new(d.x - nrm.x, d.y - nrm.y).normalized()
+                    } else {
+                        Vec2::new(d.x + nrm.x, d.y + nrm.y).normalized()
+                    };
+                    let half_len = ((l + r) * 0.58).max(1.2);
+                    let tick_w = (hw * 0.32).max(0.55);
+                    stroke_piece(&[p - dir * half_len, p + dir * half_len], &[(tick_w, tick_w); 2], false, &Outline::ROUND, &mut out);
+                    s += step;
+                    idx += 1;
+                }
+            }
+            Dash::Dashed { .. } | Dash::Dotted { .. } => {}
+        }
+    }
+    polygons::union(out)
 }
 
 /// A stroke as a filled outline in `m`'s output space, for vector exports: the same polygons
@@ -678,11 +797,16 @@ pub fn stroke_outline(path: &Path, m: &Affine, st: &Stroke, tolerance: f32) -> P
     out
 }
 
-/// `dl` with every variable-width stroke turned into a filled outline item, drawn right after
-/// its shape (same layer, element, clip, group and colour effect), so vector exports show what
-/// the renderer shows. Borrowed unchanged when there are none.
+/// `dl` with every variable-width or artistic stroke turned into a filled outline item, drawn
+/// right after its shape (same layer, element, clip, group and colour effect), so vector exports
+/// show what the renderer shows. Borrowed unchanged when there are none.
 pub fn outline_variable_strokes(dl: &DisplayList) -> std::borrow::Cow<'_, DisplayList> {
-    let varies = |i: &DisplayItem| i.masks.is_none() && !i.guide && i.outline.is_none() && i.stroke.as_ref().is_some_and(|s| s.profile.is_some());
+    let varies = |i: &DisplayItem| {
+        i.masks.is_none()
+            && !i.guide
+            && i.outline.is_none()
+            && i.stroke.as_ref().is_some_and(|s| s.profile.is_some() || s.style.dash.as_ref().is_some_and(Dash::is_artistic))
+    };
     if !dl.items.iter().any(varies) {
         return std::borrow::Cow::Borrowed(dl);
     }

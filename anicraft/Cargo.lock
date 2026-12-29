@@ -1735,6 +1735,7 @@ version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=ab3f6a7693b1012044e97451f6c4ac07919c92d5#ab3f6a7693b1012044e97451f6c4ac07919c92d5"
 dependencies = [
  "gif",
+ "image",
 ]
 
 [[package]]

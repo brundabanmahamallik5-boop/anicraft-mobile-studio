@@ -38,7 +38,7 @@ craft-svg = { version = "0.1.0", git = "https://github.com/storytold/craft-libs"
 craft-mime = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "ab3f6a7693b1012044e97451f6c4ac07919c92d5" }
 craft-html = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "ab3f6a7693b1012044e97451f6c4ac07919c92d5", default-features = false }
 craft-audio = { git = "https://github.com/storytold/craft-libs", rev = "ab3f6a7693b1012044e97451f6c4ac07919c92d5", default-features = false, features = ["decode", "pcm-encode"] }
-craft-gif = { git = "https://github.com/storytold/craft-libs", rev = "ab3f6a7693b1012044e97451f6c4ac07919c92d5" }
+craft-gif = { git = "https://github.com/storytold/craft-libs", rev = "ab3f6a7693b1012044e97451f6c4ac07919c92d5", features = ["frames"] }
 craft-image-codecs = { git = "https://github.com/storytold/craft-libs", rev = "ab3f6a7693b1012044e97451f6c4ac07919c92d5" }
 craft-webp = { git = "https://github.com/storytold/craft-libs", rev = "ab3f6a7693b1012044e97451f6c4ac07919c92d5" }
 craft-xfl = { git = "https://github.com/storytold/craft-libs", rev = "504a120487ea5b5c39482df3093b2574227295a9" }

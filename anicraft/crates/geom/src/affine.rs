@@ -147,21 +147,34 @@ impl Decomposed {
 
     /// Component-wise interpolation; rotation takes the shortest arc.
     pub fn lerp(&self, o: &Decomposed, t: f32) -> Decomposed {
-        let mut dr = o.rotation - self.rotation;
-        if dr.is_finite() {
-            let pi = std::f32::consts::PI;
-            if dr > pi || dr < -pi {
-                dr = (dr + pi).rem_euclid(std::f32::consts::TAU) - pi;
+        self.lerp_with_spin(o, t, None, 0)
+    }
+
+    /// Component-wise interpolation with explicit spin direction and extra full turns:
+    /// `dir == None`: Auto (shortest arc), `Some(0)`: None (keep start rotation),
+    /// `Some(1)`: Clockwise (`+turns * 2π`), `Some(-1)`: Counter-clockwise (`-turns * 2π`).
+    pub fn lerp_with_spin(&self, o: &Decomposed, t: f32, dir: Option<i8>, turns: u32) -> Decomposed {
+        let tau = std::f32::consts::TAU;
+        let dr = match (self.rotation.is_finite(), o.rotation.is_finite(), dir) {
+            (true, _, Some(0)) => 0.0,
+            (true, true, Some(d)) if d > 0 => (o.rotation - self.rotation).rem_euclid(tau) + (turns as f32) * tau,
+            (true, true, Some(d)) if d < 0 => -((self.rotation - o.rotation).rem_euclid(tau)) - (turns as f32) * tau,
+            (true, true, _) => {
+                let pi = std::f32::consts::PI;
+                let mut d = o.rotation - self.rotation;
+                if d > pi || d < -pi {
+                    d = (d + pi).rem_euclid(tau) - pi;
+                }
+                d
             }
-        } else {
-            dr = 0.0;
-        }
+            _ => 0.0,
+        };
         Decomposed {
             tx: crate::lerp(self.tx, o.tx, t),
             ty: crate::lerp(self.ty, o.ty, t),
             sx: crate::lerp(self.sx, o.sx, t),
             sy: crate::lerp(self.sy, o.sy, t),
-            rotation: self.rotation + dr * t,
+            rotation: if self.rotation.is_finite() { self.rotation + dr * t } else { 0.0 },
             skew: crate::lerp(self.skew, o.skew, t),
         }
     }

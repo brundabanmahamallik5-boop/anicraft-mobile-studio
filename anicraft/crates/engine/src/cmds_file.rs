@@ -512,6 +512,11 @@ pub(crate) fn import_to_stage(s: &mut Session, p: &Value) -> Result<Value> {
             skipped.insert("layer".to_string(), psd.skipped);
         }
         (psd.width, psd.height, mapped, psd.last_bitmap, summary, skipped, std::collections::BTreeSet::new())
+    } else if craft_gif::sniff(&bytes)
+        && craft_gif::scan(&bytes, 301).is_some_and(|info| info.frames.len() > 1)
+        && let Some(gif_res) = import_animated_gif(s, &path, &bytes, onto_active, match_stage, p)?
+    {
+        return Ok(gif_res);
     } else {
         let drawing = import_image(s, &path, bytes)?;
         if drawing.is_empty() {
@@ -798,6 +803,126 @@ fn import_image(s: &mut Session, path: &std::path::Path, bytes: Vec<u8>) -> Resu
         warp: None, primitive: None,
     };
     Ok(anicraft_svg::SvgImport::single(w, h, vec![anicraft_svg::ImportedElement { name, transform: anicraft_geom::Affine::IDENTITY, alpha: 1.0, kind: anicraft_doc::ElementKind::Shape(shape) }]))
+}
+
+/// Decodes a multi-frame GIF natively via `craft_gif::frames` and imports every frame as sequential
+/// keyframes (`P-037`, no external ffmpeg needed). Uses stored compressed PNG bitmaps so mobile RAM stays low.
+fn import_animated_gif(s: &mut Session, path: &std::path::Path, bytes: &[u8], onto_active: bool, match_stage: bool, p: &Value) -> Result<Option<Value>> {
+    use anicraft_doc::{Bitmap, BitmapId, ColorEffect, Element, ElementId, ElementKind, Keyframe, Paint, Shape};
+    let mut limits = craft_gif::frames::FrameLimits::default();
+    limits.max_frames = 300;
+    limits.max_canvas_bytes = 64 << 20;
+    limits.max_bytes = 128 << 20;
+    limits.merge_identical = true;
+    let anim = craft_gif::frames::read_frames(bytes, &limits)
+        .map_err(|e| EngineError::Format(format!("{}: {e}", path.display())))?;
+    if anim.frames.len() <= 1 {
+        return Ok(None);
+    }
+    if anim.width == 0 || anim.height == 0 || anim.width > anicraft_doc::MAX_BITMAP_EDGE || anim.height > anicraft_doc::MAX_BITMAP_EDGE {
+        return Err(EngineError::Format(format!("{}: image dimensions {}×{} exceed supported limits", path.display(), anim.width, anim.height)));
+    }
+    let (w, h) = (anim.width as f32, anim.height as f32);
+    let mut stage = s.doc.stage;
+    let (default_x, default_y) = if match_stage {
+        stage.width = svg_stage_edge(w)?;
+        stage.height = svg_stage_edge(h)?;
+        (0.0, 0.0)
+    } else {
+        ((stage.width as f32 - w) * 0.5, (stage.height as f32 - h) * 0.5)
+    };
+    let x = match opt_f32(p, "cx")? {
+        Some(cx) => cx - w * 0.5,
+        None => opt_f32(p, "x")?.unwrap_or(default_x),
+    };
+    let y = match opt_f32(p, "cy")? {
+        Some(cy) => cy - h * 0.5,
+        None => opt_f32(p, "y")?.unwrap_or(default_y),
+    };
+    if !(x.is_finite() && y.is_finite()) {
+        return Err(EngineError::Param("'x' and 'y' must be numbers".into()));
+    }
+    let place = anicraft_geom::Affine::translate(x, y);
+    let stem: String = path.file_stem().map_or_else(|| "GIF".into(), |n| n.to_string_lossy().chars().take(120).collect());
+    let fps = s.doc.stage.fps.clamp(1.0, 240.0);
+
+    let mut keyframes: Vec<Arc<Keyframe>> = Vec::with_capacity(anim.frames.len() + 1);
+    let start_frame = s.frame;
+    if start_frame > 0 {
+        keyframes.push(Arc::new(Keyframe::new(0, start_frame)));
+    }
+    let mut cursor = start_frame;
+    let mut first_bitmap = None;
+    let mut first_el = None;
+    let frame_count = anim.frames.len();
+    for (idx, fr) in anim.frames.iter().enumerate() {
+        let dur = ((fr.delay_ms.max(20) as f32 / 1000.0) * fps).round().clamp(1.0, 1000.0) as u32;
+        if u64::from(cursor) + u64::from(dur) > u64::from(crate::MAX_FRAME) {
+            break;
+        }
+        let bid = BitmapId(s.doc.alloc_id());
+        let bname = format!("{stem}_{}", idx + 1);
+        let bmp = Bitmap::from_rgba_stored(bid, bname.clone(), anim.width, anim.height, &fr.rgba)
+            .ok_or_else(|| EngineError::Format(format!("{}: could not store GIF frame {}", path.display(), idx + 1)))?;
+        if first_bitmap.is_none() {
+            first_bitmap = Some(bid.0);
+        }
+        s.doc.bitmaps.push(Arc::new(bmp));
+        let shape = Shape {
+            path: Arc::new(anicraft_geom::Path::rect(0.0, 0.0, w, h)),
+            fill: Some(Paint::Bitmap { bitmap: bid, repeat: false, matrix: anicraft_geom::Affine::IDENTITY }),
+            stroke: None,
+            fill_rule: anicraft_geom::FillRule::NonZero,
+            merge: false,
+            warp: None,
+            primitive: None,
+        };
+        let eid = ElementId(s.doc.alloc_id());
+        if first_el.is_none() {
+            first_el = Some(eid);
+        }
+        let el = Arc::new(Element { id: eid, name: bname, transform: place, color: ColorEffect::default(), kind: ElementKind::Shape(shape) });
+        let mut kf = Keyframe::new(cursor, dur);
+        kf.elements = vec![el];
+        keyframes.push(Arc::new(kf));
+        cursor = cursor.saturating_add(dur);
+    }
+    if keyframes.is_empty() {
+        return Ok(None);
+    }
+
+    let (layer_id, made_layers) = if onto_active {
+        let layer = s.layer_mut(None)?;
+        layer.keyframes = keyframes;
+        layer.normalize();
+        (layer.id, 0usize)
+    } else {
+        crate::cmds_timeline::new_layer(s, &json!({"name": stem}))?;
+        let layer = s.layer_mut(None)?;
+        layer.keyframes = keyframes;
+        layer.normalize();
+        (layer.id, 1usize)
+    };
+    if match_stage {
+        s.doc.stage = stage;
+    }
+    s.select_only(first_el);
+    Ok(Some(json!({
+        "layer": layer_id.0,
+        "folder": serde_json::Value::Null,
+        "layers": made_layers,
+        "masks": 0,
+        "texts": 0,
+        "elements": frame_count,
+        "frames": frame_count,
+        "animated_gif": true,
+        "bitmap": first_bitmap,
+        "width": w,
+        "height": h,
+        "report": format!("{frame_count} GIF frames"),
+        "skipped": {},
+        "missing_fonts": [],
+    })))
 }
 
 /// [`frame_svg_noting`] for a frame known to be whole: what tests compare a written file with.
@@ -1347,6 +1472,40 @@ mod tests {
             assert_eq!(s.doc.meta.author, "Artist");
             s.undo().unwrap();
             assert!(s.doc.meta.is_empty(), "doc.set_meta is undoable");
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    fn animated_gif_imports_multiple_frames_as_sequential_keyframes() {
+        std::thread::spawn(|| {
+            crate::vfs::use_memory();
+            let mut bytes = Vec::new();
+            {
+                let opts = craft_gif::write::Options { loop_forever: true, ..Default::default() };
+                let mut enc = craft_gif::write::AnimationWriter::new(&mut bytes, 8, 8, opts).unwrap();
+                for c in [[255u8, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]] {
+                    let rgba: Vec<u8> = c.into_iter().cycle().take(8 * 8 * 4).collect();
+                    let pf = craft_gif::write::prepare_frame(8, 8, rgba, 10).unwrap();
+                    enc.write_prepared_frame(pf, 10).unwrap();
+                }
+            }
+            crate::vfs::put(std::path::Path::new("walk.gif"), bytes).unwrap();
+            let mut s = Session::default();
+            let out = s.execute("file.import", &json!({"path": "walk.gif"})).unwrap();
+            assert_eq!(out["animated_gif"], true);
+            assert_eq!(out["frames"], 3);
+            assert_eq!(out["elements"], 3);
+            assert_eq!(s.doc.bitmaps.len(), 3);
+            let lid = anicraft_doc::LayerId(out["layer"].as_u64().unwrap());
+            let layer = s.timeline().layer(lid).unwrap();
+            assert_eq!(layer.keyframes.len(), 3);
+            assert_eq!(layer.keyframes[0].start, 0);
+            assert!(layer.keyframes[1].start > 0);
+            assert!(layer.keyframes[2].start > layer.keyframes[1].start);
+            s.undo().unwrap();
+            assert!(s.doc.bitmaps.is_empty(), "animated GIF import is undoable");
         })
         .join()
         .unwrap();

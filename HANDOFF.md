@@ -8,10 +8,11 @@ Use this guide to resume development seamlessly from another account or machine.
 - **Live URL:** https://anicraft-studio-ejzcuzuwxq-de.a.run.app (also https://anicraft-studio-495460871334.asia-east1.run.app)
 - **Tutorial Video:** https://anicraft-studio-ejzcuzuwxq-de.a.run.app/tutorial.mp4 (`358 KB`, `34.75s`, `1280×720` H.264 `yuv420p`)
 - **Current Active Service (`astral-quanta-wtpdm`, `asia-south1`, Starter Tier):**
-  - `v9` (`anicraft-studio-00011-fzg`, `Ready: True`): https://anicraft-studio-603351717931.asia-south1.run.app/?r=9
+  - `v10` (`anicraft-studio-00012-b5k`, `Ready: True`): https://anicraft-studio-603351717931.asia-south1.run.app/?r=10
+  - `v9` (`anicraft-studio-00011-fzg`): https://anicraft-studio-603351717931.asia-south1.run.app/?r=9
   - `v8` (`anicraft-studio-00010-2sz`): https://anicraft-studio-603351717931.asia-south1.run.app
   - Prototype (`toonstage-00001-qxk`): https://toonstage-603351717931.asia-south1.run.app
-- **Current Web Build Version:** `BUILD_VER = "9"` in `anicraft-web/public/index.html`
+- **Current Web Build Version:** `BUILD_VER = "10"` in `anicraft-web/public/index.html`
 
 > **Important:** The user communicates in simple, friendly **Roman Hindi / Hinglish**. Be honest about feature scope (never claim all 48 missing + 57 partial Adobe Animate features can be built in one turn). Keep the GitHub repo **PUBLIC** and Cloud Run deployments **unauthenticated/public** so the user can access from other accounts.
 
@@ -131,11 +132,28 @@ CLOUDSDK_CORE_INTERACTIVE_UX_STYLE=OFF gcloud alpha run deploy anicraft-studio \
      - `src/info_panel.rs` shows live cursor stage `X, Y`, cached 1×1 stage pixel color swatch + `#HEX R G B A` under pointer (only runs while `Panel::Info` is visible and cached by `(revision, frame, rounded x, rounded y)`), Selection `W/H/X/Y`, and Stage `W × H · fps`.
   4. **Classic Tween `Snap` & `Sync` + Shape Tween `Blend` (`Distributive` / `Angular`, `P-041`):**
      - `doc::ShapeBlend` (`Distributive` default, `Angular`) + `Tween::{snap, sync, blend}`, `geom::morph::morph_angular_hinted`, `timeline.set_tween_options` (snaps to attached Motion Guide when `snap: true`, syncs nested Graphic symbol frames when `sync: true`), XFL attributes, and Properties Tweening UI controls (`src/panels.rs`).
-- **Remaining Batch 6+ Candidates (for next iteration):**
-  - Asset Warp mesh rigging / soft & hard bones (`P-042`)
-  - Gradient & bitmap strokes, ragged/stipple/hatched styles (`P-032`)
-  - Live stage text editing (`P-019`)
-  - `.fla` / XFL export (`P-043`)
-  - Video export with audio in browser (`P-045`)
-  - 3D Rotation & Translation tools (`P-044`)
+## Batch 6 (`v10`) — Tween Rotate Turns, Animated GIF Keyframes, Tagged Swatches, Stroke Scale/Hairline, Artistic Strokes & Smart Snap Align
+- **Live Revision:** `anicraft-studio-00012-b5k` (`https://anicraft-studio-603351717931.asia-south1.run.app/?r=10`, `Ready: True`)
+- **`BUILD_VER`:** `"10"` in `anicraft-web/public/index.html` (`anicraft_bg.wasm` 24 MB / `.wasm.gz` 7.7 MB, `anicraft.js` 100 KB)
+- **Features added & verified:**
+  1. **Classic Tween Rotate (`Auto`, `None`, `CW`, `CCW`) + `Times` turns (`0..=99`, `P-041`):**
+     - `geom::Decomposed::lerp_with_spin`, `doc::TweenRotate`, XFL spin import, `timeline.set_tween_options` (`rotate`, `rotate_times`), and Properties › Tweening `Rotate` + `Times` controls.
+  2. **Native Animated GIF Import to Sequential Keyframes (`P-037`):**
+     - `craft-gif` (`features = ["frames"]`) decodes multi-frame GIFs directly in WASM & desktop (`cmds_file::import_animated_gif`, capped at `300` frames / `64 MiB` canvas / `128 MiB` total decode) into compact `Bitmap::from_rgba_stored` frames across timeline keyframes.
+  3. **Tagged Swatches — Global Document Color Sync (`P-025`):**
+     - `doc::Swatch::tagged`, `swatch.set_tag`, `swatch.edit` (global propagation across scenes, layers, keyframes, groups, rich text runs, Library symbols, and tool styles in one undo step), bottom-right corner badge, context-menu toggle, and mobile toolbar `Tag` + color picker (`src/swatches_panel.rs`).
+  4. **Stroke Scale Modes (`Normal`, `Horizontal`, `Vertical`, `None`) + `Hairline` Style (`P-032`):**
+     - `doc::StrokeScale` + `StrokeStyle::{scale, hairline}`, directional axis & unscaled thickness in `render::prepare` / `stroke_geometry_scaled` / SVG `vector-effect="non-scaling-stroke"`, 1 px device hairline rasterization (`Prepared.hairline = true`), `opt_stroke_style`, and Properties › Stroke UI (`Scale` + `Hairline`).
+  5. **Artistic Ink Stroke Styles — `Ragged`, `Stipple`, `Hatched` (`P-032`):**
+     - `doc::Dash::{Ragged, Stipple, Hatched}`, `render::stroke::artistic_polygons`, SVG/HTML/Lottie vector outline export, native `.fla` & `.xfl` import without solid fallback, `stroke.set_style`, and Properties live previews + Spacing control.
+  6. **Smart Snap Align Guides (`P-030`):**
+     - `ViewAids.snap_align` (default `true`), `view.snap_align`, `View › Snapping › Snap Align`, independent X/Y edge & center snapping to sibling objects and stage bounds in `cmds_draw::translate`, and dashed smart alignment overlay lines in `src/stage.rs`.
+- **Remaining Adobe Animate Parity Candidates (Batch 7+):**
+  - Gradient & bitmap strokes (`P-032`)
+  - 3D Rotation & 3D Translation tools + 3D tweening (`P-044`)
+  - Canvas rotation & Time Scrub stage gestures (`P-029`)
+  - Live stage text editing (`P-019`) & Justified / Vertical text (`P-033`)
+  - Asset Warp soft/hard bones on mesh (`P-042`)
+  - Primitive radius/angle stage handles (`P-020`) & Distribute to Layers for raw shapes (`P-021`)
+  - `.fla` / XFL export (`P-043`) & Photoshop `.psd` layered import (`P-038`)
 

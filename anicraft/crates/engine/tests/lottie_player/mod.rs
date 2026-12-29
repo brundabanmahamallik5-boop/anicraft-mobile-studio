@@ -210,7 +210,7 @@ fn group(g: &Value, t: f64, fade: f64, out: &mut Vec<DisplayItem>) {
                     let offset = d.iter().find(|e| e["n"] == "o").map_or(0.0, |e| prop(&e["v"], t)[0] as f32);
                     Dash::Dashed { lengths: lengths.into(), offset }
                 });
-                let style = StrokeStyle { cap, join, miter_limit: x["ml"].as_f64().unwrap_or(4.0) as f32, dash };
+                let style = StrokeStyle { cap, join, miter_limit: x["ml"].as_f64().unwrap_or(4.0) as f32, dash, ..StrokeStyle::default() };
                 let st = Stroke::new(rgba(&c, o * fade), prop(&x["w"], t)[0] as f32).with_style(style);
                 out.push(item(path.clone(), m, None, Some(st), FillRule::NonZero));
             }

@@ -3405,6 +3405,7 @@ fn frame_props(app: &mut App, ui: &mut egui::Ui, layer: &anicraft_engine::doc::L
                                     .set_name(tr!("Shape tween blend"));
                             });
                         } else {
+                            use anicraft_engine::doc::TweenRotate;
                             ui.horizontal_wrapped(|ui| {
                                 let mut snap = t.snap;
                                 if crate::theme::checkbox(ui, &mut snap, tr!("Snap")).on_hover_text(tr!("Snap keyframes onto the attached motion guide")).named(tr!("Snap to guide")).changed() {
@@ -3413,6 +3414,38 @@ fn frame_props(app: &mut App, ui: &mut egui::Ui, layer: &anicraft_engine::doc::L
                                 let mut sync = t.sync;
                                 if crate::theme::checkbox(ui, &mut sync, tr!("Sync")).on_hover_text(tr!("Synchronize nested Graphic symbol frame numbers across keyframes")).named(tr!("Sync symbols")).changed() {
                                     app.run("timeline.set_tween_options", json!({"sync": sync}));
+                                }
+                            });
+                            let rot_label = |r: TweenRotate| match r {
+                                TweenRotate::Auto => tr!("Auto"),
+                                TweenRotate::None => tr!("None"),
+                                TweenRotate::Cw => tr!("CW"),
+                                TweenRotate::Ccw => tr!("CCW"),
+                            };
+                            row_prose(ui, tr!("Rotate"), |ui| {
+                                egui::ComboBox::from_id_salt("prop_tween_rotate")
+                                    .width(crate::theme::fit(ui, 92.0))
+                                    .selected_text(rot_label(t.rotate))
+                                    .show_ui(ui, |ui| {
+                                        for r in TweenRotate::ALL {
+                                            if ui.selectable_label(t.rotate == r, rot_label(r)).clicked() && t.rotate != r {
+                                                app.run("timeline.set_tween_options", json!({"rotate": r.key()}));
+                                            }
+                                        }
+                                    })
+                                    .response
+                                    .on_hover_text(tr!("Direction objects spin between keyframes"))
+                                    .set_name(tr!("Tween rotate direction"));
+                                if matches!(t.rotate, TweenRotate::Cw | TweenRotate::Ccw) {
+                                    let mut times = t.rotate_times;
+                                    if ui
+                                        .add(egui::DragValue::new(&mut times).speed(0.2).range(0..=99).suffix(tr!(" times")))
+                                        .on_hover_text(tr!("Extra full rotations during this tween"))
+                                        .named(tr!("Extra rotations"))
+                                        .changed()
+                                    {
+                                        app.run("timeline.set_tween_options", json!({"rotate_times": times}));
+                                    }
                                 }
                             });
                         }
@@ -3952,6 +3985,35 @@ fn line_preview(ui: &mut egui::Ui, kind: anicraft_engine::doc::DashKind, size: e
                 x += 5.0;
             }
         }
+        DashKind::Ragged => {
+            let mut pts = Vec::new();
+            let mut x = r.left();
+            let mut flip = -1.0f32;
+            while x <= r.right() {
+                pts.push(pos2(x, y + flip * 2.5));
+                flip = -flip;
+                x += 4.5;
+            }
+            p.add(egui::Shape::line(pts, Stroke::new(1.6, color)));
+        }
+        DashKind::Stipple => {
+            let mut x = r.left() + 2.0;
+            let mut k = 0;
+            while x < r.right() {
+                let dy = if k % 2 == 0 { -2.0 } else { 2.0 };
+                p.circle_filled(pos2(x, y + dy), 1.2, color);
+                p.circle_filled(pos2(x + 2.0, y - dy * 0.5), 0.9, color);
+                x += 5.5;
+                k += 1;
+            }
+        }
+        DashKind::Hatched => {
+            let mut x = r.left() + 2.0;
+            while x < r.right() - 2.0 {
+                p.line_segment([pos2(x - 2.0, y - 3.5), pos2(x + 2.0, y + 3.5)], Stroke::new(1.3, color));
+                x += 5.0;
+            }
+        }
     }
 }
 
@@ -4010,12 +4072,12 @@ fn line_style_rows(ui: &mut egui::Ui, which: ProfileRow, st: &anicraft_engine::d
                 }
             });
         }
-        Some(Dash::Dotted { spacing }) => {
+        Some(Dash::Dotted { spacing } | Dash::Ragged { spacing } | Dash::Stipple { spacing } | Dash::Hatched { spacing }) => {
             let mut sp = *spacing;
             row(ui, tr!("Spacing"), |ui| {
-                let r = ui.add(egui::DragValue::new(&mut sp).suffix(" px").speed(0.1).range(0.0..=1000.0).max_decimals(1)).named(tr!("Dot spacing"));
-                if r.on_hover_text(tr!("Space between the dots")).changed() {
-                    edit = Some(LineEdit { label: tr_noop!("Dot spacing"), params: json!({"dot_spacing": sp}), drag: true });
+                let r = ui.add(egui::DragValue::new(&mut sp).suffix(" px").speed(0.1).range(0.0..=1000.0).max_decimals(1)).named(tr!("Pattern spacing"));
+                if r.on_hover_text(tr!("Space or tooth step along the stroke")).changed() {
+                    edit = Some(LineEdit { label: tr_noop!("Pattern spacing"), params: json!({"dot_spacing": sp}), drag: true });
                 }
             });
         }
@@ -4032,7 +4094,7 @@ fn line_style_rows(ui: &mut egui::Ui, which: ProfileRow, st: &anicraft_engine::d
         .response
         .on_hover_text(tr!("How open ends finish: flat at the end (None), rounded, or squared off past it"))
         .set_name(tr!("Stroke cap"));
-        if kind == DashKind::Dotted {
+        if matches!(kind, DashKind::Dotted | DashKind::Stipple) {
             ui.label(text(Type::Caption, tr!("dots are round")));
         }
     });
@@ -4057,6 +4119,31 @@ fn line_style_rows(ui: &mut egui::Ui, which: ProfileRow, st: &anicraft_engine::d
             }
         });
     }
+    let scale_label = |s: anicraft_engine::doc::StrokeScale| match s {
+        anicraft_engine::doc::StrokeScale::Normal => tr!("Normal"),
+        anicraft_engine::doc::StrokeScale::Horizontal => tr!("Horizontal"),
+        anicraft_engine::doc::StrokeScale::Vertical => tr!("Vertical"),
+        anicraft_engine::doc::StrokeScale::None => tr!("None"),
+    };
+    row_prose(ui, tr!("Scale"), |ui| {
+        egui::ComboBox::from_id_salt((which, "line_scale")).width(crate::theme::fit(ui, 110.0)).selected_text(scale_label(st.scale)).show_ui(ui, |ui| {
+            for s in anicraft_engine::doc::StrokeScale::ALL {
+                if ui.selectable_label(s == st.scale, scale_label(s)).clicked() && s != st.scale {
+                    edit = Some(LineEdit { label: tr_noop!("Stroke scale"), params: json!({"scale": s.key()}), drag: false });
+                }
+            }
+        })
+        .response
+        .on_hover_text(tr!("How stroke width scales when the shape is scaled (Normal, Horizontal, Vertical, None)"))
+        .set_name(tr!("Stroke scale"));
+    });
+    let mut hairline = st.hairline;
+    row(ui, tr!("Hairline"), |ui| {
+        let r = ui.checkbox(&mut hairline, "").named(tr!("Hairline stroke"));
+        if r.on_hover_text(tr!("Draw as a crisp 1 px hairline regardless of zoom or transform")).changed() {
+            edit = Some(LineEdit { label: tr_noop!("Hairline stroke"), params: json!({"hairline": hairline}), drag: false });
+        }
+    });
     edit
 }
 

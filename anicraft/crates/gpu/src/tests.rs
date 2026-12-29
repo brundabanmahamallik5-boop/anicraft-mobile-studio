@@ -347,7 +347,7 @@ fn scenes() -> Vec<(&'static str, DisplayList, View)> {
     };
     let round = anicraft_doc::StrokeStyle::default();
     let close = anicraft_doc::StrokeStyle { dash: anicraft_doc::Dash::dashed(12.0, 5.0), ..round.clone() };
-    let miter = anicraft_doc::StrokeStyle { cap: anicraft_doc::Cap::Square, join: anicraft_doc::Join::Miter, miter_limit: 8.0, dash: None };
+    let miter = anicraft_doc::StrokeStyle { cap: anicraft_doc::Cap::Square, join: anicraft_doc::Join::Miter, miter_limit: 8.0, dash: None, ..round };
     out.push((
         "lines",
         list(vec![
@@ -410,7 +410,7 @@ fn scenes() -> Vec<(&'static str, DisplayList, View)> {
     }
     let mut zig = item(zag, Paint::Solid(red));
     zig.fill = None;
-    zig.stroke = Some(Stroke::new(Rgba::BLACK, 10.0).with_style(StrokeStyle { cap: Cap::Square, join: Join::Miter, miter_limit: 4.0, dash: None }));
+    zig.stroke = Some(Stroke::new(Rgba::BLACK, 10.0).with_style(StrokeStyle { cap: Cap::Square, join: Join::Miter, miter_limit: 4.0, dash: None, ..StrokeStyle::default() }));
     let mut dashed = item(Path::ellipse(90.0, 50.0, 55.0, 30.0), Paint::Solid(Rgba::new(1.0, 0.9, 0.2, 1.0)));
     dashed.stroke = Some(Stroke::new(Rgba::new(0.1, 0.1, 0.4, 1.0), 4.0).with_style(StrokeStyle { cap: Cap::Butt, join: Join::Bevel, dash: Dash::dashed(9.0, 5.0), ..StrokeStyle::default() }));
     let mut dots = item(Path::line(Vec2::new(10.0, 92.0), Vec2::new(150.0, 92.0)), Paint::Solid(red));

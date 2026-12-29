@@ -724,9 +724,9 @@ fn stroke_kinds_draw_as_dashes_dots_or_solid_lines_with_a_note() {
     // The largest fields stay drawable (the model clamps the lengths).
     assert!(super::shape::StrokeKind::of(&stroke_style_bytes(u16::MAX, u16::MAX)).dash().0.is_some());
     assert!(super::shape::StrokeKind::of(&stroke_style_bytes(0, 0xFFF2)).dash().0.is_some());
-    for kind in [Ragged, Stipple, Hatched] {
-        assert_eq!(kind.dash(), (None, Some("ragged, stipple and hatched strokes (drawn solid)")));
-    }
+    assert_eq!(Ragged.dash(), (Dash::ragged(4.0), None));
+    assert_eq!(Stipple.dash(), (Dash::stipple(3.0), None));
+    assert_eq!(Hatched.dash(), (Dash::hatched(4.0), None));
     assert_eq!(Unknown.dash(), (None, Some("stroke styles not decoded yet (drawn solid)")));
 }
 
@@ -765,11 +765,11 @@ fn dashed_and_dotted_strokes_import_with_their_pattern() {
     let (stroke, report) = stroke_of(patch(good.clone(), at, &style));
     assert_eq!(stroke.style.dash, Dash::dotted(5.0));
     assert!(report.skipped.is_empty(), "{:?}", report.skipped);
-    // Hatched: solid, counted as the XFL importer counts it.
+    // Hatched imports natively as Dash::hatched.
     style[..4].copy_from_slice(&[0, 0, 0x75, 0x00]);
     let (stroke, report) = stroke_of(patch(good.clone(), at, &style));
-    assert_eq!(stroke.style.dash, None);
-    assert_eq!(report.skipped.get("ragged, stipple and hatched strokes (drawn solid)"), Some(&1), "{:?}", report.skipped);
+    assert_eq!(stroke.style.dash, Dash::hatched(4.0));
+    assert!(report.skipped.is_empty(), "{:?}", report.skipped);
     // A style not decoded yet draws solid, and the import counts it.
     style[4] = 0x01;
     let (stroke, report) = stroke_of(patch(good, at, &style));
@@ -1683,13 +1683,13 @@ fn strokes_drawn_solid_in_place_of_their_style_are_reported_by_kind() {
         let (dash, left_out) = drawn(patterned);
         assert!(dash.is_some() && left_out.is_none(), "a dashed or dotted line keeps its pattern");
     }
-    // What is drawn solid in place of its style says so, by kind.
+    // Hatched imports natively as Dash::hatched; an unknown style byte still falls back to solid.
     let (dash, hatched) = drawn(style(0, 0x125));
-    assert!(dash.is_none() && hatched.is_some());
+    assert_eq!((dash, hatched), (anicraft_doc::Dash::hatched(4.0), None));
     let mut odd = style(0, 0);
     odd[8] = 1;
     let (dash, unknown) = drawn(odd);
-    assert!(dash.is_none() && unknown.is_some() && unknown != hatched, "a style byte never seen is not taken for solid");
+    assert!(dash.is_none() && unknown.is_some(), "a style byte never seen is not taken for solid");
 }
 
 #[test]

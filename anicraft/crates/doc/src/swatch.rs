@@ -23,6 +23,9 @@ pub struct Swatch {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
     pub paint: SwatchPaint,
+    /// Tagged swatch: editing its colour updates matching document paints across timelines and symbols.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub tagged: bool,
 }
 
 /// What a swatch holds.
@@ -111,14 +114,18 @@ impl SwatchPaint {
 
 impl Swatch {
     pub fn new(name: &str, paint: SwatchPaint) -> Swatch {
-        Swatch { name: clean_name(name), paint }
+        Swatch { name: clean_name(name), paint, tagged: false }
     }
     pub fn solid(c: Rgba) -> Swatch {
-        Swatch { name: String::new(), paint: SwatchPaint::Solid { color: c } }
+        Swatch { name: String::new(), paint: SwatchPaint::Solid { color: c }, tagged: false }
+    }
+    pub fn with_tagged(mut self, tagged: bool) -> Swatch {
+        self.tagged = tagged;
+        self
     }
     /// Repaired (see [`SwatchPaint::sanitized`]), its name trimmed and bounded.
     pub fn sanitized(&self) -> Option<Swatch> {
-        Some(Swatch { name: clean_name(&self.name), paint: self.paint.sanitized()? })
+        Some(Swatch { name: clean_name(&self.name), paint: self.paint.sanitized()?, tagged: self.tagged })
     }
 }
 
@@ -197,14 +204,14 @@ mod tests {
 
     #[test]
     fn swatches_are_repaired() {
-        let bad = Swatch { name: "  a\nb  ".into(), paint: SwatchPaint::Radial { stops: vec![GradientStop { offset: 2.0, color: Rgba::new(f32::NAN, 9.0, -1.0, 1.0) }, GradientStop { offset: -1.0, color: Rgba::WHITE }], spread: Spread::Pad, linear_rgb: false, focal: 5.0 } };
+        let bad = Swatch { name: "  a\nb  ".into(), paint: SwatchPaint::Radial { stops: vec![GradientStop { offset: 2.0, color: Rgba::new(f32::NAN, 9.0, -1.0, 1.0) }, GradientStop { offset: -1.0, color: Rgba::WHITE }], spread: Spread::Pad, linear_rgb: false, focal: 5.0 }, tagged: false };
         let s = bad.sanitized().unwrap();
         assert_eq!(s.name, "ab");
         let SwatchPaint::Radial { stops, focal, .. } = &s.paint else { panic!() };
         assert_eq!((stops[0].offset, stops[1].offset), (0.0, 1.0), "in order and in range");
         assert_eq!(stops[1].color, Rgba::new(0.0, 1.0, 0.0, 1.0));
         assert_eq!(*focal, MAX_FOCAL);
-        let one = Swatch { name: String::new(), paint: SwatchPaint::Linear { stops: vec![GradientStop { offset: 0.0, color: Rgba::BLACK }], spread: Spread::Pad, linear_rgb: false } };
+        let one = Swatch { name: String::new(), paint: SwatchPaint::Linear { stops: vec![GradientStop { offset: 0.0, color: Rgba::BLACK }], spread: Spread::Pad, linear_rgb: false }, tagged: false };
         assert!(one.sanitized().is_none(), "a gradient needs two stops");
         assert_eq!(clean_name(&"x".repeat(500)).chars().count(), MAX_SWATCH_NAME);
     }

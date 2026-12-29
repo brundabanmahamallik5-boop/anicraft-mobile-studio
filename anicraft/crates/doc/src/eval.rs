@@ -452,22 +452,34 @@ pub struct Progress {
     pub filters: f32,
     /// The scale axes move geometrically (the tween's Keep area, ADR 0115).
     pub keep_area: bool,
+    pub rotate: crate::TweenRotate,
+    pub rotate_times: u32,
 }
 
 impl Progress {
     /// Everything at `t`.
     pub fn uniform(t: f32) -> Progress {
-        Progress { main: t, position: t, rotation: t, scale: t, color: t, filters: t, keep_area: false }
+        Progress { main: t, position: t, rotation: t, scale: t, color: t, filters: t, keep_area: false, rotate: crate::TweenRotate::Auto, rotate_times: 0 }
     }
 
     /// `tween` at linear progress `t`.
     pub fn of(tween: &crate::Tween, t: f32) -> Progress {
         let main = tween.easing.apply(t);
         if tween.groups.is_empty() {
-            return Progress { keep_area: tween.keep_area, ..Progress::uniform(main) };
+            return Progress { keep_area: tween.keep_area, rotate: tween.rotate, rotate_times: tween.rotate_times, ..Progress::uniform(main) };
         }
         let g = |g: crate::EaseGroup| if tween.has_own(g) { tween.ease(g).apply(t) } else { main };
-        Progress { main, position: g(crate::EaseGroup::Position), rotation: g(crate::EaseGroup::Rotation), scale: g(crate::EaseGroup::Scale), color: g(crate::EaseGroup::Color), filters: g(crate::EaseGroup::Filters), keep_area: tween.keep_area }
+        Progress {
+            main,
+            position: g(crate::EaseGroup::Position),
+            rotation: g(crate::EaseGroup::Rotation),
+            scale: g(crate::EaseGroup::Scale),
+            color: g(crate::EaseGroup::Color),
+            filters: g(crate::EaseGroup::Filters),
+            keep_area: tween.keep_area,
+            rotate: tween.rotate,
+            rotate_times: tween.rotate_times,
+        }
     }
 }
 
@@ -803,8 +815,8 @@ fn interpolate(a: &Element, b: &Element, pr: Progress, morph: Option<crate::Shap
     };
     let (da, db) = (a.transform.decompose(), b.transform.decompose());
     let mut d = da.lerp(&db, pr.position);
-    if pr.rotation != pr.position || pr.scale != pr.position {
-        let (r, s) = (da.lerp(&db, pr.rotation), da.lerp(&db, pr.scale));
+    if pr.rotation != pr.position || pr.scale != pr.position || !crate::TweenRotate::is_auto(&pr.rotate) || pr.rotate_times > 0 {
+        let (r, s) = (da.lerp_with_spin(&db, pr.rotation, pr.rotate.dir_opt(), pr.rotate_times), da.lerp(&db, pr.scale));
         (d.rotation, d.skew, d.sx, d.sy) = (r.rotation, r.skew, s.sx, s.sy);
     }
     // Keep area (ADR 0115): each scale axis goes geometrically from its key to the next, so

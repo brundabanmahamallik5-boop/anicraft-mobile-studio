@@ -265,7 +265,9 @@ impl StrokeKind {
             StrokeKind::Solid => (None, None),
             StrokeKind::Dashed { dash, gap } => (Dash::dashed(dash, gap), None),
             StrokeKind::Dotted { spacing } => (Dash::dotted(spacing), None),
-            StrokeKind::Ragged | StrokeKind::Stipple | StrokeKind::Hatched => (None, Some("ragged, stipple and hatched strokes (drawn solid)")),
+            StrokeKind::Ragged => (Dash::ragged(4.0), None),
+            StrokeKind::Stipple => (Dash::stipple(3.0), None),
+            StrokeKind::Hatched => (Dash::hatched(4.0), None),
             StrokeKind::Unknown => (None, Some("stroke styles not decoded yet (drawn solid)")),
         }
     }
@@ -301,7 +303,7 @@ fn stroke(r: &mut Reader, approximations: &mut Vec<&'static str>) -> Result<(Str
             color = gradient.primary_color();
         }
     }
-    Ok((Stroke::new(color, width).with_style(StrokeStyle { cap, join, miter_limit, dash }), kind))
+    Ok((Stroke::new(color, width).with_style(StrokeStyle { cap, join, miter_limit, dash, ..StrokeStyle::default() }), kind))
 }
 
 /// Decodes the shape body whose matrix ends at `at` (the offset of its `05` byte).

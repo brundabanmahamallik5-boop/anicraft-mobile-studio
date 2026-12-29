@@ -58,7 +58,7 @@ fn shapes_styles_and_inheritance() {
     assert_eq!(r.name, "box");
     assert_eq!(solid(r), Rgba::hex(0xff0000));
     // SVG's initial stroke style: butt caps, miter joins, a miter limit of 4.
-    let svg_style = StrokeStyle { cap: Cap::Butt, join: Join::Miter, miter_limit: 4.0, dash: None };
+    let svg_style = StrokeStyle { cap: Cap::Butt, join: Join::Miter, miter_limit: 4.0, dash: None, ..StrokeStyle::default() };
     assert_eq!(r.shape.stroke, Some(Stroke::new(Rgba::hex(0x0000ff), 4.0).with_style(svg_style)));
     assert_eq!(r.alpha, 0.5, "group opacity reaches every child");
     assert_eq!(r.shape.path.bounds(), Rect::new(10.0, 10.0, 60.0, 40.0));
@@ -182,7 +182,8 @@ fn stroke_caps_joins_and_dashes() {
             cap: Cap::Round,
             join: Join::Bevel,
             miter_limit: 4.0,
-            dash: Some(Dash::Dashed { lengths: vec![6.0, 3.0].into(), offset: 2.0 })
+            dash: Some(Dash::Dashed { lengths: vec![6.0, 3.0].into(), offset: 2.0 }),
+            ..StrokeStyle::default()
         }
     );
     // style= wins; an odd list repeats; units convert; the offset is inherited.
@@ -196,7 +197,7 @@ fn stroke_caps_joins_and_dashes() {
     let junk = st("junk");
     assert_eq!((junk.dash, junk.miter_limit, junk.cap), (None, 4.0, Cap::Round));
     assert_eq!(st("no-gaps").dash, None);
-    assert_eq!(st("plain"), StrokeStyle { cap: Cap::Butt, join: Join::Miter, miter_limit: 4.0, dash: None });
+    assert_eq!(st("plain"), StrokeStyle { cap: Cap::Butt, join: Join::Miter, miter_limit: 4.0, dash: None, ..StrokeStyle::default() });
     assert!(i.report.skipped.is_empty(), "{:?}", i.report);
 }
 

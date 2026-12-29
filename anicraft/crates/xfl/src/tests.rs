@@ -898,11 +898,11 @@ fn stroke_caps_joints_dashes_and_dots_come_across() {
     };
     let (st, report) = read(r##"<SolidStroke weight="4" caps="none" joints="miter" miterLimit="7"><fill><SolidColor color="#112233"/></fill></SolidStroke>"##);
     assert_eq!((st.width, st.color), (4.0, Rgba::hex(0x112233)));
-    assert_eq!(st.style, StrokeStyle { cap: Cap::Butt, join: Join::Miter, miter_limit: 7.0, dash: None });
+    assert_eq!(st.style, StrokeStyle { cap: Cap::Butt, join: Join::Miter, miter_limit: 7.0, dash: None, ..StrokeStyle::default() });
     assert!(report.skipped.is_empty());
     // Round caps and joints and a miter limit of 3 are the format's defaults.
     assert_eq!(read(r#"<SolidStroke weight="1"/>"#).0.style, StrokeStyle::default());
-    assert_eq!(read(r#"<SolidStroke caps="square" joints="bevel" miterLimit="1e9"/>"#).0.style, StrokeStyle { cap: Cap::Square, join: Join::Bevel, miter_limit: 100.0, dash: None });
+    assert_eq!(read(r#"<SolidStroke caps="square" joints="bevel" miterLimit="1e9"/>"#).0.style, StrokeStyle { cap: Cap::Square, join: Join::Bevel, miter_limit: 100.0, dash: None, ..StrokeStyle::default() });
     let (dashed, _) = read(r#"<DashedStroke weight="2" dash1="8" dash2="2.5" caps="square"/>"#);
     assert_eq!(dashed.style, StrokeStyle { cap: Cap::Square, dash: Dash::dashed(8.0, 2.5), ..StrokeStyle::default() });
     // Animate's defaults are a 6 px dash and a 6 px gap, each written only when it differs.
@@ -912,10 +912,10 @@ fn stroke_caps_joints_dashes_and_dots_come_across() {
     // No gap draws solid.
     assert_eq!(read(r#"<DashedStroke dash1="8" dash2="0"/>"#).0.style.dash, None);
     assert_eq!(read(r#"<DottedStroke weight="3" dotSpace="5"/>"#).0.style.dash, Dash::dotted(5.0));
-    for kind in ["RaggedStroke", "StippleStroke", "HatchedStroke"] {
+    for (kind, want) in [("RaggedStroke", Dash::ragged(4.0)), ("StippleStroke", Dash::stipple(3.0)), ("HatchedStroke", Dash::hatched(4.0))] {
         let (st, report) = read(&format!("<{kind} weight=\"2\"/>"));
-        assert_eq!(st.style.dash, None);
-        assert_eq!(report.skipped.get("ragged, stipple and hatched strokes (drawn solid)"), Some(&1));
+        assert_eq!(st.style.dash, want);
+        assert!(report.skipped.is_empty(), "{:?}", report.skipped);
     }
 }
 

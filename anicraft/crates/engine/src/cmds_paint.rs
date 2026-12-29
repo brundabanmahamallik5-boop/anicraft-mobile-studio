@@ -783,7 +783,7 @@ fn dash_clamps(stroke: &Stroke, m: &Affine) -> bool {
     let longest = MAX_DASH_LENGTH * k;
     match stroke.style.dash.as_ref() {
         Some(Dash::Dashed { lengths, .. }) => lengths.iter().any(|&x| x > longest),
-        Some(Dash::Dotted { spacing }) => *spacing > longest,
+        Some(Dash::Dotted { spacing } | Dash::Ragged { spacing } | Dash::Stipple { spacing } | Dash::Hatched { spacing }) => *spacing > longest,
         None => false,
     }
 }

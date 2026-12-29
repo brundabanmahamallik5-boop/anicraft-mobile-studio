@@ -1124,6 +1124,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         app.drag = Drag::None;
         app.move_ghost = None;
         app.snap_ring = None;
+        app.snap_align.clear();
     }
 
     // Attach to Path (ADR 0070) waits for a click on a shape; Escape gives up.
@@ -2167,6 +2168,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         painter.circle_stroke(c, SNAP_RING + 1.0, Stroke::new(3.0, Color32::WHITE));
         painter.circle_stroke(c, SNAP_RING, Stroke::new(2.0, T.selection));
     }
+    if matches!(app.drag, Drag::SnapMove { .. }) && !app.snap_align.is_empty() {
+        let line = Stroke::new(1.5, T.accent);
+        for &(is_x, pos, from, to) in &app.snap_align {
+            let (a, b) = if is_x { (to_screen(Vec2::new(pos, from)), to_screen(Vec2::new(pos, to))) } else { (to_screen(Vec2::new(from, pos)), to_screen(Vec2::new(to, pos))) };
+            painter.extend(egui::Shape::dashed_line(&[a, b], line, 5.0, 3.0));
+        }
+    }
     // What a drag from here does to raw shapes: Animate's corner and curve marks by the pointer.
     if app.tool == Tool::Select
         && app.drag == Drag::None
@@ -2300,6 +2308,18 @@ fn snap_move(app: &mut App, c: Pos2, zoom: f32, shift: bool) {
         let f = |k: &str| v.get(k).and_then(serde_json::Value::as_f64).unwrap_or(0.0) as f32;
         app.drag = Drag::SnapMove { start, applied: applied + vec2(f("dx"), f("dy")) };
         app.snap_ring = ring_at(&v);
+        app.snap_align.clear();
+        if let Some(arr) = v.get("align").and_then(serde_json::Value::as_array) {
+            for g in arr {
+                let axis_x = g.get("axis").and_then(serde_json::Value::as_str) == Some("x");
+                let pos = g.get("pos").and_then(serde_json::Value::as_f64).map(|x| x as f32);
+                let from = g.get("from").and_then(serde_json::Value::as_f64).map(|x| x as f32);
+                let to = g.get("to").and_then(serde_json::Value::as_f64).map(|x| x as f32);
+                if let (Some(pos), Some(from), Some(to)) = (pos, from, to) {
+                    app.snap_align.push((axis_x, pos, from, to));
+                }
+            }
+        }
         // Subselection's shown points go with the drawing.
         crate::pathtools::raw_follow(app, Vec2::new(f("dx"), f("dy")), true);
     }

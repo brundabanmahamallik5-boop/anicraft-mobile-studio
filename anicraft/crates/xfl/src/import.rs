@@ -459,17 +459,16 @@ pub(crate) fn stroke(def: &X, bitmaps: &HashMap<String, BitmapId>, report: &mut 
     let dash = match native.kind() {
         NativeStroke::Dashed => Dash::dashed(native.dash1().unwrap_or(6.0), native.dash2().unwrap_or(6.0)),
         NativeStroke::Dotted => Dash::dotted(native.dot_space().unwrap_or(3.0)),
+        NativeStroke::Ragged => Dash::ragged(4.0),
+        NativeStroke::Stipple => Dash::stipple(3.0),
+        NativeStroke::Hatched => Dash::hatched(4.0),
         NativeStroke::Solid => None,
         NativeStroke::Other => {
             report.skip("strokes of a kind AniCraft doesn't know (drawn solid)");
             None
         }
-        _ => {
-            report.skip("ragged, stipple and hatched strokes (drawn solid)");
-            None
-        }
     };
-    let style = StrokeStyle { cap, join, miter_limit, dash };
+    let style = StrokeStyle { cap, join, miter_limit, dash, ..StrokeStyle::default() };
     let width = native.weight().unwrap_or(1.0).clamp(0.05, 1000.0);
     let fill = native.fill();
     let c = fill.map_or(Rgba::BLACK, |f| {
@@ -883,11 +882,15 @@ impl<'a> Builder<'a> {
                             if schema_frame.tween_type == craft_xfl::document::TweenType::Shape { TweenKind::Shape } else { TweenKind::Classic };
                         let native_tween = craft_xfl::tween::FrameTween::new(f);
                         let orient = native_tween.orient_to_path().unwrap_or(false);
-                        if kind == TweenKind::Classic
-                            && native_tween.rotate().is_some_and(|r| matches!(r.trim(), "clockwise" | "counter-clockwise"))
-                        {
-                            self.report.skip("tween spins (turned the shortest way)");
-                        }
+                        let rotate = native_tween
+                            .rotate()
+                            .and_then(anicraft_doc::TweenRotate::from_key)
+                            .unwrap_or_default();
+                        let rotate_times = f
+                            .attr("rotateTimes")
+                            .and_then(|s| s.trim().parse::<u32>().ok())
+                            .unwrap_or(0)
+                            .min(99);
                         let snap = f.attr("snap").is_some_and(|v| v == "true");
                         let sync = f.attr("xfl:sync").or_else(|| f.attr("sync")).is_some_and(|v| v == "true");
                         let blend = match f.attr("blendMode") {
@@ -895,7 +898,7 @@ impl<'a> Builder<'a> {
                             _ => anicraft_doc::ShapeBlend::Distributive,
                         };
                         let (easing, groups) = self.easing(f);
-                        k.tween = Some(Tween { easing, kind, orient, snap, sync, blend, groups, keep_area: false });
+                        k.tween = Some(Tween { easing, kind, orient, snap, sync, rotate, rotate_times, blend, groups, keep_area: false });
                     }
                     craft_xfl::document::TweenType::MotionObject => self.report.skip("motion tweens (kept as keyframes)"),
                     craft_xfl::document::TweenType::Other => {}

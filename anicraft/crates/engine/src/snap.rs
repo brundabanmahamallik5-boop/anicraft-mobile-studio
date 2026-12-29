@@ -84,6 +84,8 @@ pub struct ViewAids {
     pub snap_grid: bool,
     pub snap_guides: bool,
     pub snap_pixels: bool,
+    /// Smart alignment guides and snapping to sibling objects and stage bounds while moving (P-030).
+    pub snap_align: bool,
     pub grid_accuracy: Accuracy,
     pub guide_accuracy: Accuracy,
     /// The marquee takes the objects it only touches (the default); off, only the objects
@@ -93,8 +95,8 @@ pub struct ViewAids {
 
 impl Default for ViewAids {
     fn default() -> Self {
-        // As in Animate: guides show and snap; the rulers, grid and pixel snapping are off.
-        ViewAids { rulers: false, hide_edges: false, show_grid: false, show_guides: true, lock_guides: false, snap_grid: false, snap_guides: true, snap_pixels: false, grid_accuracy: Accuracy::Normal, guide_accuracy: Accuracy::Normal, select_touching: true }
+        // As in Animate: guides & Snap Align show and snap; the rulers, grid and pixel snapping are off.
+        ViewAids { rulers: false, hide_edges: false, show_grid: false, show_guides: true, lock_guides: false, snap_grid: false, snap_guides: true, snap_pixels: false, snap_align: true, grid_accuracy: Accuracy::Normal, guide_accuracy: Accuracy::Normal, select_touching: true }
     }
 }
 

@@ -533,6 +533,7 @@ fn checked(app: &App, id: &str) -> Option<bool> {
         "view.guides_lock" => Some(app.s.aids.lock_guides),
         "view.guides_snap" => Some(app.s.aids.snap_guides),
         "view.snap_pixels" => Some(app.s.aids.snap_pixels),
+        "view.snap_align" => Some(app.s.aids.snap_align),
         _ => None,
     }
 }

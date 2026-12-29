@@ -2,7 +2,7 @@
 
 use crate::params::*;
 use crate::{CommandSpec, EngineError, MAX_FRAME, Result, Session};
-use anicraft_doc::{ElementId, Keyframe, Layer, LayerId, LayerKind, ShapeBlend, Tween, TweenKind, evaluate_layer_elements};
+use anicraft_doc::{ElementId, Keyframe, Layer, LayerId, LayerKind, ShapeBlend, Tween, TweenKind, TweenRotate, evaluate_layer_elements};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -28,7 +28,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Tween Options",
             "",
             None,
-            "{snap?: bool (classic tween: snap keyframes onto attached motion guide), sync?: bool (classic tween: synchronize nested graphic symbol frames across keyframes), blend?: distributive|angular (shape tween blend mode), layer?, frame?} → {snap, sync, blend}",
+            "{snap?: bool (classic tween), sync?: bool (classic tween), rotate?: auto|none|cw|ccw (classic tween spin direction), rotate_times?: 0..=99 (extra full rotations for cw/ccw), blend?: distributive|angular (shape tween blend mode), layer?, frame?} → {snap, sync, rotate, rotate_times, blend}",
             true,
             set_tween_options,
         ),
@@ -163,16 +163,24 @@ fn set_orient(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({"orient": orient}))
 }
 
-/// Snap, Sync (Classic tween) and Blend (Shape tween) options (P-041).
+/// Snap, Sync, Rotate (Classic tween) and Blend (Shape tween) options (P-041).
 fn set_tween_options(s: &mut Session, p: &Value) -> Result<Value> {
     let snap = opt_bool(p, "snap")?;
     let sync = opt_bool(p, "sync")?;
+    let rotate = match opt_str(p, "rotate")? {
+        None => None,
+        Some(k) => Some(TweenRotate::from_key(k).ok_or_else(|| EngineError::Param(format!("param 'rotate' must be auto, none, cw or ccw, not '{k}'")))?),
+    };
+    let rotate_times = opt_u32(p, "rotate_times")?;
+    if rotate_times.is_some_and(|n| n > 99) {
+        return Err(EngineError::Param("param 'rotate_times' must be between 0 and 99".into()));
+    }
     let blend = match opt_str(p, "blend")? {
         None => None,
         Some(k) => Some(ShapeBlend::from_key(k).ok_or_else(|| EngineError::Param(format!("param 'blend' must be distributive or angular, not '{k}'")))?),
     };
-    if snap.is_none() && sync.is_none() && blend.is_none() {
-        return Err(EngineError::Param("pass at least one of 'snap', 'sync' or 'blend'".into()));
+    if snap.is_none() && sync.is_none() && rotate.is_none() && rotate_times.is_none() && blend.is_none() {
+        return Err(EngineError::Param("pass at least one of 'snap', 'sync', 'rotate', 'rotate_times' or 'blend'".into()));
     }
     let (layer_opt, frame) = target(s, p)?;
     let layer_id = layer_opt.unwrap_or(s.layer);
@@ -183,8 +191,8 @@ fn set_tween_options(s: &mut Session, p: &Value) -> Result<Value> {
         let t = kf.tween.as_ref().ok_or_else(|| EngineError::State("this span has no tween; create one first".into()))?;
         (kf.start, kf.duration, t.kind, layer.parent)
     };
-    if kind_after == TweenKind::Shape && (snap.is_some() || sync.is_some()) {
-        return Err(EngineError::State("'snap' and 'sync' only apply to classic tweens".into()));
+    if kind_after == TweenKind::Shape && (snap.is_some() || sync.is_some() || rotate.is_some() || rotate_times.is_some()) {
+        return Err(EngineError::State("'snap', 'sync', 'rotate' and 'rotate_times' only apply to classic tweens".into()));
     }
     if kind_after == TweenKind::Classic && blend.is_some() {
         return Err(EngineError::State("'blend' only applies to shape tweens".into()));
@@ -211,6 +219,15 @@ fn set_tween_options(s: &mut Session, p: &Value) -> Result<Value> {
         }
         if let Some(v) = sync {
             t.sync = v;
+        }
+        if let Some(r) = rotate {
+            t.rotate = r;
+            if matches!(r, TweenRotate::Auto | TweenRotate::None) && rotate_times.is_none() {
+                t.rotate_times = 0;
+            }
+        }
+        if let Some(n) = rotate_times {
+            t.rotate_times = n;
         }
         if let Some(b) = blend {
             t.blend = b;
@@ -256,7 +273,7 @@ fn set_tween_options(s: &mut Session, p: &Value) -> Result<Value> {
         *first = Arc::new(el);
     }
     let t = layer.keyframes.get(idx).and_then(|k| k.tween.as_ref()).ok_or_else(|| EngineError::State("no tween".into()))?;
-    Ok(json!({"snap": t.snap, "sync": t.sync, "blend": t.blend.key()}))
+    Ok(json!({"snap": t.snap, "sync": t.sync, "rotate": t.rotate.key(), "rotate_times": t.rotate_times, "blend": t.blend.key()}))
 }
 
 /// Keep area (ADR 0115): the span's tween, of any kind, scales geometrically.
@@ -899,13 +916,15 @@ fn apply_tween(k: &mut Keyframe, kind: TweenKind, given: Option<&anicraft_doc::E
     let orient = k.tween.as_ref().is_some_and(|t| t.orient);
     let snap = k.tween.as_ref().is_some_and(|t| t.snap);
     let sync = k.tween.as_ref().is_some_and(|t| t.sync);
+    let rotate = k.tween.as_ref().map(|t| t.rotate).unwrap_or_default();
+    let rotate_times = k.tween.as_ref().map(|t| t.rotate_times).unwrap_or(0);
     let blend = k.tween.as_ref().map(|t| t.blend).unwrap_or_default();
     let keep_area = k.tween.as_ref().is_some_and(|t| t.keep_area);
     let groups = if kind == TweenKind::Classic { k.tween.as_ref().map(|t| t.groups.clone()).unwrap_or_default() } else { Vec::new() };
     // It replaces a motion tween, keeping the object as it is on the first frame.
     crate::cmds_motion::bake_first_frame(k);
     let label = easing.label();
-    k.tween = Some(Tween { easing, kind, orient, snap, sync, blend, groups, keep_area });
+    k.tween = Some(Tween { easing, kind, orient, snap, sync, rotate, rotate_times, blend, groups, keep_area });
     // Shape hints only mean something to a shape tween.
     if kind != TweenKind::Shape {
         k.hints.clear();
@@ -1895,5 +1914,18 @@ mod layer_clipboard_tests {
         assert!(s2.execute("timeline.set_tween_options", &json!({"snap": true})).is_err());
         let (_, mid) = anicraft_doc::evaluate_layer_elements(s2.active_layer().unwrap(), 2).expect("midframe");
         assert!(!mid.is_empty());
+
+        // Classic tween spin direction (CW + 1 extra turn) & None hold.
+        s.execute("timeline.goto", &json!({"frame": 0})).unwrap();
+        let rot = s.execute("timeline.set_tween_options", &json!({"rotate": "cw", "rotate_times": 1})).unwrap();
+        assert_eq!(rot["rotate"], "cw");
+        assert_eq!(rot["rotate_times"], 1);
+        let (_, half) = anicraft_doc::evaluate_layer_elements(s.active_layer().unwrap(), 5).expect("half frame");
+        let mid_deg = half[0].transform.decompose().rotation.to_degrees().abs();
+        assert!((mid_deg - 180.0).abs() < 2.0, "1 full CW turn over 10 frames should be ~180° at frame 5, got {mid_deg}");
+
+        let lock = s.execute("timeline.set_tween_options", &json!({"rotate": "none"})).unwrap();
+        assert_eq!(lock["rotate"], "none");
+        assert_eq!(lock["rotate_times"], 0);
     }
 }

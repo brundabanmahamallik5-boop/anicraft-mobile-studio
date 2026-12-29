@@ -181,10 +181,26 @@ fn draw(item: &DisplayItem, d: &str, clip: &str, body: &mut String, defs: &mut S
         let _ = write!(body, "<path d=\"{d}\"{paint}{}{clip}/>", rule_attr("fill-rule", item.fill_rule));
     }
     if let Some(st) = &item.stroke {
-        let width = st.width * item.transform.mean_scale();
-        if width.is_finite() && width > 0.0 {
-            let c = item.color.apply(st.color);
-            let _ = write!(body, "<path d=\"{d}\" fill=\"none\"{} stroke-width=\"{}\"{}{clip}/>", color_attrs("stroke", c), num(width), style_attrs(st, item.transform.mean_scale()));
+        let c = item.color.apply(st.color);
+        if st.style.hairline {
+            let _ = write!(body, "<path d=\"{d}\" fill=\"none\"{} stroke-width=\"1\" vector-effect=\"non-scaling-stroke\"{clip}/>", color_attrs("stroke", c));
+        } else if st.style.dash.as_ref().is_some_and(anicraft_doc::Dash::is_artistic) {
+            let out_d = crate::stroke::stroke_outline(&item.path, &item.transform, st, crate::TOLERANCE).to_svg();
+            if !out_d.is_empty() {
+                let _ = write!(body, "<path d=\"{out_d}\"{} fill-rule=\"nonzero\"{clip}/>", color_attrs("fill", c));
+            }
+        } else {
+            let scale = match st.style.scale {
+                anicraft_doc::StrokeScale::Normal => item.transform.mean_scale(),
+                anicraft_doc::StrokeScale::Horizontal => item.transform.m[0].hypot(item.transform.m[1]),
+                anicraft_doc::StrokeScale::Vertical => item.transform.m[2].hypot(item.transform.m[3]),
+                anicraft_doc::StrokeScale::None => 1.0,
+            };
+            let width = st.width * scale;
+            if width.is_finite() && width > 0.0 {
+                let extra = if st.style.scale == anicraft_doc::StrokeScale::None { " vector-effect=\"non-scaling-stroke\"" } else { "" };
+                let _ = write!(body, "<path d=\"{d}\" fill=\"none\"{} stroke-width=\"{}\"{}{}{clip}/>", color_attrs("stroke", c), num(width), style_attrs(st, scale), extra);
+            }
         }
     }
 }
@@ -653,7 +669,7 @@ mod tests {
         assert!(svg.contains("stroke-width=\"6\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/>"), "{svg}");
         assert!(!svg.contains("dasharray") && !svg.contains("miterlimit"));
         // Dashes, offset and the miter limit; lengths scale with the shape, like the width.
-        let dashed = StrokeStyle { cap: Cap::Butt, join: Join::Miter, miter_limit: 6.0, dash: Some(Dash::Dashed { lengths: vec![4.0, 1.5].into(), offset: 1.0 }) };
+        let dashed = StrokeStyle { cap: Cap::Butt, join: Join::Miter, miter_limit: 6.0, dash: Some(Dash::Dashed { lengths: vec![4.0, 1.5].into(), offset: 1.0 }), ..StrokeStyle::default() };
         let svg = svg_of(Stroke::new(Rgba::BLACK, 3.0).with_style(dashed));
         assert!(svg.contains("stroke-linejoin=\"miter\" stroke-linecap=\"butt\" stroke-miterlimit=\"6\" stroke-dasharray=\"8 3\" stroke-dashoffset=\"2\"/>"), "{svg}");
         // Dots: zero-length round dashes one width plus the spacing apart.

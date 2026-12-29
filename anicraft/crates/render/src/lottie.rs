@@ -1856,6 +1856,7 @@ mod tests {
             join: Join::Miter,
             miter_limit: 6.0,
             dash: Some(Dash::Dashed { lengths: vec![4.0, 1.5].into(), offset: 1.0 }),
+            ..StrokeStyle::default()
         };
         let st = export(Stroke::new(Rgba::BLACK, 3.0).with_style(style));
         assert_eq!((st["lc"].clone(), st["lj"].clone(), st["ml"].clone(), st["w"]["k"].clone()), (json!(1), json!(1), json!(6), json!(6)));

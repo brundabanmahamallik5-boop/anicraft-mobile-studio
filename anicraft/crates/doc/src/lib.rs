@@ -51,7 +51,7 @@ pub use library::{FolderId, LibraryEntry, LibraryFolder, LibraryItem, LibraryTre
 pub use motion::{KeyRef, MotionTween, OnPath, PROPERTIES, Pin, PinError, Property, PropertyKey, Props, Track, filter_properties, motion_path, own_value};
 pub use sound::{EnvelopePoint, FrameSound, Sound, SoundEffect, SoundFormat, SoundId, SoundSync};
 pub use width::{MAX_WIDTH_FACTOR, MAX_WIDTH_POINTS, ProfilePreset, WidthPoint, WidthProfile};
-pub use stroke_style::{Cap, Dash, DashKind, Join, StrokeStyle};
+pub use stroke_style::{Cap, Dash, DashKind, Join, StrokeScale, StrokeStyle};
 pub use camera::{Camera, DepthKey};
 pub use data::{Binding, BoundProperty, DataColumn, DataId, DataSet, DataTable, Interp};
 pub use swatch::{MAX_SWATCHES, Swatch, SwatchPaint};
@@ -1266,6 +1266,57 @@ fn is_distributive(b: &ShapeBlend) -> bool {
     *b == ShapeBlend::Distributive
 }
 
+/// How a classic tween turns between keyframes (`P-041`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TweenRotate {
+    #[default]
+    Auto,
+    None,
+    Cw,
+    Ccw,
+}
+
+impl TweenRotate {
+    pub const ALL: [TweenRotate; 4] = [TweenRotate::Auto, TweenRotate::None, TweenRotate::Cw, TweenRotate::Ccw];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            TweenRotate::Auto => "auto",
+            TweenRotate::None => "none",
+            TweenRotate::Cw => "cw",
+            TweenRotate::Ccw => "ccw",
+        }
+    }
+
+    pub fn from_key(k: &str) -> Option<TweenRotate> {
+        match k.trim().to_ascii_lowercase().as_str() {
+            "auto" => Some(TweenRotate::Auto),
+            "none" => Some(TweenRotate::None),
+            "cw" | "clockwise" => Some(TweenRotate::Cw),
+            "ccw" | "counter-clockwise" | "counterclockwise" => Some(TweenRotate::Ccw),
+            _ => None,
+        }
+    }
+
+    pub fn is_auto(r: &TweenRotate) -> bool {
+        *r == TweenRotate::Auto
+    }
+
+    pub fn dir_opt(self) -> Option<i8> {
+        match self {
+            TweenRotate::Auto => None,
+            TweenRotate::None => Some(0),
+            TweenRotate::Cw => Some(1),
+            TweenRotate::Ccw => Some(-1),
+        }
+    }
+}
+
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
+}
+
 /// A tween from a keyframe to the next one.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Tween {
@@ -1283,6 +1334,12 @@ pub struct Tween {
     /// Classic tween: keep nested Graphic symbol frames synchronized across keyframes.
     #[serde(default, skip_serializing_if = "is_false")]
     pub sync: bool,
+    /// Classic tween rotation mode (`Auto`, `None`, `CW`, `CCW`).
+    #[serde(default, skip_serializing_if = "TweenRotate::is_auto")]
+    pub rotate: TweenRotate,
+    /// Extra full 360° rotations when `rotate` is `Cw` or `Ccw`.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub rotate_times: u32,
     /// Shape tween: Distributive (default smooth curves) or Angular (corner-preserving).
     #[serde(default, skip_serializing_if = "is_distributive")]
     pub blend: ShapeBlend,

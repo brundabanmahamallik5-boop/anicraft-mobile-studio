@@ -80,7 +80,7 @@ const REPORTS: &[(&str, &[(&str, usize)])] = &[
     ),
     ("text", &[("text fields (no fonts on this computer)", 4)]),
     ("textfields", &[("text fields (no fonts on this computer)", 4)]),
-    ("tweens", &[("motion tweens (kept as keyframes)", 1), ("tween spins (turned the shortest way)", 1)]),
+    ("tweens", &[("motion tweens (kept as keyframes)", 1)]),
     // ADR 0133: nothing of an outline is dropped without a line here.
     (
         "unknowns",
@@ -208,8 +208,8 @@ fn shapes_rebuild_every_fill_and_stroke() {
         ElementKind::Shape(s) => s.stroke.as_ref().map(|st| st.style.clone()).unwrap(),
         _ => panic!(),
     };
-    assert_eq!(style(0), StrokeStyle { cap: Cap::Butt, join: Join::Miter, miter_limit: 4.0, dash: None });
-    assert_eq!(style(1), StrokeStyle { cap: Cap::Square, join: Join::Bevel, miter_limit: 3.0, dash: None });
+    assert_eq!(style(0), StrokeStyle { cap: Cap::Butt, join: Join::Miter, miter_limit: 4.0, dash: None, ..StrokeStyle::default() });
+    assert_eq!(style(1), StrokeStyle { cap: Cap::Square, join: Join::Bevel, miter_limit: 3.0, dash: None, ..StrokeStyle::default() });
     assert_eq!(style(2), StrokeStyle::default());
     assert_eq!(style(4), StrokeStyle { cap: Cap::Butt, dash: Dash::dashed(10.0, 5.0), ..StrokeStyle::default() });
     assert_eq!(style(5), StrokeStyle { dash: Dash::dotted(4.0), ..StrokeStyle::default() });

@@ -44,6 +44,7 @@ pub fn specs() -> Vec<CommandSpec> {
         c("view.guide_delete", "Delete Guide", "", None, "{index} removes this scene's guide `index`; refused while guides are locked", true, guide_delete),
         c("view.guides_clear", "Clear Guides", "View/Guides", None, "{} removes every guide from this scene (undoable)", true, guides_clear),
         c("view.snap_pixels", "Snap to Pixels", "View/Snapping", None, "{on?: bool} (default: toggle) points being drawn, dragged or moved go to whole stage pixels where nothing else snaps them", false, |s, p| toggle(s, p, |a| &mut a.snap_pixels)),
+        c("view.snap_align", "Snap Align", "View/Snapping", None, "{on?: bool} (default: toggle) smart alignment guides snap edges and centres to sibling objects and stage bounds while moving", false, |s, p| toggle(s, p, |a| &mut a.snap_align)),
         c(
             "view.select_touching",
             "Marquee Takes Touched Objects",
@@ -73,6 +74,7 @@ pub(crate) fn aids_json(s: &Session) -> Value {
         "grid": {"show": a.show_grid, "snap": a.snap_grid, "accuracy": a.grid_accuracy.key(), "spacing_x": g.spacing_x, "spacing_y": g.spacing_y, "color": color_hex(g.color), "over_objects": g.over_objects},
         "guides": {"show": a.show_guides, "lock": a.lock_guides, "snap": a.snap_guides, "accuracy": a.guide_accuracy.key(), "color": color_hex(s.doc.aids.guide_color), "list": guides_json(s)},
         "snap_pixels": a.snap_pixels,
+        "snap_align": a.snap_align,
         "snap_objects": s.style.snap_objects,
         "select_touching": a.select_touching,
     })
