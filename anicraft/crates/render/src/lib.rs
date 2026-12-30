@@ -1223,8 +1223,12 @@ fn prepare(item: &DisplayItem, view: &Affine, surface: IRect, soft: bool, cut: b
     }
     // The stroke is outlined from the flattened lines first, so the fill can then take them
     // without a copy; it is still drawn after the fill.
+    let (st_px, st_sm) = match &item.stroke_image {
+        Some((px, sm)) => (Some(px), *sm),
+        None => (None, true),
+    };
     let hairline_stroke = item.stroke.as_ref().filter(|st| st.style.hairline).and_then(|st| {
-        let shader = Shader::new(&Paint::Solid(st.color), &m, &item.color, None);
+        let shader = Shader::new(&st.paint(), &m, &item.color, st_px).smoothed(st_sm);
         if shader.is_solid().is_some_and(|c| c[3] <= 0.0) {
             return None;
         }
@@ -1253,7 +1257,7 @@ fn prepare(item: &DisplayItem, view: &Affine, surface: IRect, soft: bool, cut: b
         };
         let (polys, alpha) = stroke::stroke_geometry_scaled(&lines, st, &m, scale, true)?;
         let fx = ColorTransform::alpha(alpha).concat(&item.color);
-        Some((polys, Shader::new(&Paint::Solid(st.color), &m, &fx, None)))
+        Some((polys, Shader::new(&st.paint(), &m, &fx, st_px).smoothed(st_sm)))
     });
     if let Some(fill) = &item.fill {
         let polys: Vec<Vec<Vec2>> = lines.into_iter().map(|l| l.points).collect();
@@ -1380,6 +1384,7 @@ mod tests {
             group: None,
             image: None,
             smooth: true,
+            stroke_image: None,
             warp: None,
         }
     }
@@ -1911,6 +1916,45 @@ mod tests {
         assert!((p[0] - 0.5).abs() < 1e-3 && p[1].abs() < 1e-3 && p[2].abs() < 1e-3, "red × lavender: {p:?}");
         let q = pm.pixel(15, 5).unwrap();
         assert!((q[2] - 1.0).abs() < 1e-3, "outside the group unchanged: {q:?}");
+    }
+
+    #[test]
+    fn gradient_and_bitmap_strokes_render() {
+        let stops = vec![
+            anicraft_doc::GradientStop { offset: 0.0, color: Rgba::hex(0xff0000) },
+            anicraft_doc::GradientStop { offset: 1.0, color: Rgba::hex(0x0000ff) },
+        ];
+        let mut lin = item(Path::line(Vec2::new(10.0, 10.0), Vec2::new(90.0, 10.0)), Paint::Solid(Rgba::BLACK));
+        lin.fill = None;
+        lin.stroke = Some(anicraft_doc::Stroke::new(Rgba::BLACK, 8.0).with_paint(Paint::linear(Vec2::new(10.0, 10.0), Vec2::new(90.0, 10.0), stops.clone())));
+        let (pm, _) = render(&list(vec![lin]), &view(100, 20)).unwrap();
+        let left = pm.pixel(12, 10).unwrap();
+        let right = pm.pixel(88, 10).unwrap();
+        assert!(left[0] > 0.8 && left[2] < 0.2, "left end of linear stroke is red: {left:?}");
+        assert!(right[2] > 0.8 && right[0] < 0.2, "right end of linear stroke is blue: {right:?}");
+
+        let mut tapered = item(Path::line(Vec2::new(10.0, 10.0), Vec2::new(90.0, 10.0)), Paint::Solid(Rgba::BLACK));
+        tapered.fill = None;
+        tapered.stroke = Some(
+            anicraft_doc::Stroke::new(Rgba::BLACK, 12.0)
+                .with_profile(anicraft_doc::ProfilePreset::TaperBoth.profile())
+                .with_paint(Paint::linear(Vec2::new(10.0, 10.0), Vec2::new(90.0, 10.0), stops)),
+        );
+        let (pm, _) = render(&list(vec![tapered]), &view(100, 20)).unwrap();
+        let mid_l = pm.pixel(25, 10).unwrap();
+        let mid_r = pm.pixel(75, 10).unwrap();
+        assert!(mid_l[0] > mid_r[0] && mid_r[2] > mid_l[2], "tapered stroke varies along gradient: {mid_l:?} vs {mid_r:?}");
+
+        let px = std::sync::Arc::new(anicraft_doc::Pixels { width: 2, height: 1, rgba: vec![255, 0, 0, 255, 0, 255, 0, 255] });
+        let mut bm = item(Path::line(Vec2::new(0.0, 10.0), Vec2::new(40.0, 10.0)), Paint::Solid(Rgba::BLACK));
+        bm.fill = None;
+        bm.stroke_image = Some((px, false));
+        bm.stroke = Some(anicraft_doc::Stroke::new(Rgba::BLACK, 8.0).with_paint(Paint::Bitmap { bitmap: anicraft_doc::BitmapId(1), repeat: true, matrix: Affine::scale(20.0, 20.0) }));
+        let (pm, _) = render(&list(vec![bm]), &view(40, 20)).unwrap();
+        let p0 = pm.pixel(5, 10).unwrap();
+        let p1 = pm.pixel(25, 10).unwrap();
+        assert!(p0[0] > 0.8 && p0[1] < 0.2, "first half of bitmap stroke is red: {p0:?}");
+        assert!(p1[1] > 0.8 && p1[0] < 0.2, "second half of bitmap stroke is green: {p1:?}");
     }
 }
 

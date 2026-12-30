@@ -41,11 +41,26 @@ pub struct GuidesDialog {
     pub focus_new: bool,
 }
 
+/// State for View › Snapping › Edit Snapping (P-030).
+#[derive(Clone, Debug)]
+pub struct SnappingDialog {
+    pub snap_align: bool,
+    pub snap_objects: bool,
+    pub snap_grid: bool,
+    pub snap_guides: bool,
+    pub snap_pixels: bool,
+    pub grid_accuracy: Accuracy,
+    pub guide_accuracy: Accuracy,
+    pub origin_x: f32,
+    pub origin_y: f32,
+}
+
 /// The dialogs that are open.
 #[derive(Default)]
 pub struct AidsDialogs {
     pub grid: Option<GridDialog>,
     pub guides: Option<GuidesDialog>,
+    pub snapping: Option<SnappingDialog>,
 }
 
 fn to_u8(c: Rgba) -> [u8; 4] {
@@ -61,6 +76,22 @@ fn hex(c: [u8; 4]) -> String {
 pub fn open_grid(app: &mut App) {
     let (a, g) = (app.s.aids, app.s.doc.aids.grid);
     app.aids_dialogs.grid = Some(GridDialog { color: to_u8(g.color), show: a.show_grid, over_objects: g.over_objects, snap: a.snap_grid, spacing_x: g.spacing_x, spacing_y: g.spacing_y, accuracy: a.grid_accuracy });
+}
+
+/// Opens Edit Snapping with current snapping modes and ruler origin (P-030).
+pub fn open_snapping(app: &mut App) {
+    let a = app.s.aids;
+    app.aids_dialogs.snapping = Some(SnappingDialog {
+        snap_align: a.snap_align,
+        snap_objects: app.s.style.snap_objects,
+        snap_grid: a.snap_grid,
+        snap_guides: a.snap_guides,
+        snap_pixels: a.snap_pixels,
+        grid_accuracy: a.grid_accuracy,
+        guide_accuracy: a.guide_accuracy.min_guides(),
+        origin_x: a.ruler_origin[0],
+        origin_y: a.ruler_origin[1],
+    });
 }
 
 /// Opens Edit Guides with this scene's guides; `add` puts the keyboard on the new guide's
@@ -132,6 +163,7 @@ fn spacing_field(ui: &mut egui::Ui, v: &mut f32, name: &str) {
 pub fn window(app: &mut App, ctx: &egui::Context) {
     grid_window(app, ctx);
     guides_window(app, ctx);
+    snapping_window(app, ctx);
 }
 
 fn grid_window(app: &mut App, ctx: &egui::Context) {
@@ -166,6 +198,61 @@ pub fn accept_grid(app: &mut App) {
     let Some(d) = app.aids_dialogs.grid.take() else { return };
     let p = json!({"color": hex(d.color), "show": d.show, "over_objects": d.over_objects, "snap": d.snap, "spacing_x": d.spacing_x, "spacing_y": d.spacing_y, "accuracy": d.accuracy.key()});
     app.run("view.grid_set", p);
+}
+
+fn snapping_window(app: &mut App, ctx: &egui::Context) {
+    let Some(d) = &mut app.aids_dialogs.snapping else { return };
+    let (mut ok, mut cancel) = (false, false);
+    crate::windows::new(ctx, tr!("Edit Snapping")).id(egui::Id::unique("edit_snapping")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, -80.0]).show(ctx, |ui| {
+        ui.set_min_width(390.0);
+        form_row(ui, FORM_LABEL_DIALOG, tr!("Snap modes"), |ui| {
+            ui.vertical(|ui| {
+                crate::theme::checkbox(ui, &mut d.snap_align, tr!("Snap align"));
+                crate::theme::checkbox(ui, &mut d.snap_objects, tr!("Snap to objects"));
+                crate::theme::checkbox(ui, &mut d.snap_grid, tr!("Snap to grid"));
+                crate::theme::checkbox(ui, &mut d.snap_guides, tr!("Snap to guides"));
+                crate::theme::checkbox(ui, &mut d.snap_pixels, tr!("Snap to pixels"));
+            });
+        });
+        form_row(ui, FORM_LABEL_DIALOG, tr!("Grid accuracy"), |ui| accuracy_combo(ui, "snapping_grid_accuracy", &mut d.grid_accuracy, &Accuracy::ALL));
+        form_row(ui, FORM_LABEL_DIALOG, tr!("Guide accuracy"), |ui| accuracy_combo(ui, "snapping_guide_accuracy", &mut d.guide_accuracy, &[Accuracy::Close, Accuracy::Normal, Accuracy::Distant]));
+        form_row(ui, FORM_LABEL_DIALOG, tr!("Ruler origin"), |ui| {
+            ui.horizontal(|ui| {
+                ui.label(tr!("X"));
+                ui.add(egui::DragValue::new(&mut d.origin_x).speed(1.0).suffix(" px")).named(tr!("Ruler origin X"));
+                ui.label(tr!("Y"));
+                ui.add(egui::DragValue::new(&mut d.origin_y).speed(1.0).suffix(" px")).named(tr!("Ruler origin Y"));
+                if ui.button(tr!("Reset")).clicked() {
+                    d.origin_x = 0.0;
+                    d.origin_y = 0.0;
+                }
+            });
+        });
+        (ok, cancel) = buttons(ui);
+    });
+    if ok {
+        accept_snapping(app);
+    } else if cancel {
+        app.aids_dialogs.snapping = None;
+    }
+}
+
+/// OK in Edit Snapping.
+pub fn accept_snapping(app: &mut App) {
+    let Some(d) = app.aids_dialogs.snapping.take() else { return };
+    app.run(
+        "view.snapping",
+        json!({
+            "snap_align": d.snap_align,
+            "snap_objects": d.snap_objects,
+            "snap_grid": d.snap_grid,
+            "snap_guides": d.snap_guides,
+            "snap_pixels": d.snap_pixels,
+            "grid_accuracy": d.grid_accuracy.key(),
+            "guide_accuracy": d.guide_accuracy.key(),
+            "ruler_origin": [d.origin_x, d.origin_y],
+        }),
+    );
 }
 
 fn guides_window(app: &mut App, ctx: &egui::Context) {
@@ -310,5 +397,38 @@ mod tests {
         assert_eq!(app.s.undo_label(), Some("Edit Guides"));
         app.run("edit.undo", json!({}));
         assert_eq!(app.s.guides(), [Guide { axis: GuideAxis::Horizontal, at: 10.0 }], "one undo step");
+    }
+
+    #[test]
+    fn edit_snapping_applies_on_ok_only() {
+        let mut app = app();
+        assert!(app.s.aids.snap_align && app.s.style.snap_objects);
+        open_snapping(&mut app);
+        let d = app.aids_dialogs.snapping.as_mut().unwrap();
+        d.snap_align = false;
+        d.snap_objects = false;
+        d.snap_pixels = true;
+        d.origin_x = 80.0;
+        d.origin_y = 60.0;
+        app.aids_dialogs.snapping = None; // Cancel
+        assert!(app.s.aids.snap_align && app.s.style.snap_objects);
+        assert_eq!(app.s.aids.ruler_origin, [0.0, 0.0]);
+        open_snapping(&mut app);
+        let d = app.aids_dialogs.snapping.as_mut().unwrap();
+        d.snap_align = false;
+        d.snap_objects = false;
+        d.snap_grid = true;
+        d.snap_guides = false;
+        d.snap_pixels = true;
+        d.grid_accuracy = Accuracy::Always;
+        d.guide_accuracy = Accuracy::Distant;
+        d.origin_x = 80.0;
+        d.origin_y = 60.0;
+        accept_snapping(&mut app);
+        assert!(!app.s.aids.snap_align && !app.s.style.snap_objects);
+        assert!(app.s.aids.snap_grid && !app.s.aids.snap_guides && app.s.aids.snap_pixels);
+        assert_eq!(app.s.aids.grid_accuracy, Accuracy::Always);
+        assert_eq!(app.s.aids.guide_accuracy, Accuracy::Distant);
+        assert_eq!(app.s.aids.ruler_origin, [80.0, 60.0]);
     }
 }

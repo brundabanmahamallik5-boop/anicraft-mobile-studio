@@ -68,6 +68,15 @@ pub fn specs() -> Vec<CommandSpec> {
             set_fill,
         ),
         c(
+            "paint.set_stroke",
+            "Stroke Paint",
+            "",
+            None,
+            "{type?: solid|linear|radial|bitmap (default: solid when `color` is given, else each stroke keeps its own kind), color? (solid, \"#rrggbb\" or \"#rrggbbaa\"), stops?: [{offset: 0..1, color: \"#rrggbb\" | \"#rrggbbaa\"}, ..] (2 to 15; each stop has its own alpha), spread?: extend|reflect|repeat, linear_rgb?: bool, focal?: -0.98..0.98 (radial), bitmap?: id, selection?: bool (default true)} sets the stroke swatch (solid, gradient or bitmap) and, unless `selection` is false, the strokes of the selected shapes. A shape keeping its kind keeps where its gradient or bitmap lies; one changing kind gets it fitted to its bounds → {stroke: {type, ..}, changed}",
+            true,
+            set_stroke,
+        ),
+        c(
             "paint.transform_fill",
             "Gradient Transform",
             "",
@@ -484,7 +493,8 @@ fn distance(src: &[bool], w: usize, h: usize) -> Vec<f32> {
 
 fn ink(s: &mut Session, p: &Value) -> Result<Value> {
     let at = Vec2::new(f32_req(p, "x")?, f32_req(p, "y")?);
-    let color = opt_color(p, "color")?.unwrap_or(s.style.stroke);
+    let color_arg = opt_color(p, "color")?;
+    let color = color_arg.unwrap_or(s.style.stroke);
     let width = opt_f32(p, "width")?.unwrap_or(s.style.stroke_width.max(1.0));
     if !(0.1..=1000.0).contains(&width) {
         return Err(EngineError::Param("param 'width' must be between 0.1 and 1000".into()));
@@ -496,9 +506,12 @@ fn ink(s: &mut Session, p: &Value) -> Result<Value> {
         Some(pr) => pr,
         None => s.style.profile(),
     };
-    // The Ink Bottle carries the whole line: caps, joins and dashes too.
+    // The Ink Bottle carries the whole line: caps, joins, dashes and gradient/bitmap stroke paint.
     let line = opt_stroke_style(p, &s.style.line, width)?.unwrap_or_else(|| s.style.line.clone());
-    let stroke = Stroke::new(color, width).with_profile(profile).with_style(line);
+    let mut stroke = Stroke::new(color, width).with_profile(profile).with_style(line);
+    if color_arg.is_none() {
+        stroke = stroke.with_paint(s.style.stroke_paint());
+    }
     let is_raw_fill = {
         let m = s.editable_keyframe()?.elements.iter().find(|e| e.id == id).map(|e| e.transform);
         let sh = element_shape_mut(s, id)?;
@@ -612,7 +625,11 @@ const INK_TOL: f32 = 2.0 * planar::SNAP;
 /// dashes: a stroke is scaled by its element's transform, so the requested one is divided by it.
 fn local_stroke(stroke: &Stroke, m: &Affine) -> Stroke {
     let k = m.mean_scale();
-    if k.is_finite() && k > 0.0 { stroke.scaled(1.0 / k) } else { stroke.clone() }
+    let mut out = if k.is_finite() && k > 0.0 { stroke.scaled(1.0 / k) } else { stroke.clone() };
+    if let (Some(p), Some(inv)) = (&stroke.paint, m.inverse()) {
+        out.paint = Some(p.transformed(&inv));
+    }
+    out
 }
 
 /// Restyles `e` as the Ink Bottle leaves it: the fill `fill` bare, and the outline `lines` in `stroke`.
@@ -1010,7 +1027,11 @@ fn pick_style(s: &mut Session, p: &Value) -> Result<Value> {
         if let Some(st) = &it.stroke
             && it.path.distance_to_edge(at, &it.transform) <= hw + slop
         {
-            return Some(Picked::Line(st.clone(), it.transform.mean_scale()));
+            let mut picked = st.clone();
+            if let Some(p) = &st.paint {
+                picked.paint = Some(p.transformed(&it.transform));
+            }
+            return Some(Picked::Line(picked, it.transform.mean_scale()));
         }
         match &it.fill {
             Some(f) if it.path.contains(at, &it.transform, it.fill_rule) => Some(Picked::Fill(f.transformed(&it.transform))),
@@ -1023,6 +1044,10 @@ fn pick_style(s: &mut Session, p: &Value) -> Result<Value> {
             let color = paint.primary_color();
             if other {
                 st.stroke = color;
+                st.stroke_paint = (!matches!(paint, Paint::Solid(_))).then(|| paint.clone());
+                if st.stroke_paint.is_some() {
+                    st.lock_fill = true;
+                }
                 st.use_stroke = true;
                 return Ok(json!({"picked": "fill", "into": "stroke", "paint": paint_kind(&paint), "color": hex_alpha(color)}));
             }
@@ -1036,12 +1061,21 @@ fn pick_style(s: &mut Session, p: &Value) -> Result<Value> {
             Ok(json!({"picked": "fill", "into": "fill", "paint": paint_kind(&paint), "color": hex_alpha(color)}))
         }
         Some(Picked::Line(stroke, scale)) => {
+            let paint = stroke.paint();
             if other {
-                st.set_fill_color(stroke.color);
+                st.fill = stroke.color;
+                st.fill_paint = (!matches!(paint, Paint::Solid(_))).then(|| paint.clone());
+                if st.fill_paint.is_some() {
+                    st.lock_fill = true;
+                }
                 st.use_fill = true;
-                return Ok(json!({"picked": "line", "into": "fill", "paint": "solid", "color": hex_alpha(stroke.color)}));
+                return Ok(json!({"picked": "line", "into": "fill", "paint": paint_kind(&paint), "color": hex_alpha(stroke.color)}));
             }
             st.stroke = stroke.color;
+            st.stroke_paint = (!matches!(paint, Paint::Solid(_))).then(|| paint.clone());
+            if st.stroke_paint.is_some() {
+                st.lock_fill = true;
+            }
             st.stroke_width = (stroke.width * scale).clamp(0.1, 1000.0);
             st.use_stroke = true;
             // Caps, joins and dashes as drawn (dashes scale with the shape, like the width).
@@ -1057,7 +1091,7 @@ fn pick_style(s: &mut Session, p: &Value) -> Result<Value> {
                     "custom"
                 }
             };
-            Ok(json!({"picked": "line", "into": "stroke", "color": hex_alpha(stroke.color), "width": st.stroke_width, "profile": profile, "cap": st.line.cap.key(), "join": st.line.join.key(), "style": st.line.dash_kind().key()}))
+            Ok(json!({"picked": "line", "into": "stroke", "paint": paint_kind(&paint), "color": hex_alpha(stroke.color), "width": st.stroke_width, "profile": profile, "cap": st.line.cap.key(), "join": st.line.join.key(), "style": st.line.dash_kind().key()}))
         }
         None => Err(EngineError::State("click a fill or a line to pick its colour".into())),
     }
@@ -1087,7 +1121,11 @@ fn apply_style(s: &mut Session, p: &Value) -> Result<Value> {
         }
         // Raw fills stay fill-only: the lines round them are shapes of their own (ADR 0031).
         if stroke && (sh.stroke.is_some() || !sh.merge) {
-            sh.stroke = Some(line.clone());
+            let s_line = match to_local {
+                Some(m) => line.clone().with_paint(style.stroke_paint_for(&m, &sh.path.bounds())),
+                None => line.clone().with_paint(style.stroke_paint()),
+            };
+            sh.stroke = Some(s_line);
             hit = true;
         }
         changed += usize::from(hit);
@@ -1232,19 +1270,14 @@ pub(crate) fn opt_focal(p: &Value) -> Result<Option<f32>> {
     Ok(f)
 }
 
-/// `paint.set_fill`: the Colour panel's fill (type, stops, overflow, linear RGB, bitmap).
-pub(crate) fn set_fill(s: &mut Session, p: &Value) -> Result<Value> {
-    let swatch = s.style.fill_paint();
-    // With no type, a colour asks for a solid fill; anything else changes each fill as the
-    // kind it is (#626: the swatch's kind used to be forced on the selection, so a stop added to
-    // a selected gradient turned it into the swatch's solid colour).
+fn parse_fill_spec(s: &Session, p: &Value, noun: &str) -> Result<FillSpec> {
     let kind = match opt_str(p, "type")? {
         None => p.get("color").is_some_and(|c| !c.is_null()).then_some(FillKind::Solid),
         Some("solid") => Some(FillKind::Solid),
         Some("linear") => Some(FillKind::Linear),
         Some("radial") => Some(FillKind::Radial),
         Some("bitmap") => Some(FillKind::Bitmap),
-        Some(other) => return Err(EngineError::Param(format!("unknown fill type '{other}' (solid, linear, radial or bitmap)"))),
+        Some(other) => return Err(EngineError::Param(format!("unknown {noun} type '{other}' (solid, linear, radial or bitmap)"))),
     };
     let spread = match opt_str(p, "spread")? {
         None => None,
@@ -1254,7 +1287,16 @@ pub(crate) fn set_fill(s: &mut Session, p: &Value) -> Result<Value> {
         None => None,
         Some(id) => Some(s.doc.bitmap(BitmapId(id)).ok_or_else(|| EngineError::Param(format!("there is no bitmap {id} in the Library")))?.id),
     };
-    let spec = FillSpec { kind, color: opt_color(p, "color")?, stops: opt_stops(p)?, spread, linear_rgb: opt_bool(p, "linear_rgb")?, focal: opt_focal(p)?, bitmap };
+    Ok(FillSpec { kind, color: opt_color(p, "color")?, stops: opt_stops(p)?, spread, linear_rgb: opt_bool(p, "linear_rgb")?, focal: opt_focal(p)?, bitmap })
+}
+
+/// `paint.set_fill`: the Colour panel's fill (type, stops, overflow, linear RGB, bitmap).
+pub(crate) fn set_fill(s: &mut Session, p: &Value) -> Result<Value> {
+    let swatch = s.style.fill_paint();
+    // With no type, a colour asks for a solid fill; anything else changes each fill as the
+    // kind it is (#626: the swatch's kind used to be forced on the selection, so a stop added to
+    // a selected gradient turned it into the swatch's solid colour).
+    let spec = parse_fill_spec(s, p, "fill")?;
     let new = spec.apply(&swatch).ok_or_else(|| EngineError::Param("a bitmap fill needs 'bitmap' (a Library bitmap's id)".into()))?;
     // The swatch keeps where its fill lies; a new kind lies across the stage.
     let stage = Rect::new(0.0, 0.0, s.doc.stage.width as f32, s.doc.stage.height as f32);
@@ -1274,6 +1316,54 @@ pub(crate) fn set_fill(s: &mut Session, p: &Value) -> Result<Value> {
         0
     };
     Ok(json!({"fill": fill_json(&placed), "changed": changed}))
+}
+
+/// `paint.set_stroke`: the Colour panel's stroke paint (solid, linear/radial gradient, bitmap).
+pub(crate) fn set_stroke(s: &mut Session, p: &Value) -> Result<Value> {
+    let swatch = s.style.stroke_paint();
+    let spec = parse_fill_spec(s, p, "stroke")?;
+    let new = spec.apply(&swatch).ok_or_else(|| EngineError::Param("a bitmap stroke needs 'bitmap' (a Library bitmap's id)".into()))?;
+    let stage = Rect::new(0.0, 0.0, s.doc.stage.width as f32, s.doc.stage.height as f32);
+    let placed = if fill_kind(&swatch) == fill_kind(&new) { new } else { new.fitted(&stage) };
+    match &placed {
+        Paint::Solid(c) => s.style.set_stroke_color(*c),
+        other => {
+            s.style.stroke = other.primary_color();
+            s.style.stroke_paint = Some(other.clone());
+        }
+    }
+    s.style.use_stroke = true;
+    let changed = if opt_bool(p, "selection")?.unwrap_or(true) && !s.selection.is_empty() {
+        s.each_layer(false, |s| set_selected_strokes(s, &spec))?.get("changed").and_then(Value::as_u64).unwrap_or(0)
+    } else {
+        0
+    };
+    Ok(json!({"stroke": fill_json(&placed), "changed": changed}))
+}
+
+/// The selected shapes with a stroke on the active layer get `spec`: the same kind keeps where
+/// its gradient or bitmap lies, another kind is fitted to the shape's bounds.
+fn set_selected_strokes(s: &mut Session, spec: &FillSpec) -> Result<Value> {
+    let sel: std::collections::HashSet<ElementId> = s.selection.on(s.layer).into_iter().collect();
+    if sel.is_empty() {
+        return Ok(json!({"changed": 0}));
+    }
+    let mut changed = 0u64;
+    for e in s.editable_keyframe()?.elements_mut_where(|id| sel.contains(&id)) {
+        let ElementKind::Shape(sh) = &mut e.kind else { continue };
+        let Some(st) = &mut sh.stroke else { continue };
+        let old = st.paint();
+        let Some(mut new) = spec.apply(&old) else { continue };
+        if fill_kind(&old) != fill_kind(&new) {
+            new = new.fitted(&sh.path.bounds());
+        }
+        let next = st.clone().with_paint(new);
+        if *st != next {
+            *st = next;
+            changed += 1;
+        }
+    }
+    Ok(json!({"changed": changed}))
 }
 
 /// The selected shapes with a fill on the active layer get `spec`: the same kind of fill keeps
@@ -1316,12 +1406,17 @@ pub fn image_size(doc: &anicraft_doc::Document, p: &Paint) -> Option<(f32, f32)>
     }
 }
 
-/// Where element `e`'s gradient or bitmap fill lies: its frame (see [`Paint::frame`]) in the
-/// space being edited. `None` for anything else.
+/// Where element `e`'s gradient or bitmap fill (else stroke paint) lies: its frame (see
+/// [`Paint::frame`]) in the space being edited. `None` for anything else.
 pub fn fill_frame(doc: &anicraft_doc::Document, e: &Element) -> Option<Affine> {
     let ElementKind::Shape(sh) = &e.kind else { return None };
-    let f = sh.fill.as_ref()?;
-    Some(e.transform.mul(&f.frame(image_size(doc, f))?))
+    if let Some(f) = sh.fill.as_ref()
+        && let Some(fr) = f.frame(image_size(doc, f))
+    {
+        return Some(e.transform.mul(&fr));
+    }
+    let sp = sh.stroke.as_ref()?.paint.as_ref()?;
+    Some(e.transform.mul(&sp.frame(image_size(doc, sp))?))
 }
 
 fn opt_vec2(p: &Value, key: &str) -> Result<Option<Vec2>> {
@@ -1381,7 +1476,8 @@ fn new_frame(cur: &Affine, p: &Value) -> Result<Affine> {
     Ok(f)
 }
 
-/// `paint.transform_fill`: the Gradient Transform tool's edit.
+/// `paint.transform_fill`: the Gradient Transform tool's edit (transform fill, or stroke when
+/// there is no gradient/bitmap fill).
 fn transform_fill(s: &mut Session, p: &Value) -> Result<Value> {
     let focal = opt_focal(p)?;
     let only = opt_u64(p, "element")?.map(ElementId);
@@ -1390,7 +1486,7 @@ fn transform_fill(s: &mut Session, p: &Value) -> Result<Value> {
         None => s.selection.on(s.layer).into_iter().collect(),
     };
     if targets.is_empty() {
-        return Err(EngineError::State("select a shape with a gradient or bitmap fill".into()));
+        return Err(EngineError::State("select a shape with a gradient or bitmap fill or stroke".into()));
     }
     let doc = s.doc.clone();
     let mut frames = Vec::new();
@@ -1401,20 +1497,32 @@ fn transform_fill(s: &mut Session, p: &Value) -> Result<Value> {
             return Err(EngineError::Param("that would flatten the fill to nothing".into()));
         }
         let ElementKind::Shape(sh) = &mut e.kind else { continue };
-        let Some(fill) = &sh.fill else { continue };
-        let mut new = fill.with_frame(&to_local.mul(&f), image_size(&doc, fill));
-        if let (Paint::Radial { focal: slot, .. }, Some(v)) = (&mut new, focal) {
-            *slot = v;
+        let local = to_local.mul(&f);
+        let fill_transformable = sh.fill.as_ref().and_then(|fill| fill.frame(image_size(&doc, fill))).is_some();
+        if fill_transformable && let Some(fill) = &sh.fill {
+            let mut new = fill.with_frame(&local, image_size(&doc, fill));
+            if let (Paint::Radial { focal: slot, .. }, Some(v)) = (&mut new, focal) {
+                *slot = v;
+            }
+            frames.push(json!(f.m));
+            // Only where the fill lies changes, so a raw fill stays the shape it is (no re-merge:
+            // its id holds through a drag, and a moved gradient matches no neighbour's anyway).
+            sh.fill = Some(new);
+        } else if let Some(st) = &mut sh.stroke
+            && let Some(sp) = &st.paint
+        {
+            let mut new = sp.with_frame(&local, image_size(&doc, sp));
+            if let (Paint::Radial { focal: slot, .. }, Some(v)) = (&mut new, focal) {
+                *slot = v;
+            }
+            frames.push(json!(f.m));
+            *st = st.clone().with_paint(new);
         }
-        frames.push(json!(f.m));
-        // Only where the fill lies changes, so a raw fill stays the shape it is (no re-merge:
-        // its id holds through a drag, and a moved gradient matches no neighbour's anyway).
-        sh.fill = Some(new);
     }
     if frames.is_empty() {
         return Err(EngineError::State(match only {
-            Some(_) => "that shape has no gradient or bitmap fill on the active layer at this frame".into(),
-            None => "none of the selected shapes has a gradient or bitmap fill".into(),
+            Some(_) => "that shape has no gradient or bitmap fill or stroke on the active layer at this frame".into(),
+            None => "none of the selected shapes has a gradient or bitmap fill or stroke".into(),
         }));
     }
     Ok(json!({"changed": frames.len(), "frames": frames}))

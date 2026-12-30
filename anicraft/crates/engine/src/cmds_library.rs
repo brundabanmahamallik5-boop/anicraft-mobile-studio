@@ -341,12 +341,20 @@ fn strip(tl: &mut Timeline, gone: &HashSet<LibraryItem>) -> usize {
 fn strip_in(tl: &mut Timeline, gone: &HashSet<LibraryItem>, depth: usize) -> usize {
     let refers = |e: &anicraft_doc::Element| match &e.kind {
         ElementKind::Symbol { symbol, .. } => gone.contains(&LibraryItem::Symbol(*symbol)),
-        ElementKind::Shape(sh) => matches!(&sh.fill, Some(Paint::Bitmap { bitmap, .. }) if gone.contains(&LibraryItem::Bitmap(*bitmap))),
+        ElementKind::Shape(sh) => {
+            matches!(&sh.fill, Some(Paint::Bitmap { bitmap, .. }) if gone.contains(&LibraryItem::Bitmap(*bitmap)))
+                || sh.fill.is_none()
+                    && sh.stroke.as_ref().is_some_and(|st| matches!(&st.paint, Some(Paint::Bitmap { bitmap, .. }) if gone.contains(&LibraryItem::Bitmap(*bitmap))))
+        }
         ElementKind::Text(_) | ElementKind::Camera | ElementKind::Group { .. } => false,
+    };
+    let stroke_bm = |e: &anicraft_doc::Element| match &e.kind {
+        ElementKind::Shape(sh) => sh.stroke.as_ref().is_some_and(|st| matches!(&st.paint, Some(Paint::Bitmap { bitmap, .. }) if gone.contains(&LibraryItem::Bitmap(*bitmap)))),
+        _ => false,
     };
     let inside = |e: &anicraft_doc::Element| matches!(&e.kind, ElementKind::Group { members } if depth < anicraft_doc::MAX_GROUP_DEPTH && strip_needed(members, gone));
     let sounds = |k: &anicraft_doc::Keyframe| k.sound.as_ref().is_some_and(|f| gone.contains(&LibraryItem::Sound(f.sound)));
-    let hit = |k: &anicraft_doc::Keyframe| sounds(k) || k.elements.iter().any(|e| refers(e) || inside(e));
+    let hit = |k: &anicraft_doc::Keyframe| sounds(k) || k.elements.iter().any(|e| refers(e) || stroke_bm(e) || inside(e));
     let mut n = 0;
     for l in tl.layers.iter_mut().filter(|l| l.keyframes.iter().any(|k| hit(k))) {
         for k in Arc::make_mut(l).keyframes.iter_mut().filter(|k| hit(k)) {
@@ -358,6 +366,14 @@ fn strip_in(tl: &mut Timeline, gone: &HashSet<LibraryItem>, depth: usize) -> usi
             let before = k.elements.len();
             k.elements.retain(|e| !refers(e));
             n += before - k.elements.len();
+            for e in k.elements.iter_mut().filter(|e| stroke_bm(e)) {
+                if let ElementKind::Shape(sh) = &mut Arc::make_mut(e).kind
+                    && let Some(st) = &mut sh.stroke
+                {
+                    st.paint = None;
+                    n += 1;
+                }
+            }
             for e in k.elements.iter_mut().filter(|e| inside(e)) {
                 if let ElementKind::Group { members } = &mut Arc::make_mut(e).kind {
                     n += strip_in(members, gone, depth + 1);
@@ -394,11 +410,16 @@ pub(crate) fn remove(s: &mut Session, items: &[LibraryItem], folders: &[FolderId
                 uses += strip(&mut Arc::make_mut(sym).timeline, &gone);
             }
         }
-        // The fill swatch may hold a deleted bitmap (picked with the Eyedropper).
+        // The swatches may hold a deleted bitmap (picked with the Eyedropper).
         if let Some(Paint::Bitmap { bitmap, .. }) = &s.style.fill_paint
             && gone.contains(&LibraryItem::Bitmap(*bitmap))
         {
             s.style.fill_paint = None;
+        }
+        if let Some(Paint::Bitmap { bitmap, .. }) = &s.style.stroke_paint
+            && gone.contains(&LibraryItem::Bitmap(*bitmap))
+        {
+            s.style.stroke_paint = None;
         }
     }
     let dead: HashSet<FolderId> = folders.iter().copied().collect();

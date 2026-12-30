@@ -583,8 +583,8 @@ pub fn to_lottie_keyed(doc: &Document, name: &str, from: u32, to: u32, backgroun
     for f in from..=to {
         let t = f - from;
         let full = evaluate(doc, f);
-        // Variable-width strokes become filled outlines, as the renderer draws them.
-        let dl = crate::stroke::outline_variable_strokes(&full);
+        // Variable-width and gradient/bitmap strokes become filled outlines for Lottie.
+        let dl = crate::stroke::outline_painted_and_variable_strokes(&full);
         // Mask artwork per clip, in stage space.
         let mut clip_art: Vec<Vec<Bez>> = vec![Vec::new(); dl.clip_parents.len()];
         // Soft masks' artwork as drawn, per clip (ADR 0070).

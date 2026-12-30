@@ -74,7 +74,9 @@ impl Session {
                         }
                     }
                     PaintPreview::Stroke(_) => {
-                        if let Some(s) = &mut sh.stroke {
+                        if let Some(s) = &mut sh.stroke
+                            && s.paint.is_none()
+                        {
                             s.color = color;
                         }
                     }

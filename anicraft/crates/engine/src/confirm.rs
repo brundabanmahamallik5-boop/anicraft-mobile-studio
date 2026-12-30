@@ -236,12 +236,26 @@ pub fn confirmation(s: &Session, id: &str, p: &Value) -> Option<Confirmation> {
         "file.export_sprite_sheet" => {
             // The sheet and its frame map: either one already there is replaced.
             let path = Path::new(p.get("path").and_then(Value::as_str)?);
-            let json = path.with_extension("json");
-            [path, json.as_path()].into_iter().find(|f| crate::vfs::exists(f)).map(|f| overwrite(f, "Exporting"))
+            let ext = if p
+                .get("format")
+                .and_then(Value::as_str)
+                .and_then(anicraft_doc::publish::SpriteSheetFormat::from_key)
+                .is_some_and(|f| f == anicraft_doc::publish::SpriteSheetFormat::Starling)
+            {
+                "xml"
+            } else {
+                "json"
+            };
+            let map = path.with_extension(ext);
+            [path, map.as_path()].into_iter().find(|f| crate::vfs::exists(f)).map(|f| overwrite(f, "Exporting"))
         }
-        "file.export_png_sequence" | "file.export_svg_sequence" => {
+        "file.export_png_sequence" | "file.export_jpeg_sequence" | "file.export_svg_sequence" => {
             let dir = Path::new(p.get("dir").and_then(Value::as_str)?);
-            let ext = if id == "file.export_svg_sequence" { ".svg" } else { ".png" };
+            let ext = match id {
+                "file.export_svg_sequence" => ".svg",
+                "file.export_jpeg_sequence" => ".jpg",
+                _ => ".png",
+            };
             let has_frames = crate::vfs::list(dir, 10_000).iter().any(|e| {
                 let n = e.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
                 n.starts_with("frame_") && n.ends_with(ext)

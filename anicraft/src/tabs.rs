@@ -348,6 +348,7 @@ fn settle(app: &mut App) {
     app.me_drag = None;
     app.motion_drag = None;
     app.new_guide = None;
+    app.ruler_origin_drag = None;
     app.snap_ring = None;
     app.hint_menu = None;
     app.path_pick = None;

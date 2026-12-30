@@ -192,6 +192,7 @@ pub fn panel_icon(p: Panel) -> Icon {
         Panel::Tools => Icon::Select,
         Panel::Transform => Icon::Transform,
         Panel::Info => Icon::Eye,
+        Panel::Scenes => Icon::ClipStage,
     }
 }
 
@@ -1110,6 +1111,12 @@ pub fn panel_body(app: &mut App, ui: &mut egui::Ui, p: Panel) {
             scroll("info").show(ui, |ui| {
                 held(ui);
                 pad(12, 8).show(ui, |ui| crate::info_panel::panel(app, ui))
+            });
+        }
+        Panel::Scenes => {
+            scroll("scenes").show(ui, |ui| {
+                held(ui);
+                pad(12, 8).show(ui, |ui| crate::scenes_panel::panel(app, ui))
             });
         }
     }

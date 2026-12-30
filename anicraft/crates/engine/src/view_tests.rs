@@ -212,7 +212,7 @@ fn plug_ins_may_edit_guides_but_not_the_view() {
     for id in ["view.aids", "view.guide_add", "view.guide_move", "view.guide_delete", "view.guides_clear"] {
         assert!(plugin_may_call(id).is_ok(), "{id}");
     }
-    for id in ["view.rulers", "view.grid_show", "view.grid_set", "view.guides_lock", "view.snap_pixels"] {
+    for id in ["view.rulers", "view.grid_show", "view.grid_set", "view.guides_lock", "view.snap_pixels", "view.snapping", "view.ruler_origin"] {
         assert!(plugin_may_call(id).is_err(), "{id}");
     }
 }
@@ -230,4 +230,35 @@ fn hiding_edges_keeps_the_selection_and_document_history() {
     assert_eq!(run(&mut s, "view.hide_edges", json!({"on": false}))["hide_edges"], false);
     assert_eq!((&s.selection, &s.doc), (&selected, &before));
     assert_eq!(s.history_len(), steps);
+}
+
+#[test]
+fn ruler_origin_and_edit_snapping_update_all_modes() {
+    let mut s = Session::new(Document::default());
+    let steps = s.history_len();
+    let orig = run(&mut s, "view.ruler_origin", json!({"x": 120.0, "y": -45.5}));
+    assert_eq!(orig["ruler_origin"], json!([120.0, -45.5]));
+    assert_eq!(run(&mut s, "view.aids", json!({}))["ruler_origin"], json!([120.0, -45.5]));
+    let snap = run(&mut s, "view.snapping", json!({
+        "snap_align": false,
+        "snap_objects": false,
+        "snap_grid": true,
+        "snap_guides": false,
+        "snap_pixels": true,
+        "grid_accuracy": "always",
+        "guide_accuracy": "distant",
+        "ruler_origin": [64.0, 32.0],
+    }));
+    assert_eq!(snap["snap_align"], false);
+    assert_eq!(snap["snap_objects"], false);
+    assert_eq!(snap["snap_grid"], true);
+    assert_eq!(snap["snap_guides"], false);
+    assert_eq!(snap["snap_pixels"], true);
+    assert_eq!(snap["grid_accuracy"], "always");
+    assert_eq!(snap["guide_accuracy"], "distant");
+    assert_eq!(snap["ruler_origin"], json!([64.0, 32.0]));
+    assert!(s.execute("view.snapping", &json!({"guide_accuracy": "always"})).is_err());
+    let reset = run(&mut s, "view.ruler_origin", json!({"reset": true}));
+    assert_eq!(reset["ruler_origin"], json!([0.0, 0.0]));
+    assert_eq!(s.history_len(), steps, "view aids do not pollute document undo history");
 }

@@ -399,7 +399,7 @@ var AniCraft = (function () {
         // pieces share one filter group (ADR 0085, ADR 0099).
         const pieces = Array.isArray(e.pp) ? e.pp : [[e.p, e.f === undefined ? -1 : e.f]];
         for (const pc of pieces) {
-          const it = { p: pc[0], m: xf, f: pc[1], s: e.s || null, k: e.k || null, eo: !!e.eo, c: color, clip: clip, masks: masks, group: group };
+          const it = { p: pc[0], m: xf, f: pc[1], s: e.s || null, sp: e.sp !== undefined ? e.sp : -1, k: e.k || null, eo: !!e.eo, c: color, clip: clip, masks: masks, group: group };
           dl.items.push(it);
           if (v) v.item(it);
         }

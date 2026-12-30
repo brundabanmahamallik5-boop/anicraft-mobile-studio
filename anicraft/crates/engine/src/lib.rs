@@ -320,6 +320,9 @@ pub struct ToolStyle {
     /// stage, so it runs on across shapes. Off, each shape gets it fitted to its own bounds.
     pub lock_fill: bool,
     pub stroke: anicraft_doc::Rgba,
+    /// When the stroke swatch holds a gradient or bitmap (set in the Colour panel or picked with
+    /// the Eyedropper), in stage space; `None`: the solid `stroke`.
+    pub stroke_paint: Option<anicraft_doc::Paint>,
     pub stroke_width: f32,
     pub use_fill: bool,
     pub use_stroke: bool,
@@ -381,7 +384,7 @@ impl TransformOrigin {
 
 impl Default for ToolStyle {
     fn default() -> Self {
-        ToolStyle { fill: anicraft_doc::Rgba::hex(0x3d8bfd), fill_paint: None, lock_fill: false, stroke: anicraft_doc::Rgba::hex(0x1b2a4a), stroke_width: 2.0, use_fill: true, use_stroke: true, stroke_profile: anicraft_doc::ProfilePreset::Uniform, custom_profile: None, line: anicraft_doc::StrokeStyle::default(), object_drawing: true, snap_objects: true, transform_origin: TransformOrigin::Selection }
+        ToolStyle { fill: anicraft_doc::Rgba::hex(0x3d8bfd), fill_paint: None, lock_fill: false, stroke: anicraft_doc::Rgba::hex(0x1b2a4a), stroke_paint: None, stroke_width: 2.0, use_fill: true, use_stroke: true, stroke_profile: anicraft_doc::ProfilePreset::Uniform, custom_profile: None, line: anicraft_doc::StrokeStyle::default(), object_drawing: true, snap_objects: true, transform_origin: TransformOrigin::Selection }
     }
 }
 
@@ -402,6 +405,20 @@ impl ToolStyle {
         self.fill = c;
         self.fill_paint = None;
     }
+    /// The stroke swatch's paint, in stage space.
+    pub fn stroke_paint(&self) -> anicraft_doc::Paint {
+        self.stroke_paint.clone().unwrap_or(anicraft_doc::Paint::Solid(self.stroke))
+    }
+    /// The stroke swatch's paint mapped into `to_local` / `bounds` (solid matches `stroke`).
+    pub fn stroke_paint_for(&self, to_local: &anicraft_geom::Affine, bounds: &anicraft_geom::Rect) -> anicraft_doc::Paint {
+        let paint = self.stroke_paint();
+        if self.lock_fill || matches!(paint, anicraft_doc::Paint::Solid(_)) { paint.transformed(to_local) } else { paint.fitted(bounds) }
+    }
+    /// Sets the stroke swatch to a solid colour (dropping a picked gradient or bitmap).
+    pub fn set_stroke_color(&mut self, c: anicraft_doc::Rgba) {
+        self.stroke = c;
+        self.stroke_paint = None;
+    }
     /// The width profile new strokes get.
     pub fn profile(&self) -> Option<anicraft_doc::WidthProfile> {
         self.custom_profile.clone().or_else(|| self.stroke_profile.profile())
@@ -409,6 +426,10 @@ impl ToolStyle {
     /// A new stroke of `color` and `width` with the current profile and line style.
     pub fn new_stroke(&self, color: anicraft_doc::Rgba, width: f32) -> anicraft_doc::Stroke {
         anicraft_doc::Stroke::new(color, width).with_profile(self.profile()).with_style(self.line.clone())
+    }
+    /// A new stroke using the stroke swatch's current paint (solid, gradient, or bitmap).
+    pub fn new_stroke_with_paint(&self, width: f32) -> anicraft_doc::Stroke {
+        self.new_stroke(self.stroke, width).with_paint(self.stroke_paint())
     }
     /// Sets the profile to a preset (dropping a picked custom one).
     pub fn set_profile(&mut self, p: anicraft_doc::ProfilePreset) {

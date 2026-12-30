@@ -88,6 +88,32 @@ fn whole(at: f32) -> f32 {
 /// The rulers' input: a drag from the top ruler makes a horizontal guide, from the left one a
 /// vertical guide, where it is let go over the stage.
 pub fn input(app: &mut App, ui: &mut egui::Ui, bars: &Bars, geo: Geo, paused: bool) {
+    if let Some(corner) = bars.corner {
+        let resp = ui.interact(corner, ui.scope_id().with("ruler_corner"), egui::Sense::click_and_drag()).named(tr!("Ruler origin"));
+        let resp = resp.on_hover_text(tr!("Drag onto the stage to set the ruler 0,0 origin; double-click to reset"));
+        if resp.hovered() || resp.dragged() {
+            ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
+        }
+        if !paused {
+            if resp.double_clicked() {
+                app.ruler_origin_drag = None;
+                app.run("view.ruler_origin", json!({"reset": true}));
+            }
+            if resp.drag_started() {
+                app.ruler_origin_drag = Some(app.s.aids.ruler_origin);
+            }
+            if resp.dragged()
+                && let Some(p) = resp.interact_pointer_pos()
+            {
+                app.ruler_origin_drag = geo.canvas.contains(p).then(|| [whole((p.x - geo.origin.x) / geo.zoom), whole((p.y - geo.origin.y) / geo.zoom)]);
+            }
+            if resp.drag_stopped()
+                && let Some([x, y]) = app.ruler_origin_drag.take()
+            {
+                app.run("view.ruler_origin", json!({"x": x, "y": y}));
+            }
+        }
+    }
     for (rect, axis, name, id) in [(bars.top, GuideAxis::Horizontal, tr!("Horizontal ruler"), "ruler_top"), (bars.left, GuideAxis::Vertical, tr!("Vertical ruler"), "ruler_left")] {
         let Some(rect) = rect else { continue };
         let resp = ui.interact(rect, ui.scope_id().with(id), Sense::drag()).named(name);
@@ -284,16 +310,35 @@ fn minor_count(major: f32, zoom: f32) -> f32 {
 }
 
 /// Both rulers, the corner where they meet, and the pointer's place on each.
-pub fn paint(ui: &egui::Ui, bars: &Bars, geo: Geo, pointer: Option<Pos2>) {
+pub fn paint(app: &App, ui: &egui::Ui, bars: &Bars, geo: Geo, pointer: Option<Pos2>) {
     let painter = ui.painter();
+    let origin = app.ruler_origin_drag.unwrap_or(app.s.aids.ruler_origin);
     if let Some(c) = bars.corner {
         painter.rect_filled(c, 0.0, T.panel_alt);
+        let center = c.center();
+        let r = (c.width().min(c.height()) * 0.28).max(3.0);
+        let color = if origin != [0.0, 0.0] || app.ruler_origin_drag.is_some() { T.accent_text } else { T.text_dim };
+        painter.line_segment([pos2(center.x - r, center.y), pos2(center.x + r, center.y)], Stroke::new(1.0, color));
+        painter.line_segment([pos2(center.x, center.y - r), pos2(center.x, center.y + r)], Stroke::new(1.0, color));
+        painter.line_segment([pos2(c.min.x, c.max.y - 0.5), pos2(c.max.x, c.max.y - 0.5)], Stroke::new(1.0, T.border));
+        painter.line_segment([pos2(c.max.x - 0.5, c.min.y), pos2(c.max.x - 0.5, c.max.y)], Stroke::new(1.0, T.border));
+    }
+    if let Some([ox, oy]) = app.ruler_origin_drag {
+        let cp = painter.with_clip_rect(geo.canvas);
+        let sx = geo.origin.x + ox * geo.zoom;
+        let sy = geo.origin.y + oy * geo.zoom;
+        let s = Stroke::new(1.0, T.accent_text);
+        cp.line_segment([pos2(sx, geo.canvas.min.y), pos2(sx, geo.canvas.max.y)], s);
+        cp.line_segment([pos2(geo.canvas.min.x, sy), pos2(geo.canvas.max.x, sy)], s);
+        // i18n-exempt: numeric stage coordinates while dragging ruler origin
+        let tip = format!("{:.0}, {:.0}", ox, oy);
+        cp.text(pos2(sx + 6.0, sy + 6.0), Align2::LEFT_TOP, tip, font(Type::DataSmall), T.accent_text);
     }
     for (rect, horizontal) in [(bars.top, true), (bars.left, false)] {
         let Some(rect) = rect else { continue };
         let p = painter.with_clip_rect(rect);
         p.rect_filled(rect, 0.0, T.panel_alt);
-        let (lo, hi, o) = if horizontal { (rect.min.x, rect.max.x, geo.origin.x) } else { (rect.min.y, rect.max.y, geo.origin.y) };
+        let (lo, hi, o) = if horizontal { (rect.min.x, rect.max.x, geo.origin.x + origin[0] * geo.zoom) } else { (rect.min.y, rect.max.y, geo.origin.y + origin[1] * geo.zoom) };
         let major = major_step(geo.zoom);
         let n = minor_count(major, geo.zoom);
         let minor = major / n;

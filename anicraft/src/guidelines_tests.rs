@@ -1,6 +1,6 @@
 //! Enforces docs/ui-guidelines.md: typography and colour come from `theme`, never raw values.
 
-const SOURCES: [(&str, &str); 36] = [
+const SOURCES: [(&str, &str); 37] = [
     ("rich_edit.rs", include_str!("rich_edit.rs")),
     ("windows.rs", include_str!("windows.rs")),
     ("ease_editor.rs", include_str!("ease_editor.rs")),
@@ -36,6 +36,7 @@ const SOURCES: [(&str, &str); 36] = [
     ("publish_panel.rs", include_str!("publish_panel.rs")),
     ("transform_panel.rs", include_str!("transform_panel.rs")),
     ("info_panel.rs", include_str!("info_panel.rs")),
+    ("scenes_panel.rs", include_str!("scenes_panel.rs")),
     ("main.rs", ""),
 ];
 

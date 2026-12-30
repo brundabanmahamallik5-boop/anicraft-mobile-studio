@@ -109,6 +109,7 @@ This page is generated from the editor's shortcut map, so it always matches the 
 | Properties Panel | Ctrl+F3 | ⌘F3 |
 | Library Panel | Ctrl+L | ⌘L |
 | Output Panel | F2 | F2 |
+| Scenes Panel | Shift+F2 | ⇧F2 |
 | Colour Panel | Ctrl+Shift+F9 | ⇧⌘F9 |
 | Swatches Panel | Ctrl+F9 | ⌘F9 |
 | History Panel | Ctrl+F10 | ⌘F10 |

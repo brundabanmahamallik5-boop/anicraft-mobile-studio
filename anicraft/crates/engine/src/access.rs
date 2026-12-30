@@ -347,6 +347,7 @@ pub const PATH_PARAMS: &[(&str, &[(&str, Access)])] = &[
     ("file.export_video", &[("path", Write), ("ffmpeg", Read)]),
     ("file.export_sprite_sheet", &[("path", Write)]),
     ("file.export_png_sequence", &[("dir", Write)]),
+    ("file.export_jpeg_sequence", &[("dir", Write)]),
     ("file.export_svg_sequence", &[("dir", Write)]),
     ("file.export_gif", &[("path", Write)]),
     ("file.export_apng", &[("path", Write)]),

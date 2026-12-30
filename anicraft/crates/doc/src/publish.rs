@@ -210,8 +210,53 @@ format_settings!(
         background: bool = false,
     }
 );
+/// Data format for a sprite sheet's frame map (`file.export_sprite_sheet`, P-036).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpriteSheetFormat {
+    /// TexturePacker / PixiJS / EaselJS JSON Hash (`<name>.json`).
+    #[default]
+    Json,
+    /// TexturePacker / Phaser 3 JSON Array (`<name>.json`).
+    Array,
+    /// Starling / Sparrow / Godot / Unity XML (`<name>.xml`).
+    Starling,
+}
+
+impl SpriteSheetFormat {
+    pub const ALL: [SpriteSheetFormat; 3] = [
+        SpriteSheetFormat::Json,
+        SpriteSheetFormat::Array,
+        SpriteSheetFormat::Starling,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            SpriteSheetFormat::Json => "json",
+            SpriteSheetFormat::Array => "array",
+            SpriteSheetFormat::Starling => "starling",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<SpriteSheetFormat> {
+        match key.trim().to_ascii_lowercase().as_str() {
+            "json" | "hash" | "json-hash" | "json_hash" => Some(SpriteSheetFormat::Json),
+            "array" | "json-array" | "json_array" => Some(SpriteSheetFormat::Array),
+            "starling" | "sparrow" | "xml" => Some(SpriteSheetFormat::Starling),
+            _ => None,
+        }
+    }
+
+    pub fn ext(self) -> &'static str {
+        match self {
+            SpriteSheetFormat::Starling => "xml",
+            SpriteSheetFormat::Json | SpriteSheetFormat::Array => "json",
+        }
+    }
+}
+
 format_settings!(
-    /// A sprite sheet and its JSON frame map (`file.export_sprite_sheet`).
+    /// A sprite sheet and its frame map (`file.export_sprite_sheet`).
     SpriteSheetSettings, PublishFormat::SpriteSheet, false, {
         range: FrameRange = FrameRange::default(),
         scale: f32 = 1.0,
@@ -219,6 +264,7 @@ format_settings!(
         columns: u32 = 0,
         padding: u32 = 0,
         background: bool = false,
+        format: SpriteSheetFormat = SpriteSheetFormat::Json,
     }
 );
 format_settings!(

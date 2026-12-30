@@ -38,11 +38,13 @@ pub enum Panel {
     Transform,
     /// Live cursor coordinates, sampled color under pointer, selection and stage readout (`Ctrl+I`, P-050).
     Info,
+    /// Movie scenes in playback order (`Shift+F2`, P-021).
+    Scenes,
 }
 
 impl Panel {
     /// In the Window menu's order.
-    pub const ALL: [Panel; 17] = [
+    pub const ALL: [Panel; 18] = [
         Panel::Actions,
         Panel::Align,
         Panel::Array,
@@ -56,6 +58,7 @@ impl Panel {
         Panel::MovieExplorer,
         Panel::Output,
         Panel::Properties,
+        Panel::Scenes,
         Panel::Swatches,
         Panel::Timeline,
         Panel::Tools,
@@ -82,6 +85,7 @@ impl Panel {
             Panel::FramePicker => "frame_picker",
             Panel::Transform => "transform",
             Panel::Info => "info",
+            Panel::Scenes => "scenes",
         }
     }
 
@@ -106,6 +110,7 @@ impl Panel {
             Panel::FramePicker => "view.panel.frame_picker",
             Panel::Transform => "view.panel.transform",
             Panel::Info => "view.panel.info",
+            Panel::Scenes => "view.panel.scenes",
         }
     }
 
@@ -137,6 +142,7 @@ impl Panel {
             Panel::FramePicker => tr_noop!("Frame Picker"),
             Panel::Transform => tr_noop!("Transform"),
             Panel::Info => tr_noop!("Info"),
+            Panel::Scenes => tr_noop!("Scenes"),
         }
     }
 
@@ -155,6 +161,7 @@ impl Panel {
             Panel::FramePicker => [380.0, 440.0],
             Panel::Transform => [300.0, 300.0],
             Panel::Info => [280.0, 220.0],
+            Panel::Scenes => [280.0, 320.0],
             _ => [320.0, 460.0],
         }
     }
@@ -771,7 +778,7 @@ fn default_home(p: Panel) -> Home {
         Panel::LayerDepth => (Side::Right, Some(Panel::Library)),
         // The Frame Picker opens floating, beside the stage it poses (it docks like any other).
         Panel::FramePicker => (Side::Right, Some(Panel::Library)),
-        Panel::Transform | Panel::Info => (Side::Right, Some(Panel::Align)),
+        Panel::Transform | Panel::Info | Panel::Scenes => (Side::Right, Some(Panel::Align)),
         Panel::Tools => (Side::Left, None),
     };
     Home { side, near, floating: matches!(p, Panel::Actions | Panel::FramePicker), beside: None, bar: p == Panel::Tools }

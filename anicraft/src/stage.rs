@@ -1800,7 +1800,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         painter.text(canvas.right_bottom() + vec2(-10.0, -8.0), egui::Align2::RIGHT_BOTTOM, badge, crate::theme::font(crate::theme::Type::Data), T.text_dim);
         draw_nav_hud(app, &painter, canvas);
         crate::a11y::surface(ui, &resp, tr!("Stage · Array preview"));
-        crate::rulers::paint(ui, &bars, geo, ui.input(|i| i.pointer.latest_pos()));
+        crate::rulers::paint(app, ui, &bars, geo, ui.input(|i| i.pointer.latest_pos()));
         return;
     }
     // The camera frame (or, previewing, the Camera tool's handle) comes first, under the
@@ -2254,7 +2254,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     // Its elements, one by one, while it has the keyboard (ADR 0064).
     crate::stage_a11y::show(app, ui, &resp, to_screen);
     // The rulers last, with the pointer's place marked on them (ADR 0076).
-    crate::rulers::paint(ui, &bars, geo, pointer.or_else(|| ui.input(|i| i.pointer.latest_pos())));
+    crate::rulers::paint(app, ui, &bars, geo, pointer.or_else(|| ui.input(|i| i.pointer.latest_pos())));
     draw_nav_hud(app, &painter, canvas);
 }
 
@@ -3659,6 +3659,7 @@ mod pattern_tests {
             group: None,
             image: None,
             smooth: true,
+            stroke_image: None,
             warp: None,
         }
     }

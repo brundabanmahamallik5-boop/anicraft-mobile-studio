@@ -357,26 +357,113 @@ fn script_status(ui: &mut egui::Ui, src: &SourceScript, links: &[anicraft_engine
 fn script_view(app: &mut App, ui: &mut egui::Ui, t: &FrameTarget, src: Option<&SourceScript>) {
     let language = src.map_or(Language::default(), |s| s.language);
     let mut pick = None;
-    form_row(ui, FORM_LABEL_DOCK, tr!("Language"), |ui| {
-        ui.add_enabled_ui(src.is_some(), |ui| {
-            egui::ComboBox::from_id_salt("act_language").width(crate::theme::fit(ui, 180.0)).selected_text(crate::i18n::t(language.label())).show_ui(ui, |ui| {
-                for l in Language::ALL {
-                    if ui.selectable_label(l == language, crate::i18n::t(l.label())).clicked() && l != language {
-                        pick = Some(l);
+    let mut snippet: Option<String> = None;
+    ui.horizontal_wrapped(|ui| {
+        form_row(ui, FORM_LABEL_DOCK, tr!("Language"), |ui| {
+            ui.add_enabled_ui(src.is_some(), |ui| {
+                egui::ComboBox::from_id_salt("act_language").width(crate::theme::fit(ui, 160.0)).selected_text(crate::i18n::t(language.label())).show_ui(ui, |ui| {
+                    for l in Language::ALL {
+                        if ui.selectable_label(l == language, crate::i18n::t(l.label())).clicked() && l != language {
+                            pick = Some(l);
+                        }
                     }
-                }
-            })
-            .response
-            .set_name(tr!("Script language"));
+                })
+                .response
+                .set_name(tr!("Script language"));
+            });
+            if let Some(s) = src {
+                ui.label(text(Type::Data, trn!("{n} line", "{n} lines", s.lines())).color(T.text_dim));
+            }
         });
-        if let Some(s) = src {
-            ui.label(text(Type::Data, trn!("{n} line", "{n} lines", s.lines())).color(T.text_dim));
-        }
+        let first_inst = Choices::new(&app.s.doc, &t.timeline, t.main).targets.into_iter().next().map(|(n, _)| n).unwrap_or_else(|| "btn".to_string()); // i18n-exempt: ActionScript identifier fallback
+        ui.menu_button(tr!("Code Snippets"), |ui| {
+            ui.menu_button(tr!("Timeline Navigation"), |ui| {
+                if ui.button(tr!("Stop at this frame")).clicked() {
+                    snippet = Some("stop();".into()); // i18n-exempt: ActionScript 3.0 snippet
+                    ui.close();
+                }
+                if ui.button(tr!("Play timeline")).clicked() {
+                    snippet = Some("play();".into()); // i18n-exempt: ActionScript 3.0 snippet
+                    ui.close();
+                }
+                if ui.button(tr!("Go to frame 1 and play")).clicked() {
+                    snippet = Some("gotoAndPlay(1);".into()); // i18n-exempt: ActionScript 3.0 snippet
+                    ui.close();
+                }
+                if ui.button(tr!("Go to frame 1 and stop")).clicked() {
+                    snippet = Some("gotoAndStop(1);".into()); // i18n-exempt: ActionScript 3.0 snippet
+                    ui.close();
+                }
+                if ui.button(tr!("Next frame")).clicked() {
+                    snippet = Some("nextFrame();".into()); // i18n-exempt: ActionScript 3.0 snippet
+                    ui.close();
+                }
+                if ui.button(tr!("Previous frame")).clicked() {
+                    snippet = Some("prevFrame();".into()); // i18n-exempt: ActionScript 3.0 snippet
+                    ui.close();
+                }
+                if ui.button(tr!("Next scene")).clicked() {
+                    snippet = Some("nextScene();".into()); // i18n-exempt: ActionScript 3.0 snippet
+                    ui.close();
+                }
+                if ui.button(tr!("Previous scene")).clicked() {
+                    snippet = Some("prevScene();".into()); // i18n-exempt: ActionScript 3.0 snippet
+                    ui.close();
+                }
+            });
+            ui.menu_button(tr!("Interactive & Clips"), |ui| {
+                if ui.button(tr!("Click to go to frame and play")).clicked() {
+                    snippet = Some(format!("{first_inst}.addEventListener(MouseEvent.CLICK, function():void {{\n    gotoAndPlay(1);\n}});")); // i18n-exempt: ActionScript 3.0 snippet
+                    ui.close();
+                }
+                if ui.button(tr!("Click to play or resume")).clicked() {
+                    snippet = Some(format!("{first_inst}.addEventListener(MouseEvent.CLICK, function():void {{\n    play();\n}});")); // i18n-exempt: ActionScript 3.0 snippet
+                    ui.close();
+                }
+                if ui.button(tr!("Rollover fade effect")).clicked() {
+                    snippet = Some(format!(
+                        "{n}.addEventListener(MouseEvent.ROLL_OVER, function():void {{\n    {n}.alpha = 0.6;\n}});\n{n}.addEventListener(MouseEvent.ROLL_OUT, function():void {{\n    {n}.alpha = 1.0;\n}});", // i18n-exempt: ActionScript 3.0 snippet
+                        n = first_inst
+                    ));
+                    ui.close();
+                }
+            });
+            ui.menu_button(tr!("Properties & Debug"), |ui| {
+                if ui.button(tr!("Fade to 50% alpha")).clicked() {
+                    snippet = Some(format!("{first_inst}.alpha = 0.5;")); // i18n-exempt: ActionScript 3.0 snippet
+                    ui.close();
+                }
+                if ui.button(tr!("Hide instance")).clicked() {
+                    snippet = Some(format!("{first_inst}.visible = false;")); // i18n-exempt: ActionScript 3.0 snippet
+                    ui.close();
+                }
+                if ui.button(tr!("Move position (X / Y)")).clicked() {
+                    snippet = Some(format!("{first_inst}.x = 200;\n{first_inst}.y = 150;")); // i18n-exempt: ActionScript 3.0 snippet
+                    ui.close();
+                }
+                if ui.button(tr!("Trace output message")).clicked() {
+                    snippet = Some("trace(\"AniCraft ready\");".into()); // i18n-exempt: ActionScript 3.0 snippet
+                    ui.close();
+                }
+            });
+        }).response.on_hover_text(tr!("Insert a ready-to-run ActionScript 3.0 snippet without typing boilerplate"));
     });
     if let Some(l) = pick {
         let mut p = t.base.clone();
         p["language"] = json!(l.key());
         app.run("script.set", p);
+    }
+    if let Some(code_snippet) = snippet {
+        let existing = src.map(|s| s.text.as_str()).unwrap_or("").trim_end_matches(['\r', '\n']);
+        let next = if existing.is_empty() { code_snippet } else { format!("{existing}\n{code_snippet}") };
+        app.actions.script_at = Some(t.at);
+        let mut p = t.base.clone();
+        p["text"] = json!(next);
+        if src.is_none() {
+            p["language"] = json!(Language::default().key());
+        }
+        app.run("script.set", p);
+        return;
     }
     // The text, with line endings shown as typed (a file's CR LF reads as one break).
     let shown = src.map(|s| if s.text.contains('\r') { s.text.replace("\r\n", "\n") } else { s.text.clone() }).unwrap_or_default();
@@ -786,18 +873,97 @@ fn edit_list(ui: &mut egui::Ui, scope: &str, list: &[Action], cx: &Choices<'_>) 
             }
         });
     }
-    let mut added = None;
+    let mut added: Vec<Action> = Vec::new();
     ui.add_space(4.0);
-    ui.menu_button(tr!("Add action"), |ui| {
-        for (op, label) in KINDS {
-            if ui.button(crate::i18n::t(label)).clicked() {
-                added = Action::new(op);
-                ui.close();
+    let first_target = cx.targets.first().map_or_else(Target::this, |(n, _)| Target::new(n.clone()));
+    ui.horizontal_wrapped(|ui| {
+        ui.menu_button(tr!("Add action"), |ui| {
+            for (op, label) in KINDS {
+                if ui.button(crate::i18n::t(label)).clicked()
+                    && let Some(a) = Action::new(op)
+                {
+                    added.push(a);
+                    ui.close();
+                }
             }
-        }
+        });
+        ui.menu_button(tr!("Code Snippets"), |ui| {
+            ui.menu_button(tr!("Timeline Navigation"), |ui| {
+                if ui.button(tr!("Stop at this frame")).clicked() {
+                    added.push(Action::Stop { target: Target::this() });
+                    ui.close();
+                }
+                if ui.button(tr!("Play timeline")).clicked() {
+                    added.push(Action::Play { target: Target::this() });
+                    ui.close();
+                }
+                if ui.button(tr!("Go to frame 1 and play")).clicked() {
+                    added.push(Action::GotoAndPlay { target: Target::this(), frame: FrameRef::Number(1), scene: None });
+                    ui.close();
+                }
+                if ui.button(tr!("Go to frame 1 and stop")).clicked() {
+                    added.push(Action::GotoAndStop { target: Target::this(), frame: FrameRef::Number(1), scene: None });
+                    ui.close();
+                }
+                if ui.button(tr!("Next frame")).clicked() {
+                    added.push(Action::NextFrame { target: Target::this() });
+                    ui.close();
+                }
+                if ui.button(tr!("Previous frame")).clicked() {
+                    added.push(Action::PrevFrame { target: Target::this() });
+                    ui.close();
+                }
+                if ui.button(tr!("Next scene")).clicked() {
+                    added.push(Action::NextScene);
+                    ui.close();
+                }
+                if ui.button(tr!("Previous scene")).clicked() {
+                    added.push(Action::PrevScene);
+                    ui.close();
+                }
+            });
+            ui.menu_button(tr!("Interactive & Clips"), |ui| {
+                if ui.button(tr!("Play target clip")).clicked() {
+                    added.push(Action::Play { target: first_target.clone() });
+                    ui.close();
+                }
+                if ui.button(tr!("Stop target clip")).clicked() {
+                    added.push(Action::Stop { target: first_target.clone() });
+                    ui.close();
+                }
+                if ui.button(tr!("Jump target to frame 1")).clicked() {
+                    added.push(Action::GotoAndPlay { target: first_target.clone(), frame: FrameRef::Number(1), scene: None });
+                    ui.close();
+                }
+            });
+            ui.menu_button(tr!("Properties & Debug"), |ui| {
+                if ui.button(tr!("Fade to 50% alpha")).clicked() {
+                    added.push(Action::SetProperty { target: first_target.clone(), property: Property::Alpha, value: 0.5 });
+                    ui.close();
+                }
+                if ui.button(tr!("Hide instance")).clicked() {
+                    added.push(Action::SetProperty { target: first_target.clone(), property: Property::Visible, value: 0.0 });
+                    ui.close();
+                }
+                if ui.button(tr!("Show instance")).clicked() {
+                    added.push(Action::SetProperty { target: first_target.clone(), property: Property::Visible, value: 1.0 });
+                    ui.close();
+                }
+                if ui.button(tr!("Move right (+100 px)")).clicked() {
+                    added.push(Action::SetProperty { target: first_target.clone(), property: Property::X, value: 100.0 });
+                    ui.close();
+                }
+                if ui.button(tr!("Trace output message")).clicked() {
+                    added.push(Action::Trace { message: tr!("Checkpoint").to_string() });
+                    ui.close();
+                }
+            });
+        })
+        .response
+        .on_hover_text(tr!("Insert a ready-made action snippet in one tap"));
     });
-    if let Some(a) = added {
-        v.push(a);
+    if !added.is_empty() {
+        v.extend(added);
         return Some((v, false));
     }
     let (i, c) = out?;
@@ -988,4 +1154,31 @@ fn fields(ui: &mut egui::Ui, a: &mut Action, cx: &Choices<'_>) -> Option<bool> {
         Action::Stop { .. } | Action::Play { .. } | Action::NextFrame { .. } | Action::PrevFrame { .. } | Action::NextScene | Action::PrevScene => {}
     }
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn code_snippets_render_in_both_actions_and_script_modes() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        crate::theme::apply(&ctx);
+        let mut app = App::with_context(&ctx, anicraft_engine::Session::default(), Some(PathBuf::from("unused.png")));
+        app.show_panel(crate::dock::Panel::Actions);
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1280.0, 800.0))), ..Default::default() };
+        let mut out = ctx.run_ui(input.clone(), |ui| app.frame(ui));
+        out.textures_delta.clear();
+        let labels: Vec<String> = out.platform_output.accesskit_update.expect("tree").nodes.iter().filter_map(|(_, n)| n.label().map(str::to_string)).collect();
+        assert!(labels.iter().any(|l| l == "Code Snippets"), "Actions Code Snippets button present: {labels:?}");
+
+        let lid = app.s.layer;
+        app.actions.script_at = Some((None, lid, 0));
+        let mut out = ctx.run_ui(input, |ui| app.frame(ui));
+        out.textures_delta.clear();
+        let labels: Vec<String> = out.platform_output.accesskit_update.expect("tree").nodes.iter().filter_map(|(_, n)| n.label().map(str::to_string)).collect();
+        assert!(labels.iter().any(|l| l == "Code Snippets"), "Script Code Snippets button present: {labels:?}");
+    }
 }

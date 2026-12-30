@@ -101,6 +101,7 @@ mod process_identity;
 #[cfg(not(target_arch = "wasm32"))]
 mod profile_root;
 mod recent;
+mod scenes_panel;
 #[cfg(not(target_arch = "wasm32"))]
 mod remote;
 #[cfg(not(target_arch = "wasm32"))]

@@ -174,15 +174,24 @@ fn tool_swatches(app: &mut App, ui: &mut egui::Ui) {
     ui.ctx().data_mut(|d| d.insert_temp(Id::unique("test_toolbar_swatches"), (back, front)));
     let st = &app.s.style;
     let hot = |r: &egui::Response| if r.hovered() { T.selection } else { T.border };
-    ui.painter().rect_filled(back, T.rc(), if st.use_fill { to_color32(st.fill) } else { T.field });
+    if st.use_fill {
+        crate::colour_panel::paint_preview(ui.painter(), back.shrink(1.0), Some(&st.fill_paint()));
+    } else {
+        ui.painter().rect_filled(back, T.rc(), T.field);
+    }
     ui.painter().rect_stroke(back, T.rc(), Stroke::new(1.0, hot(&fill_resp)), StrokeKind::Inside);
-    ui.painter().rect_filled(front, T.rc(), T.panel);
-    ui.painter().rect_stroke(front.shrink(1.0), T.rc(), Stroke::new(5.0, if st.use_stroke { to_color32(st.stroke) } else { T.field }), StrokeKind::Inside);
+    if st.use_stroke && st.stroke_paint.is_some() {
+        crate::colour_panel::paint_preview(ui.painter(), front.shrink(1.0), Some(&st.stroke_paint()));
+        ui.painter().rect_filled(front.shrink(6.0), T.rc(), T.panel);
+    } else {
+        ui.painter().rect_filled(front, T.rc(), T.panel);
+        ui.painter().rect_stroke(front.shrink(1.0), T.rc(), Stroke::new(5.0, if st.use_stroke { to_color32(st.stroke) } else { T.field }), StrokeKind::Inside);
+    }
     ui.painter().rect_stroke(front, T.rc(), Stroke::new(1.0, hot(&stroke_resp)), StrokeKind::Inside);
     for (fill, resp) in [(true, fill_resp), (false, stroke_resp)] {
         let name = if fill { tr!("Fill colour") } else { tr!("Stroke colour") };
         a11y::control(ui, &resp, Role::ColorWell, name, None);
-        let resp = resp.on_hover_text(if fill { tr!("Fill colour: click to pick the colour and how clear it is. Each stop of a gradient has its own.") } else { tr!("Stroke colour: click to pick the colour and how clear it is") });
+        let resp = resp.on_hover_text(if fill { tr!("Fill colour: click to pick the colour and how clear it is. Each stop of a gradient has its own.") } else { tr!("Stroke colour: click for its colour, gradient or bitmap stroke") });
         // As in Animate, the square clicked last is the one swatches set (ADR 0078).
         if resp.clicked() {
             app.colour_target = if fill { crate::swatches_panel::ColourTarget::Fill } else { crate::swatches_panel::ColourTarget::Stroke };
@@ -194,12 +203,12 @@ fn tool_swatches(app: &mut App, ui: &mut egui::Ui) {
         if fill && std::mem::take(&mut app.open_fill_swatch) {
             egui::Popup::open_id(ui.ctx(), resp.id.with("colour_popup"));
         }
-        // The fill opens the one colour picker with the fill's type on top (ADR 0074): what the
-        // selection is filled with, else the swatch. Solid colours and None go on as below.
+        // Both swatches open the unified colour/gradient/bitmap picker (ADR 0074).
+        let bitmaps = crate::colour_panel::bitmaps(app);
         let picked = if fill {
             let (paint, selected) = crate::colour_panel::current(app);
             let shown = (selected || st.use_fill).then_some(paint);
-            match crate::colour_panel::popup_for(ui, &resp, resp.id.with("colour_popup"), shown.as_ref(), &crate::colour_panel::bitmaps(app)) {
+            match crate::colour_panel::popup_for(ui, &resp, resp.id.with("colour_popup"), shown.as_ref(), &bitmaps) {
                 Some(crate::colour_panel::FillEdit::Solid(p)) => {
                     c = p;
                     none = false;
@@ -217,7 +226,24 @@ fn tool_swatches(app: &mut App, ui: &mut egui::Ui) {
                 None => false,
             }
         } else {
-            crate::colour::popup_for(ui, &resp, resp.id.with("colour_popup"), &mut c, true, Some(&mut none))
+            let (shown, _) = crate::colour_panel::stroke_current(app);
+            match crate::colour_panel::stroke_popup_for(ui, &resp, resp.id.with("colour_popup"), shown.as_ref(), &bitmaps) {
+                Some(crate::colour_panel::FillEdit::Solid(p)) => {
+                    c = p;
+                    none = false;
+                    true
+                }
+                Some(crate::colour_panel::FillEdit::None(n)) => {
+                    none = n;
+                    true
+                }
+                Some(edit) => {
+                    app.s.style.use_stroke = true;
+                    crate::colour_panel::apply_stroke_set(app, &edit, true);
+                    false
+                }
+                None => false,
+            }
         };
         if picked {
             // No Colour toggled says which; a colour picked turns the colour back on.
@@ -232,7 +258,7 @@ fn tool_swatches(app: &mut App, ui: &mut egui::Ui) {
             } else {
                 style.use_stroke = !none;
                 if !none {
-                    style.stroke = pick;
+                    style.set_stroke_color(pick);
                 }
             }
             // Selected shapes take it too (one undo step for a drag in the mixer).
@@ -689,67 +715,124 @@ fn with_alpha(c: [u8; 3], a: f32) -> Rgba {
 /// White as in Animate.
 pub(crate) fn colour_panel(app: &mut App, ui: &mut egui::Ui) {
     let mut st = app.s.style.clone();
-    let to_rgba = |c: [u8; 4]| Rgba::new(f32::from(c[0]) / 255.0, f32::from(c[1]) / 255.0, f32::from(c[2]) / 255.0, f32::from(c[3]) / 255.0);
-    let (mut stroke, mut fill) = (rgba(st.stroke), rgba(st.fill));
-    let (mut stroke_changed, mut fill_changed) = (false, false);
+    let (mut stroke_paint, _) = crate::colour_panel::stroke_current(app);
+    let (fill_cur, _) = crate::colour_panel::current(app);
+    let fill_paint = (!app.s.selection.is_empty() || st.use_fill).then_some(fill_cur);
+    let bitmaps = crate::colour_panel::bitmaps(app);
     let mut target = app.colour_target;
-    // The swatch under the pointer, previewed on the selection (#436).
-    let (mut stroke_hover, mut fill_hover) = (None, None);
+    let mut stroke_hover = None;
+    let mut fill_hover = None;
+    let mut swap = false;
+    let mut bw = false;
+    let stroke_label = |p: Option<&Paint>| match p {
+        None => tr!("None").to_string(),
+        Some(Paint::Solid(c)) => crate::colour::to_hex(rgba(*c), true),
+        Some(p) => fill_kind_label(Some(p)).unwrap_or("").to_string(),
+    };
+    let mut stroke_edit = None;
+    let mut fill_edit = None;
     row(ui, tr!("Stroke"), |ui| {
-        let r = crate::colour::button_alpha(ui, &mut stroke).named(tr!("Stroke colour"));
-        stroke_hover = crate::colour::hovered_swatch(ui.ctx(), &r);
+        let (r, edit) = crate::colour_panel::stroke_swatch(ui, stroke_paint.as_ref(), &bitmaps);
+        if let (Some(h), Some(Paint::Solid(c))) = (crate::colour::hovered_swatch(ui.ctx(), &r), &stroke_paint) {
+            stroke_hover = Some(with_alpha(h, c.a));
+        }
+        let r = r.named(tr!("Stroke colour")).on_hover_text(tr!("Stroke: click for its colour, gradient or bitmap stroke"));
         if r.clicked() {
             target = crate::swatches_panel::ColourTarget::Stroke;
         }
-        stroke_changed = r.changed();
-        ui.label(text(Type::Data, crate::colour::to_hex(stroke, true)).color(T.text_dim));
+        stroke_edit = edit;
+        ui.label(text(Type::Data, stroke_label(stroke_paint.as_ref())).color(T.text_dim));
     });
     row(ui, tr!("Fill"), |ui| {
-        let r = crate::colour::button_alpha(ui, &mut fill).named(tr!("Fill colour"));
-        fill_hover = crate::colour::hovered_swatch(ui.ctx(), &r);
+        let (r, edit) = crate::colour_panel::swatch(ui, fill_paint.as_ref(), &bitmaps);
+        if let (Some(h), Some(Paint::Solid(c))) = (crate::colour::hovered_swatch(ui.ctx(), &r), &fill_paint) {
+            fill_hover = Some(with_alpha(h, c.a));
+        }
+        let r = r.named(tr!("Fill colour")).on_hover_text(tr!("Fill: click for its colour and how clear it is, or a gradient or bitmap fill"));
         if r.clicked() {
             target = crate::swatches_panel::ColourTarget::Fill;
         }
-        fill_changed = r.changed();
-        ui.label(text(Type::Data, crate::colour::to_hex(fill, true)).color(T.text_dim));
+        fill_edit = edit;
+        ui.label(text(Type::Data, stroke_label(fill_paint.as_ref())).color(T.text_dim));
     });
-    let mut undo = tr_noop!("Colour");
     ui.horizontal_wrapped(|ui| {
         if ui.button(tr!("Swap")).on_hover_text(tr!("Swap the stroke and fill colours")).clicked() {
-            (stroke, fill) = (fill, stroke);
-            (stroke_changed, fill_changed, undo) = (true, true, tr_noop!("Swap Colours"));
+            swap = true;
         }
         if ui.button(tr!("Black and White")).on_hover_text(tr!("A black stroke and a white fill")).clicked() {
-            (stroke, fill) = ([0, 0, 0, 255], [255, 255, 255, 255]);
-            (stroke_changed, fill_changed, undo) = (true, true, tr_noop!("Black and White"));
+            bw = true;
         }
     });
     app.colour_target = target;
     if let Some(h) = stroke_hover {
-        app.preview_paint(PaintPreview::Stroke(with_alpha(h, f32::from(stroke[3]) / 255.0)));
+        app.preview_paint(PaintPreview::Stroke(h));
     }
     if let Some(h) = fill_hover {
-        app.preview_paint(PaintPreview::Fill(with_alpha(h, f32::from(fill[3]) / 255.0)));
+        app.preview_paint(PaintPreview::Fill(h));
     }
     crate::swatches_panel::target_toggle(app, ui);
-    if !(stroke_changed || fill_changed) {
+    if let Some(edit) = stroke_edit {
+        match edit {
+            crate::colour_panel::FillEdit::Solid(p) => {
+                let c = Rgba::new(f32::from(p[0]) / 255.0, f32::from(p[1]) / 255.0, f32::from(p[2]) / 255.0, f32::from(p[3]) / 255.0);
+                app.s.style.use_stroke = true;
+                app.s.style.set_stroke_color(c);
+                if !app.s.selection.is_empty() {
+                    live(app, tr_noop!("Stroke colour"), "element.set_stroke", json!({"color": crate::colour::to_hex(p, true)}));
+                }
+            }
+            crate::colour_panel::FillEdit::None(n) => {
+                app.s.style.use_stroke = !n;
+                if !app.s.selection.is_empty() {
+                    app.run("element.set_stroke", json!({"on": !n}));
+                }
+            }
+            edit => {
+                app.s.style.use_stroke = true;
+                crate::colour_panel::apply_stroke_set(app, &edit, true);
+            }
+        }
+        return;
+    }
+    if let Some(edit) = fill_edit {
+        match edit {
+            crate::colour_panel::FillEdit::Solid(p) => {
+                let c = Rgba::new(f32::from(p[0]) / 255.0, f32::from(p[1]) / 255.0, f32::from(p[2]) / 255.0, f32::from(p[3]) / 255.0);
+                app.s.style.use_fill = true;
+                app.s.style.set_fill_color(c);
+                if !app.s.selection.is_empty() {
+                    live(app, tr_noop!("Fill colour"), "element.set_fill", json!({"color": crate::colour::to_hex(p, true)}));
+                }
+            }
+            crate::colour_panel::FillEdit::None(n) => {
+                app.s.style.use_fill = !n;
+                if !app.s.selection.is_empty() {
+                    app.run("element.set_fill", json!({"on": !n}));
+                }
+            }
+            edit => {
+                app.s.style.use_fill = true;
+                crate::colour_panel::apply_set(app, &edit, true);
+            }
+        }
+        return;
+    }
+    if !(swap || bw) {
         ui.label(text(Type::Caption, if app.s.selection.is_empty() { tr!("New shapes and text use these colours.") } else { tr!("Changes apply to the selection and to new drawing.") }));
         return;
     }
-    if stroke_changed {
-        st.stroke = to_rgba(stroke);
-    }
-    if fill_changed {
-        st.set_fill_color(to_rgba(fill));
-    }
+    let undo = if swap { tr_noop!("Swap Colours") } else { tr_noop!("Black and White") };
+    let (sc, fc) = if swap { (rgba(st.fill), rgba(st.stroke)) } else { ([0, 0, 0, 255], [255, 255, 255, 255]) };
+    let to_rgba = |c: [u8; 4]| Rgba::new(f32::from(c[0]) / 255.0, f32::from(c[1]) / 255.0, f32::from(c[2]) / 255.0, f32::from(c[3]) / 255.0);
+    st.set_stroke_color(to_rgba(sc));
+    st.set_fill_color(to_rgba(fc));
+    st.use_stroke = true;
+    st.use_fill = true;
     app.s.style = st;
+    let _ = stroke_paint.take();
     if !app.s.selection.is_empty() {
-        if stroke_changed {
-            live(app, undo, "element.set_stroke", json!({"color": crate::colour::to_hex(stroke, true)}));
-        }
-        if fill_changed {
-            live(app, undo, "element.set_fill", json!({"color": crate::colour::to_hex(fill, true)}));
-        }
+        live(app, undo, "element.set_stroke", json!({"color": crate::colour::to_hex(sc, true)}));
+        live(app, undo, "element.set_fill", json!({"color": crate::colour::to_hex(fc, true)}));
     }
 }
 
@@ -1653,15 +1736,21 @@ fn selection_props(app: &mut App, ui: &mut egui::Ui, e: &anicraft_engine::doc::E
             if let Some(Paint::Bitmap { bitmap, .. }) = &sh.fill {
                 bitmap_row(app, ui, *bitmap, m.bitmap);
             }
-            let mut sc = rgba(sh.stroke.as_ref().map_or(app.s.style.stroke, |s| s.color));
+            let stroke_paint = sh.stroke.as_ref().map(anicraft_engine::doc::Stroke::paint);
             let mut sw = sh.stroke.as_ref().map_or(app.s.style.stroke_width, |s| s.width);
             row(ui, tr!("Stroke"), |ui| {
-                let r = crate::colour::button_alpha(ui, &mut sc);
-                if let Some(h) = crate::colour::hovered_swatch(ui.ctx(), &r).filter(|_| sh.stroke.is_some()) {
-                    app.preview_paint(PaintPreview::Stroke(with_alpha(h, f32::from(sc[3]) / 255.0)));
+                let (r, edit) = crate::colour_panel::stroke_swatch(ui, stroke_paint.as_ref(), &bitmaps);
+                if let (Some(h), Some(Paint::Solid(c))) = (crate::colour::hovered_swatch(ui.ctx(), &r), &stroke_paint) {
+                    app.preview_paint(PaintPreview::Stroke(with_alpha(h, c.a)));
                 }
-                if r.named(tr!("Stroke colour")).on_hover_text(tr!("Stroke colour: click to pick the colour and how clear it is")).changed() {
-                    live(app, tr_noop!("Stroke colour"), "element.set_stroke", json!({"color": crate::colour::to_hex(sc, true)}));
+                r.named(tr!("Stroke colour")).on_hover_text(tr!("Stroke: click for its colour, gradient or bitmap stroke"));
+                match edit {
+                    Some(crate::colour_panel::FillEdit::Solid(p)) => live(app, tr_noop!("Stroke colour"), "element.set_stroke", json!({"color": crate::colour::to_hex(p, true)})),
+                    Some(crate::colour_panel::FillEdit::None(n)) => {
+                        app.run("element.set_stroke", json!({"on": !n}));
+                    }
+                    Some(edit) => crate::colour_panel::apply_stroke_set(app, &edit, true),
+                    None => {}
                 }
                 // On/off like the fill, so the width can stop at a hairline: dragging it all the
                 // way down lands on 0.1 instead of removing the stroke (#393). A width already
@@ -1672,6 +1761,9 @@ fn selection_props(app: &mut App, ui: &mut egui::Ui, e: &anicraft_engine::doc::E
                 }
                 if ui.add(egui::DragValue::new(&mut sw).suffix(" px").speed(0.1).range(STROKE_HAIRLINE..=200.0).clamp_existing_to_range(false).max_decimals(1)).named(tr!("Stroke width")).on_hover_text(tr!("Stroke width: drag all the way down for a hairline")).changed() {
                     live(app, tr_noop!("Stroke width"), "element.set_stroke", json!({"width": sw.max(STROKE_HAIRLINE)}));
+                }
+                if let Some(what) = fill_kind_label(sh.stroke.as_ref().and_then(|s| s.paint.as_ref())) {
+                    ui.label(text(Type::Caption, what));
                 }
                 mixed(ui, m.stroke);
             });

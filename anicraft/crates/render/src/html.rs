@@ -549,6 +549,9 @@ impl<'a> Bake<'a> {
             let mut s = color(st.color);
             s.push(num(st.width, 1e3));
             o.insert("s".into(), Value::Array(s));
+            if let Some(p) = &st.paint {
+                o.insert("sp".into(), json!(self.paint(p)));
+            }
             if !st.style.is_default() {
                 o.insert("k".into(), line_style(st));
             }
@@ -702,7 +705,7 @@ impl<'a> Bake<'a> {
                         }
                         let outline = stroke_outline(&s.path, &el.transform, st, crate::TOLERANCE);
                         if !outline.is_empty() {
-                            let fill = Paint::Solid(st.color);
+                            let fill = st.paint().transformed(&el.transform);
                             out.push(self.shape(&Arc::new(outline), &Affine::IDENTITY, &el.color.transform(), Some(&fill), None, FillRule::NonZero));
                         }
                     }

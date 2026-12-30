@@ -155,6 +155,7 @@ fn item(path: Path, transform: Affine, fill: Option<Paint>, stroke: Option<Strok
         group: None,
         image: None,
         smooth: true,
+        stroke_image: None,
         warp: None,
     }
 }

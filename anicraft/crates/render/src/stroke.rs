@@ -801,11 +801,25 @@ pub fn stroke_outline(path: &Path, m: &Affine, st: &Stroke, tolerance: f32) -> P
 /// right after its shape (same layer, element, clip, group and colour effect), so vector exports
 /// show what the renderer shows. Borrowed unchanged when there are none.
 pub fn outline_variable_strokes(dl: &DisplayList) -> std::borrow::Cow<'_, DisplayList> {
+    outline_strokes_where(dl, false)
+}
+
+/// Like [`outline_variable_strokes`], also outlining uniform strokes with a non-solid paint (for
+/// formats such as Lottie that only stroke solid colours directly).
+pub fn outline_painted_and_variable_strokes(dl: &DisplayList) -> std::borrow::Cow<'_, DisplayList> {
+    outline_strokes_where(dl, true)
+}
+
+fn outline_strokes_where(dl: &DisplayList, include_painted: bool) -> std::borrow::Cow<'_, DisplayList> {
     let varies = |i: &DisplayItem| {
         i.masks.is_none()
             && !i.guide
             && i.outline.is_none()
-            && i.stroke.as_ref().is_some_and(|s| s.profile.is_some() || s.style.dash.as_ref().is_some_and(Dash::is_artistic))
+            && i.stroke.as_ref().is_some_and(|s| {
+                s.profile.is_some()
+                    || s.style.dash.as_ref().is_some_and(Dash::is_artistic)
+                    || (include_painted && s.paint.is_some())
+            })
     };
     if !dl.items.iter().any(varies) {
         return std::borrow::Cow::Borrowed(dl);
@@ -824,7 +838,22 @@ pub fn outline_variable_strokes(dl: &DisplayList) -> std::borrow::Cow<'_, Displa
         }
         let outline = stroke_outline(&it.path, &it.transform, st, crate::TOLERANCE);
         if !outline.is_empty() {
-            items.push(DisplayItem { path: std::sync::Arc::new(outline), transform: Affine::IDENTITY, fill: Some(anicraft_doc::Paint::Solid(st.color)), stroke: None, fill_rule: anicraft_geom::FillRule::NonZero, image: None, ..it.clone() });
+            let paint = st.paint().transformed(&it.transform);
+            let (st_px, st_sm) = match &it.stroke_image {
+                Some((px, sm)) => (Some(px.clone()), *sm),
+                None => (None, true),
+            };
+            items.push(DisplayItem {
+                path: std::sync::Arc::new(outline),
+                transform: Affine::IDENTITY,
+                fill: Some(paint),
+                stroke: None,
+                fill_rule: anicraft_geom::FillRule::NonZero,
+                image: st_px,
+                smooth: st_sm,
+                stroke_image: None,
+                ..it.clone()
+            });
         }
     }
     std::borrow::Cow::Owned(DisplayList { links: Vec::new(), clip_modes: dl.clip_modes.clone(), items, clip_parents: dl.clip_parents.clone(), groups: dl.groups.clone(), left_out: dl.left_out })
@@ -1097,6 +1126,7 @@ mod tests {
             group: None,
             image: None,
             smooth: true,
+            stroke_image: None,
             warp: None,
         };
         let dl = DisplayList { left_out: false, links: Vec::new(), clip_modes: Vec::new(), items: vec![item], clip_parents: Vec::new(), groups: Vec::new() };

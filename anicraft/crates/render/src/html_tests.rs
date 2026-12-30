@@ -1842,3 +1842,27 @@ fn layers_that_follow_a_parent_layer_come_across() {
     let page = to_html(&arm, &HtmlOptions::default()).unwrap().html;
     assert!(page.contains("\"r\":["), "followers carry their space");
 }
+
+#[test]
+fn gradient_stroke_exports_and_renders_on_html_canvas() {
+    let mut doc = Document::default();
+    let grad = Paint::linear(
+        Vec2::new(0.0, 0.0),
+        Vec2::new(60.0, 0.0),
+        vec![
+            GradientStop { offset: 0.0, color: Rgba::hex(0xff0000) },
+            GradientStop { offset: 1.0, color: Rgba::hex(0x0000ff) },
+        ],
+    );
+    let mut sh = Shape::filled(Path::rect(10.0, 10.0, 60.0, 20.0), Paint::Solid(Rgba::WHITE));
+    sh.stroke = Some(anicraft_doc::Stroke::new(Rgba::BLACK, 6.0).with_paint(grad));
+    let el = Arc::new(Element { id: ElementId(10), name: String::new(), transform: Affine::IDENTITY, color: ColorEffect::default(), kind: ElementKind::Shape(sh) });
+    Arc::make_mut(&mut doc.timeline_mut(0).layers[0]).keyframe_mut(0).unwrap().elements = vec![el];
+    let m = movie(&doc, &HtmlOptions::default());
+    let shape_json = &m.json["contents"][0]["l"][0]["e"][0];
+    assert!(shape_json.get("sp").is_some(), "stroke paint index emitted: {shape_json}");
+    let mut js = Js::new(&m);
+    js.eval("P.start().output");
+    let sp = js.eval("(function () { var hit = null; P.evaluate({ item: function (i) { hit = i.sp; } }); return hit !== undefined && hit !== null; })()");
+    assert_eq!(sp, json!(true), "runtime display list keeps stroke paint handle");
+}

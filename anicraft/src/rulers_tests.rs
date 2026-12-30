@@ -192,3 +192,39 @@ fn the_screenshot_states_draw() {
         assert_eq!(app.aids_dialogs.grid.is_some(), which == "editgrid");
     }
 }
+
+#[test]
+fn ruler_corner_drag_sets_origin_and_double_click_resets() {
+    let (ctx, mut app) = app();
+    app.run("view.rulers", json!({"on": true}));
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![]);
+    }
+    let g = canvas(&app);
+    let corner = pos2(g.canvas.min.x - RULER * 0.5, g.canvas.min.y - RULER * 0.5);
+    let target = pos2(g.origin.x + 120.0 * g.zoom, g.origin.y + 80.0 * g.zoom);
+    drag(&ctx, &mut app, corner, target);
+    let origin = app.s.aids.ruler_origin;
+    assert!((origin[0] - 120.0).abs() <= 1.5 && (origin[1] - 80.0).abs() <= 1.5, "{origin:?}");
+    // Double-clicking the ruler corner resets ruler_origin to (0, 0).
+    for _ in 0..2 {
+        frame(&ctx, &mut app, vec![press(corner, true)]);
+        frame(&ctx, &mut app, vec![press(corner, false)]);
+    }
+    frame(&ctx, &mut app, vec![]);
+    assert_eq!(app.s.aids.ruler_origin, [0.0, 0.0]);
+    // View › Snapping › Edit Snapping opens and applies on OK.
+    app.invoke("view.snapping");
+    assert!(app.aids_dialogs.snapping.is_some());
+    for _ in 0..2 {
+        frame(&ctx, &mut app, vec![]);
+    }
+    let d = app.aids_dialogs.snapping.as_mut().unwrap();
+    d.snap_align = false;
+    d.snap_pixels = true;
+    d.origin_x = 40.0;
+    d.origin_y = -20.0;
+    crate::aids_dialog::accept_snapping(&mut app);
+    assert!(!app.s.aids.snap_align && app.s.aids.snap_pixels);
+    assert_eq!(app.s.aids.ruler_origin, [40.0, -20.0]);
+}

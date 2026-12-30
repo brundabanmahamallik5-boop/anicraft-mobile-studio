@@ -499,6 +499,11 @@ fn visit_refs_in(tl: &Timeline, f: &mut impl FnMut(LibraryItem), depth: usize) {
                         if let Some(Paint::Bitmap { bitmap, .. }) = &s.fill {
                             f(LibraryItem::Bitmap(*bitmap));
                         }
+                        if let Some(st) = &s.stroke
+                            && let Some(Paint::Bitmap { bitmap, .. }) = &st.paint
+                        {
+                            f(LibraryItem::Bitmap(*bitmap));
+                        }
                     }
                     ElementKind::Group { members } => visit_refs_in(members, f, depth + 1),
                     ElementKind::Text(_) | ElementKind::Camera => {}

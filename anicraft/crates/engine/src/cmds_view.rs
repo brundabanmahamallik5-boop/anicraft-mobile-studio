@@ -45,6 +45,8 @@ pub fn specs() -> Vec<CommandSpec> {
         c("view.guides_clear", "Clear Guides", "View/Guides", None, "{} removes every guide from this scene (undoable)", true, guides_clear),
         c("view.snap_pixels", "Snap to Pixels", "View/Snapping", None, "{on?: bool} (default: toggle) points being drawn, dragged or moved go to whole stage pixels where nothing else snaps them", false, |s, p| toggle(s, p, |a| &mut a.snap_pixels)),
         c("view.snap_align", "Snap Align", "View/Snapping", None, "{on?: bool} (default: toggle) smart alignment guides snap edges and centres to sibling objects and stage bounds while moving", false, |s, p| toggle(s, p, |a| &mut a.snap_align)),
+        c("view.snapping", "Edit Snapping…", "View/Snapping", None, "{snap_align?: bool, snap_objects?: bool, snap_grid?: bool, snap_guides?: bool, snap_pixels?: bool, grid_accuracy?: 'close'|'normal'|'distant'|'always', guide_accuracy?: 'close'|'normal'|'distant', ruler_origin?: [x, y]} (default: opens Edit Snapping dialog in the editor or returns current snapping settings) configures all snapping modes and tolerances together", false, snapping),
+        c("view.ruler_origin", "Set Ruler Origin", "", None, "{x?: number, y?: number, reset?: bool} (default: returns ruler origin; pass reset: true to restore 0, 0) moves the zero point of the stage rulers", false, ruler_origin),
         c(
             "view.select_touching",
             "Marquee Takes Touched Objects",
@@ -77,6 +79,7 @@ pub(crate) fn aids_json(s: &Session) -> Value {
         "snap_align": a.snap_align,
         "snap_objects": s.style.snap_objects,
         "select_touching": a.select_touching,
+        "ruler_origin": a.ruler_origin,
     })
 }
 
@@ -213,3 +216,62 @@ fn guides_clear(s: &mut Session, _: &Value) -> Result<Value> {
     }
     Ok(json!({"cleared": n}))
 }
+
+fn snapping(s: &mut Session, p: &Value) -> Result<Value> {
+    if let Some(v) = opt_bool(p, "snap_align")? {
+        s.aids.snap_align = v;
+    }
+    if let Some(v) = opt_bool(p, "snap_objects")? {
+        s.style.snap_objects = v;
+    }
+    if let Some(v) = opt_bool(p, "snap_grid")? {
+        s.aids.snap_grid = v;
+    }
+    if let Some(v) = opt_bool(p, "snap_guides")? {
+        s.aids.snap_guides = v;
+    }
+    if let Some(v) = opt_bool(p, "snap_pixels")? {
+        s.aids.snap_pixels = v;
+    }
+    if let Some(k) = opt_str(p, "grid_accuracy")? {
+        s.aids.grid_accuracy = Accuracy::parse(k).ok_or_else(|| EngineError::Param("grid accuracy is 'close', 'normal', 'distant' or 'always'".into()))?;
+    }
+    if let Some(k) = opt_str(p, "guide_accuracy")? {
+        s.aids.guide_accuracy = match Accuracy::parse(k) {
+            Some(Accuracy::Always) => return Err(EngineError::Param("guides snap 'close', 'normal' or 'distant' (only the grid can 'always' snap)".into())),
+            Some(a) => a,
+            None => return Err(EngineError::Param("guide accuracy is 'close', 'normal' or 'distant'".into())),
+        };
+    }
+    if let Some(v) = opt_vec2(p, "ruler_origin")? {
+        s.aids.ruler_origin = [v.x, v.y];
+    }
+    Ok(json!({
+        "snap_align": s.aids.snap_align,
+        "snap_objects": s.style.snap_objects,
+        "snap_grid": s.aids.snap_grid,
+        "snap_guides": s.aids.snap_guides,
+        "snap_pixels": s.aids.snap_pixels,
+        "grid_accuracy": s.aids.grid_accuracy.key(),
+        "guide_accuracy": s.aids.guide_accuracy.key(),
+        "ruler_origin": s.aids.ruler_origin,
+    }))
+}
+
+fn ruler_origin(s: &mut Session, p: &Value) -> Result<Value> {
+    if opt_bool(p, "reset")?.unwrap_or(false) {
+        s.aids.ruler_origin = [0.0, 0.0];
+    }
+    if let Some(x) = opt_f32(p, "x")? {
+        s.aids.ruler_origin[0] = x;
+    }
+    if let Some(y) = opt_f32(p, "y")? {
+        s.aids.ruler_origin[1] = y;
+    }
+    Ok(json!({
+        "x": s.aids.ruler_origin[0],
+        "y": s.aids.ruler_origin[1],
+        "ruler_origin": s.aids.ruler_origin,
+    }))
+}
+

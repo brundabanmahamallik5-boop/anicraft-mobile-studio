@@ -148,7 +148,7 @@ fn list(s: &mut Session, _: &Value) -> Result<Value> {
 fn current(s: &Session, from: &str) -> Result<Swatch> {
     match from {
         "fill" => SwatchPaint::from_paint(&s.style.fill_paint()).map(|p| Swatch::new("", p)).ok_or_else(|| EngineError::State("a bitmap fill can't be a swatch (swatches hold colours and gradients)".into())),
-        "stroke" => Ok(Swatch::solid(s.style.stroke)),
+        "stroke" => SwatchPaint::from_paint(&s.style.stroke_paint()).map(|p| Swatch::new("", p)).ok_or_else(|| EngineError::State("a bitmap stroke can't be a swatch (swatches hold colours and gradients)".into())),
         other => Err(EngineError::Param(format!("param 'from' must be fill or stroke, not '{other}'"))),
     }
 }
@@ -231,18 +231,14 @@ fn apply(s: &mut Session, p: &Value) -> Result<Value> {
             Ok(json!({"target": "fill", "changed": r.get("changed").cloned().unwrap_or(json!(0))}))
         }
         "stroke" => {
-            let SwatchPaint::Solid { color } = sw.paint else {
-                return Err(EngineError::State("strokes are one colour: apply a gradient swatch to the fill instead".into()));
-            };
-            s.style.stroke = color;
-            s.style.use_stroke = true;
-            let changed = if selection && !s.selection.is_empty() {
-                s.each_layer(false, |s| crate::cmds_draw::set_stroke(s, &json!({"color": hex(color)})))?;
-                s.selection.len()
-            } else {
-                0
-            };
-            Ok(json!({"target": "stroke", "changed": changed}))
+            let mut stroke = swatch_json(&sw);
+            if let Some(o) = stroke.as_object_mut() {
+                o.remove("name");
+                o.remove("tagged");
+                o.insert("selection".into(), json!(selection));
+            }
+            let r = crate::cmds_paint::set_stroke(s, &stroke)?;
+            Ok(json!({"target": "stroke", "changed": r.get("changed").cloned().unwrap_or(json!(0))}))
         }
         other => Err(EngineError::Param(format!("param 'target' must be fill or stroke, not '{other}'"))),
     }
@@ -458,7 +454,7 @@ fn element_matches(el: &anicraft_doc::Element, old: &SwatchPaint, solid_old: Opt
     match &el.kind {
         ElementKind::Shape(sh) => {
             sh.fill.as_ref().is_some_and(|p| SwatchPaint::from_paint(p).as_ref() == Some(old))
-                || solid_old.is_some_and(|oc| sh.stroke.as_ref().is_some_and(|st| st.color == oc))
+                || sh.stroke.as_ref().is_some_and(|st| SwatchPaint::from_paint(&st.paint()).as_ref() == Some(old))
         }
         ElementKind::Text(tb) => solid_old.is_some_and(|oc| {
             tb.color == oc || tb.runs.iter().any(|r| r.style.color == oc) || tb.fills.iter().any(|f| f.color == oc)
@@ -499,11 +495,12 @@ fn remap_timeline(tl: &mut anicraft_doc::Timeline, old: &SwatchPaint, new: &Swat
                         {
                             changed += 1;
                         }
-                        if let (Some((oc, nc)), Some(st)) = (solid_pair, sh.stroke.as_mut())
-                            && st.color == oc
-                        {
-                            st.color = nc;
-                            changed += 1;
+                        if let Some(st) = sh.stroke.as_mut() {
+                            let mut sp = st.paint();
+                            if remap_paint(&mut sp, old, new, Some(bounds)) {
+                                *st = st.clone().with_paint(sp);
+                                changed += 1;
+                            }
                         }
                     }
                     ElementKind::Text(tb) => {
@@ -559,10 +556,16 @@ fn propagate_swatch_change(s: &mut Session, old: &SwatchPaint, new: &SwatchPaint
             }
         }
     }
-    if let Some((oc, nc)) = solid_pair
-        && s.style.stroke == oc
-    {
-        s.style.stroke = nc;
+    if SwatchPaint::from_paint(&s.style.stroke_paint()).as_ref() == Some(old) {
+        match new {
+            SwatchPaint::Solid { color } => s.style.set_stroke_color(*color),
+            _ => {
+                s.style.stroke = new.primary_color();
+                let mut p = s.style.stroke_paint();
+                remap_paint(&mut p, old, new, None);
+                s.style.stroke_paint = Some(p);
+            }
+        }
     }
     changed
 }

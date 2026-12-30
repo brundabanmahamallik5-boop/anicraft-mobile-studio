@@ -63,7 +63,7 @@ pub fn specs() -> Vec<CommandSpec> {
             label: "Export Sprite Sheet…",
             menu: "File/Export",
             shortcut: None,
-            params: "{path (.png; the frame map goes beside it as .json), from?, to? (movie frames), scale?, columns?, padding?, background?, confirm?}",
+            params: "{path (.png; the frame map goes beside it as .json or .xml), from?, to? (movie frames), scale?, columns?, padding?, background?, format? (json (default: TexturePacker JSON Hash) | array (JSON Array) | starling (Starling/Sparrow XML)), confirm?}",
             mutates: false,
             run: export_sprite_sheet,
         },
@@ -75,6 +75,15 @@ pub fn specs() -> Vec<CommandSpec> {
             params: "{dir, from?, to? (movie frames: every scene in order), scale?, background? (default true: the stage colour; false: transparent)}",
             mutates: false,
             run: export_sequence,
+        },
+        CommandSpec {
+            id: "file.export_jpeg_sequence",
+            label: "Export JPEG Sequence…",
+            menu: "File/Export",
+            shortcut: None,
+            params: "{dir, from?, to? (movie frames: every scene in order), scale?, quality? (1..=100, default 90), background? (default true: the stage colour), confirm?} → one frame_00001.jpg per frame",
+            mutates: false,
+            run: export_jpeg_sequence,
         },
         CommandSpec {
             id: "file.export_svg_sequence",
@@ -405,8 +414,16 @@ fn export_png(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// Renders movie frame `frame` (scenes in order) of `doc` to JPEG bytes.
 pub fn render_jpeg_noting(doc: &Document, frame: u32, scale: f32, quality: u8, cut: &LeftOut) -> Result<Vec<u8>> {
+    render_jpeg_with_bg_noting(doc, frame, scale, quality, true, cut)
+}
+
+/// Renders movie frame `frame` (scenes in order) of `doc` to JPEG bytes, optionally suppressing the stage background.
+pub fn render_jpeg_with_bg_noting(doc: &Document, frame: u32, scale: f32, quality: u8, background: bool, cut: &LeftOut) -> Result<Vec<u8>> {
     let dl = cut.evaluate(doc, frame);
-    let view = View::stage(doc, scale);
+    let mut view = View::stage(doc, scale);
+    if !background {
+        view.background = None;
+    }
     let (pm, _) = render(&dl, &view)?;
     Ok(pm.encode_jpeg(quality)?)
 }
@@ -1008,8 +1025,28 @@ fn export_svg(s: &mut Session, p: &Value) -> Result<Value> {
 /// Export Sprite Sheet: movie frames in a grid on one PNG (transparent unless `background`),
 /// and beside it a JSON frame map in the common "JSON hash" layout (frame rectangles, sizes
 /// and per-frame durations) that game engines and tools read.
+fn xml_attr(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 fn export_sprite_sheet(s: &mut Session, p: &Value) -> Result<Value> {
+    use anicraft_doc::publish::SpriteSheetFormat;
     let path = PathBuf::from(str_req(p, "path")?);
+    let sheet_format = match opt_str(p, "format")? {
+        None => SpriteSheetFormat::Json,
+        Some(f) => SpriteSheetFormat::from_key(f).ok_or_else(|| EngineError::Param(format!("unknown sprite sheet format '{f}' (expected 'json', 'array', or 'starling')")))?,
+    };
     let last = s.doc.frame_count().saturating_sub(1);
     let from = opt_u32(p, "from")?.unwrap_or(0).min(last);
     let to = opt_u32(p, "to")?.unwrap_or(last).min(last);
@@ -1056,7 +1093,7 @@ fn export_sprite_sheet(s: &mut Session, p: &Value) -> Result<Value> {
     let stride = sheet_w as usize;
     let delays = gif_delays(n, doc.stage.fps);
     let stem = path.file_stem().map_or_else(|| "frame".to_string(), |x| x.to_string_lossy().into_owned());
-    let mut map = serde_json::Map::new();
+    let mut entries = Vec::with_capacity(frames.len());
     for (k, pm) in frames.iter().enumerate() {
         let (x, y) = ((k % cols) as u32 * (fw + pad), (k / cols) as u32 * (fh + pad));
         for row in 0..fh as usize {
@@ -1067,37 +1104,106 @@ fn export_sprite_sheet(s: &mut Session, p: &Value) -> Result<Value> {
             }
         }
         let ms = u32::from(delays.get(k).copied().unwrap_or(4)) * 10;
-        map.insert(
-            format!("{stem}_{:04}", from as usize + k + 1),
-            json!({
-                "frame": {"x": x, "y": y, "w": fw, "h": fh},
-                "rotated": false,
-                "trimmed": false,
-                "spriteSourceSize": {"x": 0, "y": 0, "w": fw, "h": fh},
-                "sourceSize": {"w": fw, "h": fh},
-                "duration": ms,
-            }),
-        );
+        entries.push((format!("{stem}_{:04}", from as usize + k + 1), x, y, ms));
     }
     let png = sheet.encode_png()?;
     let image = path.file_name().map_or_else(String::new, |x| x.to_string_lossy().into_owned());
-    let atlas = json!({
-        "frames": map,
-        "meta": {
-            "app": "AniCraft",
-            "version": env!("CARGO_PKG_VERSION"),
-            "image": image,
-            "format": "RGBA8888",
-            "size": {"w": sheet_w, "h": sheet_h},
-            "scale": scale.to_string(),
-            "frameRate": doc.stage.fps,
+    let map_path = path.with_extension(sheet_format.ext());
+    let map_text = match sheet_format {
+        SpriteSheetFormat::Json => {
+            let mut map = serde_json::Map::new();
+            for (name, x, y, ms) in &entries {
+                map.insert(
+                    name.clone(),
+                    json!({
+                        "frame": {"x": x, "y": y, "w": fw, "h": fh},
+                        "rotated": false,
+                        "trimmed": false,
+                        "spriteSourceSize": {"x": 0, "y": 0, "w": fw, "h": fh},
+                        "sourceSize": {"w": fw, "h": fh},
+                        "duration": ms,
+                    }),
+                );
+            }
+            let atlas = json!({
+                "frames": map,
+                "meta": {
+                    "app": "AniCraft",
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "image": image,
+                    "format": "RGBA8888",
+                    "size": {"w": sheet_w, "h": sheet_h},
+                    "scale": scale.to_string(),
+                    "frameRate": doc.stage.fps,
+                }
+            });
+            serde_json::to_string_pretty(&atlas).map_err(|e| EngineError::Format(e.to_string()))?
         }
-    });
-    let json_path = path.with_extension("json");
-    let text = serde_json::to_string_pretty(&atlas).map_err(|e| EngineError::Format(e.to_string()))?;
+        SpriteSheetFormat::Array => {
+            let frames_arr: Vec<Value> = entries
+                .iter()
+                .map(|(name, x, y, ms)| {
+                    json!({
+                        "filename": name,
+                        "frame": {"x": x, "y": y, "w": fw, "h": fh},
+                        "rotated": false,
+                        "trimmed": false,
+                        "spriteSourceSize": {"x": 0, "y": 0, "w": fw, "h": fh},
+                        "sourceSize": {"w": fw, "h": fh},
+                        "duration": ms,
+                    })
+                })
+                .collect();
+            let atlas = json!({
+                "frames": frames_arr,
+                "meta": {
+                    "app": "AniCraft",
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "image": image,
+                    "format": "RGBA8888",
+                    "size": {"w": sheet_w, "h": sheet_h},
+                    "scale": scale.to_string(),
+                    "frameRate": doc.stage.fps,
+                }
+            });
+            serde_json::to_string_pretty(&atlas).map_err(|e| EngineError::Format(e.to_string()))?
+        }
+        SpriteSheetFormat::Starling => {
+            let mut xml = format!(
+                "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!-- Created with AniCraft {} -->\n<TextureAtlas imagePath=\"{}\" width=\"{}\" height=\"{}\">\n",
+                env!("CARGO_PKG_VERSION"),
+                xml_attr(&image),
+                sheet_w,
+                sheet_h
+            );
+            for (name, x, y, _) in &entries {
+                xml.push_str(&format!(
+                    "\t<SubTexture name=\"{}\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" frameX=\"0\" frameY=\"0\" frameWidth=\"{}\" frameHeight=\"{}\"/>\n",
+                    xml_attr(name),
+                    x,
+                    y,
+                    fw,
+                    fh,
+                    fw,
+                    fh
+                ));
+            }
+            xml.push_str("</TextureAtlas>\n");
+            xml
+        }
+    };
     crate::vfs::write(&path, &png)?;
-    crate::vfs::write(&json_path, text)?;
-    Ok(cut.noted(json!({"written": path.display().to_string(), "map": json_path.display().to_string(), "frames": n, "columns": cols, "rows": rows, "width": sheet_w, "height": sheet_h})))
+    crate::vfs::write(&map_path, map_text)?;
+    Ok(cut.noted(json!({
+        "written": path.display().to_string(),
+        "map": map_path.display().to_string(),
+        "format": sheet_format.key(),
+        "frames": n,
+        "columns": cols,
+        "rows": rows,
+        "width": sheet_w,
+        "height": sheet_h
+    })))
 }
 
 /// The ffmpeg to run: `ffmpeg` param, else `ANICRAFT_FFMPEG`, else `ffmpeg` on the PATH.
@@ -1276,6 +1382,40 @@ fn export_sequence(s: &mut Session, p: &Value) -> Result<Value> {
         crate::publish::tick(job, batch.len() as u64)?;
     }
     Ok(cut.noted(json!({"frames": files, "dir": dir.display().to_string()})))
+}
+
+/// Export JPEG Sequence: every movie frame as its own JPEG file (`frame_00001.jpg` and on),
+/// rendered in parallel batches into `dir` (and zipped in browser builds via VFS).
+fn export_jpeg_sequence(s: &mut Session, p: &Value) -> Result<Value> {
+    let dir = PathBuf::from(str_req(p, "dir")?);
+    let last = s.doc.frame_count().saturating_sub(1);
+    let from = opt_u32(p, "from")?.unwrap_or(0).min(last);
+    let to = opt_u32(p, "to")?.unwrap_or(last).min(last);
+    if to < from {
+        return Err(EngineError::Param("'to' must not be before 'from'".into()));
+    }
+    let scale = scale_param(p)?;
+    let quality = match opt_u32(p, "quality")? {
+        None => 90u8,
+        Some(q) if (1..=100).contains(&q) => q as u8,
+        Some(_) => return Err(EngineError::Param("param 'quality' must be between 1 and 100".into())),
+    };
+    let background = opt_bool(p, "background")?.unwrap_or(true);
+    crate::vfs::create_dir_all(&dir)?;
+    let doc = &s.doc;
+    let job = s.job.as_deref();
+    let mut files = 0usize;
+    let cut = LeftOut::default();
+    let frames: Vec<u32> = (from..=to).collect();
+    for batch in frames.chunks(64) {
+        let jpegs = batch.par_iter().map(|&f| render_jpeg_with_bg_noting(doc, f, scale, quality, background, &cut)).collect::<Result<Vec<_>>>()?;
+        for (f, jpg) in batch.iter().zip(jpegs) {
+            crate::vfs::write(&dir.join(format!("frame_{:05}.jpg", f + 1)), jpg)?;
+            files += 1;
+        }
+        crate::publish::tick(job, batch.len() as u64)?;
+    }
+    Ok(cut.noted(json!({"frames": files, "dir": dir.display().to_string(), "quality": quality})))
 }
 
 /// Export SVG Sequence (#504): every movie frame as its own SVG file, named like the PNG
@@ -1562,6 +1702,65 @@ mod tests {
             assert!(layer.keyframes[2].start > layer.keyframes[1].start);
             s.undo().unwrap();
             assert!(s.doc.bitmaps.is_empty(), "animated GIF import is undoable");
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    fn export_jpeg_sequence_writes_jpegs_and_confirms_overwrites() {
+        std::thread::spawn(|| {
+            crate::vfs::use_memory();
+            let mut s = Session::new(sample::demo());
+            let dir = std::path::Path::new("jpg_seq");
+            let v = s.execute("file.export_jpeg_sequence", &json!({"dir": "jpg_seq", "from": 1, "to": 3, "scale": 0.1, "quality": 80})).unwrap();
+            assert_eq!(v["frames"], 3);
+            assert_eq!(v["quality"], 80);
+            for f in 2..=4 {
+                let bytes = crate::vfs::read(&dir.join(format!("frame_{f:05}.jpg"))).unwrap();
+                assert!(bytes.starts_with(&[0xff, 0xd8, 0xff]), "valid JPEG SOI marker on frame {f}");
+            }
+            assert!(!crate::vfs::exists(&dir.join("frame_00001.jpg")));
+            assert!(s.confirmation("file.export_jpeg_sequence", &json!({"dir": "jpg_seq"})).is_some_and(|c| c.irreversible));
+            assert!(s.confirmation("file.export_png_sequence", &json!({"dir": "jpg_seq"})).is_none(), "JPG frames do not collide with PNG overwrite check");
+            assert!(matches!(s.execute("file.export_jpeg_sequence", &json!({"dir": "jpg_seq"})), Err(EngineError::NeedsConfirmation(_))));
+            assert!(s.execute("file.export_jpeg_sequence", &json!({"dir": "jpg_seq", "quality": 0})).is_err());
+            assert!(s.execute("file.export_jpeg_sequence", &json!({"dir": "jpg_seq", "from": 3, "to": 1})).is_err());
+            s.execute("file.export_jpeg_sequence", &json!({"dir": "jpg_seq", "from": 0, "to": 0, "scale": 0.1, "background": false, "confirm": true})).unwrap();
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    fn export_sprite_sheet_supports_json_array_and_starling_xml() {
+        std::thread::spawn(|| {
+            crate::vfs::use_memory();
+            let mut s = Session::new(sample::demo());
+            // TexturePacker / Phaser JSON Array format.
+            let arr = s.execute("file.export_sprite_sheet", &json!({"path": "hero_arr.png", "from": 0, "to": 2, "scale": 0.1, "format": "array"})).unwrap();
+            assert_eq!(arr["format"], "array");
+            assert_eq!(arr["map"], "hero_arr.json");
+            let doc: Value = serde_json::from_str(&crate::vfs::read_to_string(std::path::Path::new("hero_arr.json")).unwrap()).unwrap();
+            let frames = doc["frames"].as_array().expect("array format must emit JSON array");
+            assert_eq!(frames.len(), 3);
+            assert_eq!(frames[0]["filename"], "hero_arr_0001");
+            assert_eq!(frames[2]["filename"], "hero_arr_0003");
+            assert!(frames[1]["duration"].as_u64().is_some());
+
+            // Starling / Sparrow XML format.
+            let xml_res = s.execute("file.export_sprite_sheet", &json!({"path": "hero_xml.png", "from": 0, "to": 1, "scale": 0.1, "padding": 2, "format": "starling"})).unwrap();
+            assert_eq!(xml_res["format"], "starling");
+            assert_eq!(xml_res["map"], "hero_xml.xml");
+            let xml = crate::vfs::read_to_string(std::path::Path::new("hero_xml.xml")).unwrap();
+            assert!(xml.contains("<TextureAtlas imagePath=\"hero_xml.png\""), "{xml}");
+            assert!(xml.contains("<SubTexture name=\"hero_xml_0001\" x=\"0\" y=\"0\""), "{xml}");
+            assert!(xml.contains("<SubTexture name=\"hero_xml_0002\""), "{xml}");
+            assert!(xml.contains("</TextureAtlas>"), "{xml}");
+
+            // Starling overwrite confirmation checks .xml rather than .json.
+            assert!(s.confirmation("file.export_sprite_sheet", &json!({"path": "hero_xml.png", "format": "starling"})).is_some_and(|c| c.irreversible));
+            assert!(s.execute("file.export_sprite_sheet", &json!({"path": "bad.png", "format": "plist"})).is_err());
         })
         .join()
         .unwrap();

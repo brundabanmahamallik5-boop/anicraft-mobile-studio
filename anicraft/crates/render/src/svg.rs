@@ -176,18 +176,24 @@ fn draw(item: &DisplayItem, d: &str, clip: &str, body: &mut String, defs: &mut S
             let _ = write!(body, "<image x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" preserveAspectRatio=\"none\" href=\"data:image/png;base64,{}\"{clip}/>", num(x), num(y), num(w), num(h), anicraft_doc::base64_encode(&png));
         }
     } else if let Some(fill) = &item.fill
-        && let Some(paint) = paint_attr(fill, &item.transform, &item.color, defs, grad, item.image.as_ref().map(|px| (px, item.smooth)), images)
+        && let Some(paint) = paint_attr(fill, &item.transform, &item.color, "fill", defs, grad, item.image.as_ref().map(|px| (px, item.smooth)), images)
     {
         let _ = write!(body, "<path d=\"{d}\"{paint}{}{clip}/>", rule_attr("fill-rule", item.fill_rule));
     }
     if let Some(st) = &item.stroke {
-        let c = item.color.apply(st.color);
+        let st_paint = st.paint();
+        let st_img = item.stroke_image.as_ref().map(|(px, sm)| (px, *sm));
         if st.style.hairline {
-            let _ = write!(body, "<path d=\"{d}\" fill=\"none\"{} stroke-width=\"1\" vector-effect=\"non-scaling-stroke\"{clip}/>", color_attrs("stroke", c));
+            if let Some(paint) = paint_attr(&st_paint, &item.transform, &item.color, "stroke", defs, grad, st_img, images) {
+                let _ = write!(body, "<path d=\"{d}\" fill=\"none\"{paint} stroke-width=\"1\" vector-effect=\"non-scaling-stroke\"{clip}/>");
+            }
         } else if st.style.dash.as_ref().is_some_and(anicraft_doc::Dash::is_artistic) {
             let out_d = crate::stroke::stroke_outline(&item.path, &item.transform, st, crate::TOLERANCE).to_svg();
             if !out_d.is_empty() {
-                let _ = write!(body, "<path d=\"{out_d}\"{} fill-rule=\"nonzero\"{clip}/>", color_attrs("fill", c));
+                let transformed = st_paint.transformed(&item.transform);
+                if let Some(paint) = paint_attr(&transformed, &Affine::IDENTITY, &item.color, "fill", defs, grad, st_img, images) {
+                    let _ = write!(body, "<path d=\"{out_d}\"{paint} fill-rule=\"nonzero\"{clip}/>");
+                }
             }
         } else {
             let scale = match st.style.scale {
@@ -197,9 +203,11 @@ fn draw(item: &DisplayItem, d: &str, clip: &str, body: &mut String, defs: &mut S
                 anicraft_doc::StrokeScale::None => 1.0,
             };
             let width = st.width * scale;
-            if width.is_finite() && width > 0.0 {
+            if width.is_finite() && width > 0.0
+                && let Some(paint) = paint_attr(&st_paint, &item.transform, &item.color, "stroke", defs, grad, st_img, images)
+            {
                 let extra = if st.style.scale == anicraft_doc::StrokeScale::None { " vector-effect=\"non-scaling-stroke\"" } else { "" };
-                let _ = write!(body, "<path d=\"{d}\" fill=\"none\"{} stroke-width=\"{}\"{}{}{clip}/>", color_attrs("stroke", c), num(width), style_attrs(st, scale), extra);
+                let _ = write!(body, "<path d=\"{d}\" fill=\"none\"{paint} stroke-width=\"{}\"{}{}{clip}/>", num(width), style_attrs(st, scale), extra);
             }
         }
     }
@@ -447,13 +455,14 @@ fn effect_svg(f: &anicraft_doc::Filter, i: usize, prims: &mut String) {
     };
 }
 
-/// The fill attribute for `paint`, defining a gradient in `defs` when needed. `None` when the
+/// The fill or stroke attribute for `paint`, defining a gradient or pattern in `defs` when needed. `None` when the
 /// paint draws nothing.
-fn paint_attr(paint: &Paint, xf: &Affine, fx: &ColorTransform, defs: &mut String, n: &mut usize, image: Option<(&std::sync::Arc<anicraft_doc::Pixels>, bool)>, images: &mut Vec<(usize, bool, String)>) -> Option<String> {
+#[allow(clippy::too_many_arguments)]
+fn paint_attr(paint: &Paint, xf: &Affine, fx: &ColorTransform, attr: &str, defs: &mut String, n: &mut usize, image: Option<(&std::sync::Arc<anicraft_doc::Pixels>, bool)>, images: &mut Vec<(usize, bool, String)>) -> Option<String> {
     let stops = match paint {
         Paint::Solid(c) => {
             let c = fx.apply(*c).sanitized();
-            return (c.a > 0.0).then(|| color_attrs("fill", c));
+            return (c.a > 0.0).then(|| color_attrs(attr, c));
         }
         Paint::Linear { stops, .. } | Paint::Radial { stops, .. } => stops,
         Paint::Bitmap { matrix, .. } => {
@@ -514,7 +523,7 @@ fn paint_attr(paint: &Paint, xf: &Affine, fx: &ColorTransform, defs: &mut String
                 px.height
             );
             let a = if recolour { 1.0 } else { fxs.mul[3].clamp(0.0, 1.0) };
-            return Some(if a < 1.0 { format!(" fill=\"url(#{id})\" fill-opacity=\"{}\"", num(a)) } else { format!(" fill=\"url(#{id})\"") });
+            return Some(if a < 1.0 { format!(" {attr}=\"url(#{id})\" {attr}-opacity=\"{}\"", num(a)) } else { format!(" {attr}=\"url(#{id})\"") });
         }
     };
     let mut sorted: Vec<_> = stops.iter().filter(|s| s.offset.is_finite()).copied().collect();
@@ -567,7 +576,7 @@ fn paint_attr(paint: &Paint, xf: &Affine, fx: &ColorTransform, defs: &mut String
         defs.push_str("/>");
     }
     defs.push_str(if matches!(paint, Paint::Linear { .. }) { "</linearGradient>" } else { "</radialGradient>" });
-    Some(format!(" fill=\"url(#{id})\""))
+    Some(format!(" {attr}=\"url(#{id})\""))
 }
 
 #[cfg(test)]
@@ -595,6 +604,7 @@ mod tests {
             group: None,
             image: None,
             smooth: true,
+            stroke_image: None,
             warp: None,
         }
     }
@@ -784,6 +794,7 @@ mod group_tests {
             guide: false,
             group: g,
             image: None,
+            stroke_image: None,
             smooth: true,
             warp: None,
         };
@@ -814,6 +825,7 @@ mod group_tests {
             guide: false,
             group: None,
             image: None,
+            stroke_image: None,
             smooth: true,
             warp: None,
         };
@@ -834,5 +846,56 @@ mod group_tests {
             assert!(!svg.contains("<a "), "denied scheme {denied:?} must not emit anchor: {svg}");
             assert!(svg.contains("<path "), "artwork remains when denied link is dropped: {svg}");
         }
+    }
+
+    #[test]
+    fn gradient_and_bitmap_strokes_export_to_svg() {
+        let stops = vec![
+            anicraft_doc::GradientStop { offset: 0.0, color: Rgba::hex(0xff0000) },
+            anicraft_doc::GradientStop { offset: 1.0, color: Rgba::hex(0x0000ff) },
+        ];
+        let mk = |stroke, stroke_image| DisplayItem {
+            joins: false,
+            path: Arc::new(Path::rect(0.0, 0.0, 10.0, 10.0)),
+            transform: Affine::IDENTITY,
+            fill: None,
+            stroke: Some(stroke),
+            fill_rule: FillRule::NonZero,
+            color: ColorTransform::default(),
+            layer: LayerId(0),
+            element: ElementId(0),
+            outline: None,
+            clip: None,
+            masks: None,
+            guide: false,
+            group: None,
+            image: None,
+            stroke_image,
+            smooth: true,
+            warp: None,
+        };
+        let grad = mk(anicraft_doc::Stroke::new(Rgba::BLACK, 4.0).with_paint(Paint::linear(anicraft_geom::Vec2::new(0.0, 0.0), anicraft_geom::Vec2::new(10.0, 0.0), stops.clone())), None);
+        let pat = mk(
+            anicraft_doc::Stroke::new(Rgba::BLACK, 4.0).with_paint(Paint::Bitmap { bitmap: anicraft_doc::BitmapId(1), repeat: true, matrix: Affine::IDENTITY }),
+            Some((Arc::new(anicraft_doc::Pixels { width: 1, height: 1, rgba: vec![255, 0, 0, 255] }), true)),
+        );
+        let hairline = mk(
+            anicraft_doc::Stroke::new(Rgba::BLACK, 1.0)
+                .with_style(anicraft_doc::StrokeStyle { hairline: true, ..Default::default() })
+                .with_paint(Paint::linear(anicraft_geom::Vec2::new(0.0, 0.0), anicraft_geom::Vec2::new(10.0, 0.0), stops.clone())),
+            None,
+        );
+        let tapered = mk(
+            anicraft_doc::Stroke::new(Rgba::BLACK, 6.0)
+                .with_profile(anicraft_doc::ProfilePreset::TaperBoth.profile())
+                .with_paint(Paint::linear(anicraft_geom::Vec2::new(0.0, 0.0), anicraft_geom::Vec2::new(10.0, 0.0), stops)),
+            None,
+        );
+        let svg = to_svg(&DisplayList { items: vec![grad, pat, hairline, tapered], ..Default::default() }, &Stage { width: 20, height: 20, fps: 24.0, background: Rgba::WHITE });
+        assert!(svg.contains("<linearGradient"), "{svg}");
+        assert!(svg.contains("<pattern"), "{svg}");
+        assert!(svg.contains("fill=\"url(#"), "{svg}");
+        assert!(svg.contains("stroke=\"url(#"), "{svg}");
+        assert!(svg.contains("vector-effect=\"non-scaling-stroke\""), "{svg}");
     }
 }

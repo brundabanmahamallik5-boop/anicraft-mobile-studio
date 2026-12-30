@@ -15,7 +15,7 @@
 use crate::a11y::Named;
 use crate::app::App;
 use crate::theme::{FORM_LABEL_DIALOG, T, TARGET, Type, form_note, form_row, text};
-use anicraft_engine::doc::publish::{FrameRange, PublishFormat, PublishProfile};
+use anicraft_engine::doc::publish::{FrameRange, PublishFormat, PublishProfile, SpriteSheetFormat};
 use anicraft_engine::publish::{self, Control, Outcome, Publisher, Report, Status};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -102,7 +102,7 @@ fn about(f: PublishFormat) -> &'static str {
         PublishFormat::Webp => tr_noop!("An animated WebP, lossless: full colour and real transparency, smaller than PNG."),
         PublishFormat::Video => tr_noop!("WebM or MP4 video, made with your ffmpeg (ffmpeg.org)."),
         PublishFormat::Lottie => tr_noop!("A Lottie animation (JSON) for web and apps."),
-        PublishFormat::SpriteSheet => tr_noop!("Frames in a grid on one PNG, with a JSON frame map beside it."),
+        PublishFormat::SpriteSheet => tr_noop!("Frames in a grid on one PNG, with a JSON or XML frame map beside it."),
         PublishFormat::PngSequence => tr_noop!("One PNG per frame, in a folder."),
         PublishFormat::Png => tr_noop!("One frame as a PNG image."),
         PublishFormat::Svg => tr_noop!("One frame as an SVG drawing."),
@@ -514,6 +514,22 @@ fn options(app: &mut App, ui: &mut egui::Ui, f: PublishFormat) {
                 }
             });
             check(app, ui, f, "background", sh.background, tr!("Stage colour as background"), tr!("Off: transparent"));
+            let fmt_label = |fmt: SpriteSheetFormat| -> &'static str {
+                crate::i18n::t(match fmt {
+                    SpriteSheetFormat::Json => tr_noop!("JSON Hash (.json)"),
+                    SpriteSheetFormat::Array => tr_noop!("JSON Array (.json)"),
+                    SpriteSheetFormat::Starling => tr_noop!("Starling / Sparrow (.xml)"),
+                })
+            };
+            form_row(ui, FORM_LABEL_DIALOG, tr!("Frame map format"), |ui| {
+                egui::ComboBox::from_id_salt("publish_sheet_format").selected_text(text(Type::Label, fmt_label(sh.format))).show_ui(ui, |ui| {
+                    for fmt in SpriteSheetFormat::ALL {
+                        if ui.selectable_label(sh.format == fmt, fmt_label(fmt)).clicked() {
+                            set(app, f, "sheet_format", json!(fmt.key()), false);
+                        }
+                    }
+                });
+            });
         }
         PublishFormat::PngSequence => {
             range_row(app, ui, f, p.png_sequence.range);

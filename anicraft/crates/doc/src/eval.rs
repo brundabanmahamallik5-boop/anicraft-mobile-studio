@@ -116,6 +116,8 @@ pub struct DisplayItem {
     /// Whether `image` is filtered between its pixels (the bitmap's Allow Smoothing, ADR 0050);
     /// off, each pixel is a hard-edged square.
     pub smooth: bool,
+    /// Decoded pixels and smoothing flag when the stroke uses a [`Paint::Bitmap`] paint.
+    pub stroke_image: Option<(Arc<crate::Pixels>, bool)>,
     /// A warped bitmap fill (ADR 0079): the mesh, in the item's local space, that carries the
     /// image as drawn (`rest`) to where it shows (`shown`); renderers draw the image through
     /// its triangles. `None` for everything else (a warped shape's path is already bent).
@@ -1090,6 +1092,7 @@ fn eval_timeline(doc: &Document, tl: &Timeline, frame: u32, cx: &Ctx<'_>, out: &
                 group: None,
                 image: None,
                 smooth: true,
+                stroke_image: None,
                 warp: None,
                 joins: false,
             });
@@ -1184,6 +1187,10 @@ fn eval_element(doc: &Document, cx: &Ctx<'_>, lc: &LayerCtx<'_>, el: &Element, o
             if s.merge {
                 lc.merged.set(out.items.len() + 1);
             }
+            let stroke_image = match stroke.as_ref().and_then(|st| st.paint.as_ref()) {
+                Some(Paint::Bitmap { bitmap, .. }) => doc.bitmap(*bitmap).and_then(|b| b.pixels().map(|px| (px, b.smoothing))),
+                _ => None,
+            };
             out.items.push(DisplayItem {
                 joins,
                 path,
@@ -1207,6 +1214,7 @@ fn eval_element(doc: &Document, cx: &Ctx<'_>, lc: &LayerCtx<'_>, el: &Element, o
                     Some(Paint::Bitmap { bitmap, .. }) => doc.bitmap(*bitmap).is_none_or(|b| b.smoothing),
                     _ => true,
                 },
+                stroke_image,
                 // A bitmap bent by its warp is drawn through the mesh (ADR 0079).
                 warp: match &s.fill {
                     Some(Paint::Bitmap { .. }) if !is_sliced => s.live_warp().filter(|w| !w.at_rest()).and_then(crate::warp::Warp::mesh).map(Arc::new),
@@ -1242,6 +1250,7 @@ fn eval_element(doc: &Document, cx: &Ctx<'_>, lc: &LayerCtx<'_>, el: &Element, o
                 group,
                 image: None,
                 smooth: true,
+                stroke_image: None,
                 warp: None,
                 joins: false,
             };

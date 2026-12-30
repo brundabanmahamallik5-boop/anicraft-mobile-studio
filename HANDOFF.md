@@ -8,12 +8,13 @@ Use this guide to resume development seamlessly from another account or machine.
 - **Live URL:** https://anicraft-studio-ejzcuzuwxq-de.a.run.app (also https://anicraft-studio-495460871334.asia-east1.run.app)
 - **Tutorial Video:** https://anicraft-studio-ejzcuzuwxq-de.a.run.app/tutorial.mp4 (`358 KB`, `34.75s`, `1280×720` H.264 `yuv420p`)
 - **Current Active Service (`astral-quanta-wtpdm`, `asia-south1`, Starter Tier):**
+  - `v12` (`anicraft-studio-00014-g6x`, `Ready: True`): https://anicraft-studio-603351717931.asia-south1.run.app/?r=12
   - `v11` (`anicraft-studio-00013-2tj`, `Ready: True`): https://anicraft-studio-603351717931.asia-south1.run.app/?r=11
   - `v10` (`anicraft-studio-00012-b5k`, `Ready: True`): https://anicraft-studio-603351717931.asia-south1.run.app/?r=10
   - `v9` (`anicraft-studio-00011-fzg`): https://anicraft-studio-603351717931.asia-south1.run.app/?r=9
   - `v8` (`anicraft-studio-00010-2sz`): https://anicraft-studio-603351717931.asia-south1.run.app
   - Prototype (`toonstage-00001-qxk`): https://toonstage-603351717931.asia-south1.run.app
-- **Current Web Build Version:** `BUILD_VER = "11"` in `anicraft-web/public/index.html`
+- **Current Web Build Version:** `BUILD_VER = "12"` in `anicraft-web/public/index.html`
 
 > **Important:** The user communicates in simple, friendly **Roman Hindi / Hinglish**. Be honest about feature scope (never claim all 48 missing + 57 partial Adobe Animate features can be built in one turn). Keep the GitHub repo **PUBLIC** and Cloud Run deployments **unauthenticated/public** so the user can access from other accounts.
 
@@ -167,12 +168,44 @@ CLOUDSDK_CORE_INTERACTIVE_UX_STYLE=OFF gcloud alpha run deploy anicraft-studio \
      - `anicraft/crates/engine/src/cmds_timeline.rs` & `src/timeline.rs`: `layer.toggle_visible`, `layer.toggle_lock`, `layer.toggle_outline`, `layer.move_up`, and `layer.move_down` accept `layers?: [ids]` and act across all picked layers together; Timeline layer rows and keyframe dots render `"fx"` badges when Layer/Keyframe Effects (`Effects`) are present.
   6. **External SVG Vector Clipboard Paste (`P-038`):**
      - `anicraft/crates/engine/src/cmds_file.rs` (`edit.paste_svg`, `8 MB` cap) & `src/app.rs` (`looks_like_svg`, `paste_svg`, `Event::Paste` capture): pasting copied `<svg>...</svg>` markup from design tools or browsers imports editable vector paths centered in the current view in one undo step.
-- **Remaining Adobe Animate Parity Candidates (Batch 8+):**
-  - Gradient & bitmap strokes (`P-032`)
+- **Remaining Adobe Animate Parity Candidates (Batch 9+):**
   - 3D Rotation & 3D Translation tools + 3D tweening (`P-044`)
   - Live stage text editing (`P-019`) & Vertical text (`P-033`)
   - Asset Warp soft/hard bones on mesh (`P-042`)
   - Paint Art & Pattern Brushes (`P-032`)
   - `.fla` / XFL export (`P-043`)
   - Full ActionScript 1.0/2.0 & JS frame scripting (`P-031`)
+
+---
+
+## Batch 8 (`v12`) — Gradient & Bitmap Strokes, Scenes Panel, Code Snippets Picker, Movable Ruler Origin & Edit Snapping, JPEG Sequence & Sprite Sheet Game-Engine Formats
+- **Live Revision:** `anicraft-studio-00014-g6x` (`https://anicraft-studio-603351717931.asia-south1.run.app/?r=12`, `Ready: True`)
+- **`BUILD_VER`:** `"12"` in `anicraft-web/public/index.html` (`anicraft_bg.wasm` `24M` / `.wasm.gz` `7.7M`, `anicraft.js` `100K`)
+- **Features added & verified:**
+  1. **Gradient & Bitmap Strokes (`P-032`):**
+     - `anicraft-doc` (`Stroke::paint: Option<Paint>`, `DisplayItem::stroke_image`, `library.rs` stroke bitmap usage tracking), `anicraft-render` (`stroke.rs`, `svg.rs` `paint_attr` with native `vector-effect="non-scaling-stroke"` / pattern defs, `lottie.rs`, `html.rs`, `canvas.js`, `player.js`), `anicraft-engine` (`ToolStyle::stroke_paint`, `"paint.set_stroke"` command, `cmds_draw`, `cmds_paint`, `cmds_library`, `cmds_swatch`, `paint_preview`), and UI (`colour_panel.rs`, `swatches_panel.rs`, `panels.rs`).
+  2. **Scenes Panel (`Window › Scenes`, `Shift+F2`, `P-021`):**
+     - `anicraft/src/scenes_panel.rs` (`Panel::Scenes` wired into `dock.rs`, `dock_ui.rs`, `app.rs`, `keymap.rs`, `context_help.rs`, `main.rs`, `guidelines_tests.rs`): lists scenes, adds/duplicates/reorders/deletes/renames inline (`Enter`/`Escape`) with context menu and narrow-dock elision.
+  3. **Categorized Code Snippets in Actions Panel (`P-051`):**
+     - `anicraft/src/actions_panel.rs`: `Code Snippets` dropdown (`Timeline Navigation`, `Interactive & Clips`, `Properties & Debug`) available in both Script mode and Frame Actions / Instance Events mode.
+  4. **Movable Ruler Origin & Unified Edit Snapping Dialog (`P-030`):**
+     - `ViewAids.ruler_origin: [f32; 2]`, `view.ruler_origin` (`x`, `y`, `reset`), `view.snapping` (`View › Snapping › Edit Snapping…`) in `snap.rs` & `cmds_view.rs`.
+     - Interactive corner crosshair drag & double-click reset in `rulers.rs` + live coordinate drag preview (`App::ruler_origin_drag`) + `SnappingDialog` in `aids_dialog.rs` (`Edit Snapping` modal combining all snap toggles, Grid/Guide accuracy, and Ruler origin X/Y/Reset).
+  5. **JPEG Sequence Export & Game Engine Sprite Sheet Formats (`P-036`):**
+     - `file.export_jpeg_sequence` (`{dir, from?, to?, scale?, quality?: 1..=100, background?}`) via `render_jpeg_with_bg_noting` writing `frame_00001.jpg` batches in parallel + desktop folder picker & browser ZIP (`access.rs`, `confirm.rs`, `plugin_export.rs`, `dialogs.rs`, `platform.rs`, `app.rs`).
+     - `file.export_sprite_sheet` (`format?: json | array | starling`) + `SpriteSheetFormat::{Json, Array, Starling}` in `crates/doc/src/publish.rs`, `crates/engine/src/publish.rs`, `crates/engine/src/confirm.rs`, and `src/publish_panel.rs` (JSON Hash, TexturePacker/Phaser JSON Array, and Starling/Sparrow/Godot `<TextureAtlas>` `.xml`).
+- **Tests Verified (`cargo` + headless browser):**
+  - `cargo test -p anicraft-doc --lib` → `403 passed; 0 failed` (1 ignored)
+  - `cargo test -p anicraft-text --lib` → `46 passed; 0 failed` (1 ignored)
+  - `cargo test -p anicraft-geom --lib` → `169 passed; 0 failed` (1 ignored)
+  - `cargo test -p anicraft-svg --lib` → `33 passed; 0 failed` (1 ignored)
+  - `cargo test -p anicraft-xfl --lib` → `71 passed; 0 failed` (1 ignored)
+  - `cargo test -p anicraft-fla --lib` → `88 passed; 0 failed` (1 ignored)
+  - `cargo test -p anicraft-render --lib` → `161 passed; 0 failed` (2 ignored)
+  - `cargo test -p anicraft-engine --lib -- --skip panic_hunt` → `1,200 passed; 0 failed` (11 ignored)
+  - `ANICRAFT_BLESS_GUIDE=1` & `guide_reference` → `4 passed; 0 failed` (`docs/guide/reference/{commands,shortcuts}.md` updated cleanly)
+  - Binary UI checks (`rulers`, `aids_dialog`, `context_help`, `scenes_panel`, `actions_panel`, `swatches_panel`, `colour_panel`, `layer_ui_tests`, `publish_panel`, `dock_narrow_tests`, `guidelines_tests`, `i18n`) → all targeted checks passed; only upstream baseline `file_info.rs` / `motion_presets.rs` / `web.rs` had pre-existing failures.
+  - `cargo clippy --workspace --exclude anicraft --tests -- -D warnings` → `0 warnings, 0 errors`
+  - `cargo check -p anicraft --target wasm32-unknown-unknown` → `0 errors`
+  - Headless browser verification (`1280×800` desktop & `390×844` mobile) at `https://anicraft-studio-603351717931.asia-south1.run.app/?r=12` (`anicraft-studio-00014-g6x`) → HTTP 200, `0` console/WASM errors, `457` engine commands loaded cleanly.
 

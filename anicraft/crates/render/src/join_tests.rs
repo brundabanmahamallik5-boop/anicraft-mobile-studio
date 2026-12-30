@@ -24,6 +24,7 @@ fn item(path: Path, color: Rgba, joins: bool) -> DisplayItem {
         group: None,
         image: None,
         smooth: true,
+        stroke_image: None,
         warp: None,
     }
 }

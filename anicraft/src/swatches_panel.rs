@@ -13,7 +13,9 @@ use crate::a11y::{self, Named};
 use crate::app::App;
 use crate::icons::{self, Icon};
 use crate::theme::{T, TARGET, Type, text, to_color32};
-use anicraft_engine::doc::{ElementKind, Paint, Rgba, SwatchPaint, ramp_at};
+use anicraft_engine::doc::{Paint, SwatchPaint, ramp_at};
+#[cfg(test)]
+use anicraft_engine::doc::{ElementKind, Rgba};
 use egui::{Id, Key, Painter, Rect, Response, Sense, Stroke, StrokeKind, Role, pos2, vec2};
 use serde_json::json;
 
@@ -44,7 +46,7 @@ impl ColourTarget {
 pub fn target_toggle(app: &mut App, ui: &mut egui::Ui) {
     ui.horizontal_wrapped(|ui| {
         ui.label(tr!("Swatches set the"));
-        for (t, label, tip) in [(ColourTarget::Stroke, tr!("Stroke"), tr!("Swatch clicks set the stroke colour (gradients still go to the fill)")), (ColourTarget::Fill, tr!("Fill"), tr!("Swatch clicks set the fill: a colour or a gradient"))] {
+        for (t, label, tip) in [(ColourTarget::Stroke, tr!("Stroke"), tr!("Swatch clicks set the stroke paint (a colour or a gradient)")), (ColourTarget::Fill, tr!("Fill"), tr!("Swatch clicks set the fill: a colour or a gradient"))] {
             if ui.selectable_label(app.colour_target == t, label).on_hover_text(tip).clicked() {
                 app.colour_target = t;
             }
@@ -96,41 +98,26 @@ pub fn preview(p: &Painter, r: Rect, paint: &SwatchPaint) {
     }
 }
 
-/// What a click on `paint` applies to: a gradient is always a fill.
-fn target_for(app: &App, paint: &SwatchPaint) -> ColourTarget {
-    if paint.is_gradient() { ColourTarget::Fill } else { app.colour_target }
-}
-
-/// Applies swatch `i` to the selection and the tool colour.
+/// Applies swatch `i` to the selection and the tool colour (stroke or fill).
 pub fn apply(app: &mut App, i: usize) {
-    let Some(sw) = app.s.doc.swatches.get(i).cloned() else { return };
-    let target = target_for(app, &sw.paint);
-    app.run("swatch.apply", json!({"index": i, "target": target.key()}));
+    let Some(_) = app.s.doc.swatches.get(i) else { return };
+    app.run("swatch.apply", json!({"index": i, "target": app.colour_target.key()}));
 }
 
 /// `swatch.add` params for the active colour: the selection's (as the Colour panel and the
 /// pickers show it), else the tool's.
 fn add_params(app: &App) -> Option<serde_json::Value> {
-    match app.colour_target {
-        ColourTarget::Fill => {
-            let (paint, _) = crate::colour_panel::current(app);
-            let sw = SwatchPaint::from_paint(&paint)?;
-            let mut v = anicraft_engine::cmds_swatch::swatch_json(&anicraft_engine::doc::Swatch::new("", sw));
-            if let Some(o) = v.as_object_mut() {
-                o.remove("name");
-                o.remove("tagged");
-            }
-            Some(v)
-        }
-        ColourTarget::Stroke => {
-            let selected = app.s.selected_elements().into_iter().filter(|(l, _)| *l == app.s.layer).find_map(|(_, e)| match &e.kind {
-                ElementKind::Shape(sh) => sh.stroke.as_ref().map(|s| s.color),
-                _ => None,
-            });
-            let c: Rgba = selected.unwrap_or(app.s.style.stroke);
-            Some(json!({"type": "solid", "color": anicraft_engine::cmds_swatch::hex(c)}))
-        }
+    let paint = match app.colour_target {
+        ColourTarget::Fill => crate::colour_panel::current(app).0,
+        ColourTarget::Stroke => crate::colour_panel::stroke_current(app).0.unwrap_or(Paint::Solid(app.s.style.stroke)),
+    };
+    let sw = SwatchPaint::from_paint(&paint)?;
+    let mut v = anicraft_engine::cmds_swatch::swatch_json(&anicraft_engine::doc::Swatch::new("", sw));
+    if let Some(o) = v.as_object_mut() {
+        o.remove("name");
+        o.remove("tagged");
     }
+    Some(v)
 }
 
 /// Adds the active colour (or gradient) as a swatch, after the selected one or at the end.
@@ -339,7 +326,7 @@ fn grid(app: &mut App, ui: &mut egui::Ui) {
             app.swatch_sel = Some(i);
             act = Some(Act::Apply(i));
         }
-        let tip_target = match target_for(app, &sw.paint) {
+        let tip_target = match app.colour_target {
             ColourTarget::Fill => tr!("Click to set the fill"),
             ColourTarget::Stroke => tr!("Click to set the stroke"),
         };
@@ -357,9 +344,7 @@ fn grid(app: &mut App, ui: &mut egui::Ui) {
                 app.run("swatch.apply", json!({"index": i, "target": "fill"}));
                 ui.close();
             }
-            let solid = !sw.paint.is_gradient();
-            let r = ui.add_enabled(solid, egui::Button::new(tr!("Apply to Stroke")));
-            if r.on_disabled_hover_text(tr!("Strokes are one colour")).clicked() {
+            if ui.button(tr!("Apply to Stroke")).clicked() {
                 app.run("swatch.apply", json!({"index": i, "target": "stroke"}));
                 ui.close();
             }
@@ -528,17 +513,21 @@ mod tests {
             })
             .collect();
         assert!(!strokes.is_empty() && strokes.iter().all(|c| *c == Rgba::hex(0x00ff00)), "{strokes:?}");
-        // A gradient goes to the fill whatever is active.
+        // A gradient goes to the active target (here, the stroke pieces, leaving fill solid until target switches).
         let ball = app.s.doc.swatches.iter().position(|w| w.name == "Blue ball").unwrap();
         apply(&mut app, ball);
-        assert!(matches!(shape(&app).fill, Some(Paint::Radial { .. })));
+        assert!(app.s.selected_elements().iter().any(|(_, e)| matches!(&e.kind, ElementKind::Shape(sh) if matches!(sh.stroke.as_ref().and_then(|st| st.paint.as_ref()), Some(Paint::Radial { .. })))));
+        // Re-apply solid green stroke so add_current tests solid swatch add cleanly, then test Fill gradient too.
+        apply(&mut app, green);
         // Add takes the active colour: the stroke, after the selected swatch.
         app.swatch_sel = Some(0);
         add_current(&mut app);
         assert_eq!(app.swatch_sel, Some(1));
         assert_eq!(app.s.doc.swatches[1].paint, SwatchPaint::Solid { color: Rgba::hex(0x00ff00) });
-        // The fill: the selection's gradient.
+        // The fill: apply Blue ball to Fill and add it as a radial gradient swatch.
         app.colour_target = ColourTarget::Fill;
+        apply(&mut app, ball);
+        assert!(matches!(shape(&app).fill, Some(Paint::Radial { .. })));
         add_current(&mut app);
         assert!(app.s.doc.swatches[2].paint.is_gradient());
         assert!(describe(&app.s.doc.swatches[2].paint, "").starts_with("Radial gradient"));

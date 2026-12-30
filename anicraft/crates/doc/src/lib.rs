@@ -415,8 +415,8 @@ impl Paint {
     }
 }
 
-/// A line: colour, width, an optional width profile (ADR 0018) and its style: caps, joins,
-/// miter limit, dashes (ADR 0046).
+/// A line: colour (or gradient / bitmap paint), width, an optional width profile (ADR 0018) and
+/// its style: caps, joins, miter limit, dashes (ADR 0046).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(from = "StrokeFile")]
 pub struct Stroke {
@@ -430,6 +430,10 @@ pub struct Stroke {
     /// without a style are stored as before.
     #[serde(default, skip_serializing_if = "StrokeStyle::is_default")]
     pub style: StrokeStyle,
+    /// Gradient or bitmap paint on the stroke (`None`: solid `color`, written as nothing so solid
+    /// strokes keep the exact compact format).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paint: Option<Paint>,
 }
 
 /// What a file may hold for a stroke (a uniform profile is dropped on load, the style is
@@ -442,18 +446,52 @@ struct StrokeFile {
     profile: Option<WidthProfile>,
     #[serde(default)]
     style: StrokeStyle,
+    #[serde(default)]
+    paint: Option<Paint>,
 }
 
 impl From<StrokeFile> for Stroke {
     fn from(f: StrokeFile) -> Stroke {
-        Stroke { color: f.color, width: f.width, profile: f.profile.filter(|p| !p.is_uniform()), style: f.style.sanitized() }
+        let mut st = Stroke {
+            color: f.color,
+            width: f.width,
+            profile: f.profile.filter(|p| !p.is_uniform()),
+            style: f.style.sanitized(),
+            paint: None,
+        };
+        if let Some(p) = f.paint {
+            st = st.with_paint(p);
+        }
+        st
     }
 }
 
 impl Stroke {
     /// A solid stroke of one width with round caps and joins.
     pub fn new(color: Rgba, width: f32) -> Stroke {
-        Stroke { color, width, profile: None, style: StrokeStyle::default() }
+        Stroke { color, width, profile: None, style: StrokeStyle::default(), paint: None }
+    }
+    /// This stroke's paint: `paint` if it is a gradient or bitmap, else `Paint::Solid(self.color)`.
+    pub fn paint(&self) -> Paint {
+        self.paint.clone().unwrap_or(Paint::Solid(self.color))
+    }
+    /// Replaces the stroke's paint (normalising `Paint::Solid` to `paint: None` and keeping
+    /// `self.color` synced to solid / first stop colour).
+    pub fn with_paint(mut self, paint: Paint) -> Stroke {
+        match paint {
+            Paint::Solid(c) => {
+                self.color = c;
+                self.paint = None;
+            }
+            other => {
+                self.color = match &other {
+                    Paint::Linear { stops, .. } | Paint::Radial { stops, .. } => stops.first().map_or(self.color, |s| s.color),
+                    _ => self.color,
+                };
+                self.paint = Some(other);
+            }
+        }
+        self
     }
     pub fn with_profile(self, profile: Option<WidthProfile>) -> Stroke {
         Stroke { profile: profile.filter(|p| !p.is_uniform()), ..self }
@@ -472,13 +510,24 @@ impl Stroke {
     pub fn scaled(&self, k: f32) -> Stroke {
         Stroke { width: self.width * k, style: self.style.scaled(k), ..self.clone() }
     }
-    /// The stroke `t` of the way to `o` (shape tweens): colour, width, profile and style blend.
+    /// The stroke `t` of the way to `o` (shape tweens): paint, colour, width, profile and style blend.
     pub fn lerp(&self, o: &Stroke, t: f32) -> Stroke {
-        Stroke {
+        let paint = match (&self.paint, &o.paint) {
+            (None, None) => None,
+            (Some(a), Some(b)) => Some(a.lerp(b, t)),
+            (Some(a), None) => Some(a.lerp(&Paint::Solid(o.color), t)),
+            (None, Some(b)) => Some(Paint::Solid(self.color).lerp(b, t)),
+        };
+        let st = Stroke {
             color: self.color.lerp(o.color, t),
             width: anicraft_geom::lerp(self.width, o.width, t),
             profile: WidthProfile::lerp(self.profile.as_ref(), o.profile.as_ref(), t),
             style: self.style.lerp(&o.style, t),
+            paint: None,
+        };
+        match paint {
+            Some(p) => st.with_paint(p),
+            None => st,
         }
     }
 }

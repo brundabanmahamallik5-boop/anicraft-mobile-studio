@@ -241,6 +241,40 @@
     return null;
   }
 
+  function ptXf(m, x, y) {
+    return [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+  }
+
+  function strokePaintStyle(g, f, m, fx) {
+    const p = movie.paints[f];
+    if (!p) return null;
+    if (p.l) {
+      const a = ptXf(m, p.l[0], p.l[1]), b = ptXf(m, p.l[2], p.l[3]);
+      const gr = g.createLinearGradient(a[0], a[1], b[0], b[1]);
+      for (const s of p.st) gr.addColorStop(s[0], css(AniCraft.applyEffect(fx, [s[1], s[2], s[3], s[4]])));
+      return gr;
+    }
+    if (p.r) {
+      const c = ptXf(m, p.r[0], p.r[1]), fp = p.f ? ptXf(m, p.f[0], p.f[1]) : c;
+      const gr = g.createRadialGradient(fp[0], fp[1], 0, c[0], c[1], p.r[2] * AniCraft.meanScale(m));
+      for (const s of p.st) gr.addColorStop(s[0], css(AniCraft.applyEffect(fx, [s[1], s[2], s[3], s[4]])));
+      return gr;
+    }
+    if (p.b !== undefined) {
+      const im = images[p.b];
+      if (!im || !im.complete || !im.naturalWidth) return "rgba(128,128,128,1)";
+      const src = AniCraft.recolours(fx) ? recoloured(im, fx) : im;
+      const pat = g.createPattern(src, p.rep ? "repeat" : "no-repeat");
+      if (pat && pat.setTransform && typeof DOMMatrix !== "undefined") {
+        let dm = new DOMMatrix(m);
+        if (p.m) dm = dm.multiply(new DOMMatrix(p.m));
+        pat.setTransform(dm);
+      }
+      return pat;
+    }
+    return paintStyle(g, f, fx);
+  }
+
   // `im`'s pixels through colour transform `fx`, on a canvas of its size.
   function recoloured(im, fx) {
     const c = document.createElement("canvas");
@@ -625,8 +659,18 @@
               g.setLineDash(st.d.map((x) => x * scale));
               g.lineDashOffset = (st.o || 0) * scale;
             }
-            g.strokeStyle = css(AniCraft.applyEffect(it.c, it.s));
-            g.stroke(stagePath(path, it.m));
+            const style = it.sp >= 0 ? strokePaintStyle(g, it.sp, it.m, it.c) : css(AniCraft.applyEffect(it.c, it.s));
+            if (style) {
+              const spPaint = it.sp >= 0 ? movie.paints[it.sp] : null;
+              const bitmap = spPaint && spPaint.b !== undefined;
+              const hard = bitmap && spPaint.px === true;
+              if (bitmap && !AniCraft.recolours(it.c)) g.globalAlpha = Math.min(Math.max(it.c[3], 0), 1);
+              if (hard) g.imageSmoothingEnabled = false;
+              g.strokeStyle = style;
+              g.stroke(stagePath(path, it.m));
+              if (hard) g.imageSmoothingEnabled = true;
+              g.globalAlpha = 1;
+            }
             if (dashed) {
               g.setLineDash([]);
               g.lineDashOffset = 0;

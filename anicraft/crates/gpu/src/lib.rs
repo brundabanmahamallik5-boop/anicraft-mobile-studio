@@ -571,6 +571,7 @@ impl GpuRenderer {
             group: None,
             image: None,
             smooth: true,
+            stroke_image: None,
             warp: None,
         };
         let solid = |x: f32, c: Rgba| item(Path::rect(x, 2.0, 8.0, 16.0), Paint::Solid(c));

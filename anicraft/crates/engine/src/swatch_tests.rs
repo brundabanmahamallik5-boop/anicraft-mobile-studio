@@ -139,8 +139,11 @@ fn apply_sets_the_fill_or_the_stroke_of_the_selection_and_the_tool() {
     assert_eq!(stops[0].color, Rgba::hex(0xff8080));
     assert!(center.x.abs() < 1e-3 && center.y.abs() < 1e-3 && (radius - 50.0).abs() < 1.0, "fitted to the 100-unit square: {center:?} {radius}");
     assert!(matches!(s.style.fill_paint, Some(Paint::Radial { .. })));
-    // Strokes are one colour.
-    assert!(s.execute("swatch.apply", &json!({"index": glow, "target": "stroke"})).is_err());
+    // Gradient swatches can also apply to strokes.
+    run(&mut s, "swatch.apply", json!({"index": glow, "target": "stroke"}));
+    assert!(matches!(shape(&s, id).stroke.as_ref().and_then(|st| st.paint.as_ref()), Some(Paint::Radial { .. })));
+    assert!(matches!(s.style.stroke_paint, Some(Paint::Radial { .. })));
+    run(&mut s, "swatch.apply", json!({"index": yellow, "target": "stroke"}));
     // With `selection: false` only the tool colour changes.
     let white = find_colour(&s, 0xffffff);
     assert_eq!(run(&mut s, "swatch.apply", json!({"index": white, "selection": false}))["changed"], 0);

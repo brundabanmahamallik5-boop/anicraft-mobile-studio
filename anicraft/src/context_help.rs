@@ -58,6 +58,7 @@ pub fn panel_topic(p: Panel) -> &'static str {
         Panel::Tools => "drawing.md#the-tools",
         Panel::Transform => "drawing.md#transforming-artwork",
         Panel::Info => "workspace.md#properties",
+        Panel::Scenes => "timeline.md#scenes",
     }
 }
 
@@ -80,6 +81,7 @@ pub enum Dialog {
     LayerProperties,
     EditGrid,
     EditGuides,
+    EditSnapping,
     Plugins,
     PluginSettings,
     PluginExport,
@@ -99,7 +101,7 @@ pub enum Dialog {
 }
 
 impl Dialog {
-    pub const ALL: [Dialog; 32] = [
+    pub const ALL: [Dialog; 33] = [
         Dialog::Preferences,
         Dialog::Shortcuts,
         Dialog::Licenses,
@@ -116,6 +118,7 @@ impl Dialog {
         Dialog::LayerProperties,
         Dialog::EditGrid,
         Dialog::EditGuides,
+        Dialog::EditSnapping,
         Dialog::Plugins,
         Dialog::PluginSettings,
         Dialog::PluginExport,
@@ -153,6 +156,7 @@ impl Dialog {
             Dialog::LayerProperties => "layer_props",
             Dialog::EditGrid => "edit_grid",
             Dialog::EditGuides => "edit_guides",
+            Dialog::EditSnapping => "edit_snapping",
             Dialog::Plugins => "plugins_window",
             Dialog::PluginExport => "plugin_export",
             Dialog::SaveTemplate => "save_template",
@@ -183,7 +187,7 @@ impl Dialog {
             Dialog::ShapeEdges => "drawing.md#lines-to-fills-expanding-and-softening-fills",
             Dialog::TraceBitmap => "images-and-sound.md#trace-bitmap",
             Dialog::LayerProperties => "timeline.md#layer-properties",
-            Dialog::EditGrid | Dialog::EditGuides => "drawing.md#rulers-grid-and-guides",
+            Dialog::EditGrid | Dialog::EditGuides | Dialog::EditSnapping => "drawing.md#rulers-grid-and-guides",
             Dialog::Plugins => "plugins.md#managing-plug-ins",
             Dialog::PluginSettings => "plugins.md#the-settings-dialog",
             Dialog::PluginExport => "plugins.md#exporting-with-a-plug-in",

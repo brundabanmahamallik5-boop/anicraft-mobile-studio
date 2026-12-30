@@ -801,7 +801,7 @@ fn status_lines_for_every_result_are_translated() {
     let bare = json!({});
     let ids = [
         "file.new", "file.open", "file.recover", "file.discard_recovery", "file.save", "file.save_as", "file.import", "file.import_audio", "file.import_to_library",
-        "file.export_audio", "file.export_sprite_sheet", "file.export_html", "file.export_lottie", "file.export_png", "file.export_gif", "file.export_apng", "file.export_webp",
+        "file.export_audio", "file.export_sprite_sheet", "file.export_html", "file.export_lottie", "file.export_png", "file.export_jpeg_sequence", "file.export_gif", "file.export_apng", "file.export_webp",
         "sound.delete", "edit.undo", "edit.redo", "edit.delete", "layer.copy", "layer.cut", "layer.paste", "layer.delete", "draw.erase_all", "scene.delete", "scene.new",
         "timeline.clear_keyframe", "timeline.copy_frames", "timeline.cut_frames", "timeline.paste_frames", "timeline.paste_overwrite_frames", "timeline.remove_frame", "control.test_browser",
         "plugin.run", "plugin.install", "plugin.remove", "plugin.reload",

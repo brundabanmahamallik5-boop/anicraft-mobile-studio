@@ -109,7 +109,7 @@ pub(crate) fn style(s: &Session, p: &Value, closed: bool) -> Result<(Option<Pain
     } else {
         match opt_color(p, "stroke")? {
             Some(c) => Some(Stroke::new(c, width)),
-            None => (s.style.use_stroke || !closed).then_some(Stroke::new(s.style.stroke, width)),
+            None => (s.style.use_stroke || !closed).then_some(Stroke::new(s.style.stroke, width).with_paint(s.style.stroke_paint())),
         }
     }
     .map(|st| st.with_profile(profile).with_style(line));
@@ -135,9 +135,18 @@ pub(crate) fn rect_params(p: &Value) -> Result<(f32, f32, f32, f32)> {
 /// (Object Drawing), it merges with the raw shapes it touches (ADR 0031), and the pieces of it
 /// that come out are selected.
 pub(crate) fn add_shape(s: &mut Session, name: &str, local: Path, origin: Vec2, fill: Option<Paint>, stroke: Option<Stroke>, object: bool) -> Result<Value> {
-    // A gradient or bitmap from the fill swatch is in stage space: with Lock Fill it stays where
-    // it is on the stage, else it is fitted to the new shape (ADR 0074).
-    let fill = fill.map(|f| if s.style.lock_fill || matches!(f, Paint::Solid(_)) { f.transformed(&Affine::translate(-origin.x, -origin.y)) } else { f.fitted(&local.bounds()) });
+    // A gradient or bitmap from the fill or stroke swatch is in stage space: with Lock Fill it
+    // stays where it is on the stage, else it is fitted to the new shape (ADR 0074).
+    let to_local = Affine::translate(-origin.x, -origin.y);
+    let bounds = local.bounds();
+    let map_paint = |f: Paint| if s.style.lock_fill || matches!(f, Paint::Solid(_)) { f.transformed(&to_local) } else { f.fitted(&bounds) };
+    let fill = fill.map(&map_paint);
+    let stroke = stroke.map(|mut st| {
+        if let Some(p) = st.paint.take() {
+            st = st.with_paint(map_paint(p));
+        }
+        st
+    });
     let merge = !object;
     let id = ElementId(s.doc.alloc_id());
     let el = Element {
@@ -720,9 +729,9 @@ fn set_stroke_with(s: &mut Session, p: &Value, (remove, restore): (bool, bool), 
         if strokes_selected && sh.merge && sh.stroke.is_none() && remembered.is_none() {
             continue;
         }
-        let mut st = sh.stroke.take().or(remembered).unwrap_or_else(|| default.new_stroke(default.stroke, default.stroke_width));
+        let mut st = sh.stroke.take().or(remembered).unwrap_or_else(|| default.new_stroke_with_paint(default.stroke_width));
         if let Some(c) = color {
-            st.color = c;
+            st = st.with_paint(Paint::Solid(c));
         }
         if let Some(w) = width {
             st.width = w;

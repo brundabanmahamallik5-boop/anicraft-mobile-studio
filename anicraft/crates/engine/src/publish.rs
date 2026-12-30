@@ -12,7 +12,7 @@
 use crate::params::*;
 use crate::{CommandSpec, EngineError, Result, Session};
 use anicraft_doc::Document;
-use anicraft_doc::publish::{FrameRange, MAX_OUTPUT_CHARS, MAX_PUBLISH_SCALE, MAX_TITLE_CHARS, PublishFormat, PublishProfile};
+use anicraft_doc::publish::{FrameRange, MAX_OUTPUT_CHARS, MAX_PUBLISH_SCALE, MAX_TITLE_CHARS, PublishFormat, PublishProfile, SpriteSheetFormat};
 use serde_json::{Map, Value, json};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -34,7 +34,7 @@ pub fn specs() -> Vec<CommandSpec> {
             label: "Publish Settings",
             menu: "",
             shortcut: None,
-            params: "{profile? (a whole profile, as publish.settings_get returns it), format? (html | gif | apng | webp | video | lottie | sprite_sheet | png_sequence | png | svg | audio), enabled?, output? (relative to the document's folder; {name} is the document's name), and that format's options: title, sound, fit (html); from, to, scale, loop (gif); from, to, scale, loop (true, false or how many times it plays; 0: forever), background (apng, webp); from, to, scale, audio (video); from, to, background (lottie); from, to, scale, columns, padding, background (sprite_sheet); from, to, scale, background (png_sequence); frame, scale, background (png); frame (svg); from, to, rate, bits (audio). from/to/frame are movie frames, null for the movie's ends}",
+            params: "{profile? (a whole profile, as publish.settings_get returns it), format? (html | gif | apng | webp | video | lottie | sprite_sheet | png_sequence | png | svg | audio), enabled?, output? (relative to the document's folder; {name} is the document's name), and that format's options: title, sound, fit (html); from, to, scale, loop (gif); from, to, scale, loop (true, false or how many times it plays; 0: forever), background (apng, webp); from, to, scale, audio (video); from, to, background (lottie); from, to, scale, columns, padding, background, sheet_format (sprite_sheet: json | array | starling); from, to, scale, background (png_sequence); frame, scale, background (png); frame (svg); from, to, rate, bits (audio). from/to/frame are movie frames, null for the movie's ends}",
             mutates: true,
             run: settings_set,
         },
@@ -241,7 +241,8 @@ pub fn plan(doc: &Document, path: Option<&Path>, only: Option<&[PublishFormat]>)
                 }
                 p.insert("padding".into(), json!(sh.padding));
                 p.insert("background".into(), json!(sh.background));
-                let map = out.with_extension("json");
+                p.insert("format".into(), json!(sh.format.key()));
+                let map = out.with_extension(sh.format.ext());
                 ("file.export_sprite_sheet", n, vec![out, map])
             }
             PublishFormat::PngSequence => {
@@ -565,7 +566,7 @@ fn option_keys(f: PublishFormat) -> &'static [&'static str] {
         PublishFormat::Apng | PublishFormat::Webp => &["from", "to", "scale", "loop", "background"],
         PublishFormat::Video => &["from", "to", "scale", "audio"],
         PublishFormat::Lottie => &["from", "to", "background"],
-        PublishFormat::SpriteSheet => &["from", "to", "scale", "columns", "padding", "background"],
+        PublishFormat::SpriteSheet => &["from", "to", "scale", "columns", "padding", "background", "sheet_format"],
         PublishFormat::PngSequence => &["from", "to", "scale", "background"],
         PublishFormat::Png => &["frame", "scale", "background"],
         PublishFormat::Svg => &["frame"],
@@ -683,6 +684,9 @@ fn apply(prof: &mut PublishProfile, f: PublishFormat, p: &Value) -> Result<()> {
                 sh.padding = x;
             }
             set_bool(&mut sh.background, p, "background")?;
+            if let Some(fmt) = opt_str(p, "sheet_format")? {
+                sh.format = SpriteSheetFormat::from_key(fmt).ok_or_else(|| EngineError::Param(format!("unknown sprite sheet format '{fmt}' (expected 'json', 'array', or 'starling')")))?;
+            }
         }
         PublishFormat::PngSequence => {
             set_range(&mut prof.png_sequence.range, p)?;

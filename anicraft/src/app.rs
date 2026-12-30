@@ -494,6 +494,8 @@ pub struct App {
     pub transform_panel: crate::transform_panel::TransformState,
     /// Info panel cached pixel sample (`Ctrl+I`).
     pub info_panel: crate::info_panel::InfoState,
+    /// Scenes panel inline rename state (`Shift+F2`).
+    pub scenes_panel: crate::scenes_panel::ScenesState,
     /// Expand Fill or Soften Fill Edges while its dialog is open, and what each was last given
     /// (ADR 0109).
     pub shape_dialog: Option<crate::shape_dialogs::ShapeDialog>,
@@ -581,7 +583,9 @@ pub struct App {
     pub snap_align: Vec<(bool, f32, f32, f32)>,
     /// A guide being dragged out of a ruler (ADR 0076).
     pub new_guide: Option<crate::rulers::NewGuide>,
-    /// Edit Grid and Edit Guides, while open.
+    /// Stage ruler zero-point being dragged out of the top-left ruler corner (P-030).
+    pub ruler_origin_drag: Option<[f32; 2]>,
+    /// Edit Grid, Edit Guides, and Edit Snapping, while open.
     pub aids_dialogs: crate::aids_dialog::AidsDialogs,
     pub pencil_mode: pathtools::PencilMode,
     /// Brush tool options, the samples of the stroke in progress (stage space, pen pressure
@@ -867,6 +871,7 @@ pub const VIEW_SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+F3", "view.panel.properties"),
     ("Ctrl+L", "view.panel.library"),
     ("F2", "view.panel.output"),
+    ("Shift+F2", "view.panel.scenes"),
     ("Ctrl+Shift+F9", "view.panel.colour"),
     ("Ctrl+F9", "view.panel.swatches"),
     ("Ctrl+F10", "view.panel.history"),
@@ -985,6 +990,7 @@ impl App {
             convert_last: Default::default(),
             transform_panel: Default::default(),
             info_panel: Default::default(),
+            scenes_panel: Default::default(),
             shape_dialog: None,
             trace: None,
             doc_settings: None,
@@ -1033,6 +1039,7 @@ impl App {
             snap_ring: None,
             snap_align: Vec::new(),
             new_guide: None,
+            ruler_origin_drag: None,
             aids_dialogs: Default::default(),
             pencil_mode: pathtools::PencilMode::default(),
             brush: crate::brushtool::BrushOptions::default(),
@@ -4205,8 +4212,8 @@ impl App {
                 self.status_ok(format!("{done}{report}"));
             }
             // In a browser a sequence's frames arrive as one archive named after the folder.
-            "file.export_png_sequence" | "file.export_svg_sequence" if self.web_archive.is_some() => self.status_ok(tr!("Exported {path} to your downloads", path = self.web_archive.as_deref().unwrap_or(""))),
-            "file.export_png" | "file.export_jpeg" | "file.export_png_sequence" | "file.export_svg_sequence" | "file.export_gif" | "file.export_svg" | "file.export_video" => self.status_ok(tr!("Exported {path}", path = v.get("written").or_else(|| v.get("dir")).and_then(Value::as_str).unwrap_or(""))),
+            "file.export_png_sequence" | "file.export_jpeg_sequence" | "file.export_svg_sequence" if self.web_archive.is_some() => self.status_ok(tr!("Exported {path} to your downloads", path = self.web_archive.as_deref().unwrap_or(""))),
+            "file.export_png" | "file.export_jpeg" | "file.export_png_sequence" | "file.export_jpeg_sequence" | "file.export_svg_sequence" | "file.export_gif" | "file.export_svg" | "file.export_video" => self.status_ok(tr!("Exported {path}", path = v.get("written").or_else(|| v.get("dir")).and_then(Value::as_str).unwrap_or(""))),
             // Undo labels are the engine's English, translated when a catalog has them.
             "edit.undo" => self.status_ok(tr!("Undid {action}", action = crate::i18n::t_dyn(v["undone"].as_str().unwrap_or("")))),
             "edit.redo" => self.status_ok(tr!("Redid {action}", action = crate::i18n::t_dyn(v["redone"].as_str().unwrap_or("")))),
@@ -4445,6 +4452,10 @@ impl App {
             crate::aids_dialog::open_guides(self, id == "view.guide_add");
             return;
         }
+        if id == "view.snapping" {
+            crate::aids_dialog::open_snapping(self);
+            return;
+        }
         if id == "view.guides_clear" && !self.s.guides().is_empty() {
             let n = self.s.guides().len();
             if self.run(id, json!({})).is_some() {
@@ -4569,12 +4580,13 @@ impl App {
             "file.export_png" => Some((tr_noop!("Export frame as PNG"), "path", format!("frame_{:04}.png", self.s.frame + 1))),
             "file.export_jpeg" => Some((tr_noop!("Export frame as JPEG"), "path", format!("frame_{:04}.jpg", self.s.frame + 1))),
             "file.export_png_sequence" => Some((tr_noop!("Export PNG sequence to folder"), "dir", "frames".to_string())),
+            "file.export_jpeg_sequence" => Some((tr_noop!("Export JPEG sequence to folder"), "dir", "frames".to_string())),
             "file.export_svg_sequence" => Some((tr_noop!("Export SVG sequence to folder"), "dir", "frames".to_string())),
             "file.export_gif" => Some((tr_noop!("Export animated GIF"), "path", "animation.gif".to_string())),
             "file.export_apng" => Some((tr_noop!("Export animated PNG (full colour, transparent)"), "path", "animation.png".to_string())),
             "file.export_webp" => Some((tr_noop!("Export animated WebP (lossless, transparent)"), "path", "animation.webp".to_string())),
             "file.export_svg" => Some((tr_noop!("Export frame as SVG"), "path", format!("frame_{:04}.svg", self.s.frame + 1))),
-            "file.export_sprite_sheet" => Some((tr_noop!("Export sprite sheet (PNG + JSON frame map)"), "path", "sprites.png".to_string())),
+            "file.export_sprite_sheet" => Some((tr_noop!("Export sprite sheet (PNG + JSON/XML frame map)"), "path", "sprites.png".to_string())),
             "file.export_video" => Some((tr_noop!("Export video (.webm or .mp4, made with your ffmpeg)"), "path", "animation.webm".to_string())),
             "file.export_lottie" => Some((tr_noop!("Export Lottie animation (JSON, for web and apps)"), "path", "animation.json".to_string())),
             "file.export_html" => Some((tr_noop!("Export HTML canvas (one web page)"), "path", "movie.html".to_string())),

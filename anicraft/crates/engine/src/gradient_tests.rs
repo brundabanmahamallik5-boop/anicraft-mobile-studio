@@ -297,3 +297,47 @@ fn fill_alpha_alone_keeps_each_colour_and_leaves_gradients() {
         assert!(s.execute("element.set_fill", &bad).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn set_stroke_supports_gradients_bitmaps_swatches_and_eyedropper() {
+    let mut s = Session::default();
+    let id = run(&mut s, "draw.rect", json!({"x": 40, "y": 40, "w": 120, "h": 80, "fill": null, "stroke": "#112233", "stroke_width": 6, "object": true}))["element"].as_u64().unwrap();
+    let stops = json!([{"offset": 0, "color": "#ff0000"}, {"offset": 1, "color": "#00ff00"}]);
+    let r = run(&mut s, "paint.set_stroke", json!({"type": "linear", "stops": stops, "spread": "reflect"}));
+    assert_eq!(r["changed"], 1);
+    assert_eq!(r["stroke"]["type"], "linear");
+    let (sh, _) = shape(&s, id);
+    let st = sh.stroke.as_ref().expect("shape keeps stroke");
+    assert!(matches!(st.paint, Some(Paint::Linear { spread: Spread::Reflect, .. })));
+    assert!(matches!(s.style.stroke_paint, Some(Paint::Linear { .. })));
+
+    // Gradient Transform rotates the stroke gradient when no gradient fill is present.
+    let f0 = crate::cmds_paint::fill_frame(&s.doc, s.visible_elements().first().unwrap()).expect("stroke gradient frame");
+    let r = run(&mut s, "paint.transform_fill", json!({"element": id, "rotate": 45}));
+    assert_eq!(r["changed"], 1);
+    let f1 = crate::cmds_paint::fill_frame(&s.doc, s.visible_elements().first().unwrap()).expect("moved stroke gradient frame");
+    assert_ne!(f0, f1);
+
+    // Bitmap stroke paint sets Bitmap paint and counts library usage.
+    let png = anicraft_render::encode_png(4, 2, &[255; 32]).unwrap();
+    let bmp = s.doc.alloc_id();
+    s.doc.bitmaps.push(std::sync::Arc::new(anicraft_doc::Bitmap::from_png(anicraft_doc::BitmapId(bmp), "tile.png", png).unwrap()));
+    run(&mut s, "paint.set_stroke", json!({"type": "bitmap", "bitmap": bmp}));
+    assert!(matches!(shape(&s, id).0.stroke.as_ref().and_then(|st| st.paint.as_ref()), Some(Paint::Bitmap { .. })));
+    assert!(s.doc.library_uses().get(&anicraft_doc::LibraryItem::Bitmap(anicraft_doc::BitmapId(bmp))).copied().unwrap_or(0) >= 1);
+
+    // Gradient swatch can add from stroke and apply back onto stroke.
+    run(&mut s, "paint.set_stroke", json!({"type": "radial"}));
+    let sw = run(&mut s, "swatch.add", json!({"from": "stroke"}))["index"].as_u64().unwrap();
+    run(&mut s, "paint.set_stroke", json!({"color": "#000000"}));
+    assert!(shape(&s, id).0.stroke.as_ref().and_then(|st| st.paint.as_ref()).is_none());
+    run(&mut s, "swatch.apply", json!({"index": sw, "target": "stroke"}));
+    assert!(matches!(shape(&s, id).0.stroke.as_ref().and_then(|st| st.paint.as_ref()), Some(Paint::Radial { .. })));
+
+    // Eyedropper picks gradient stroke back into stroke style.
+    run(&mut s, "paint.set_stroke", json!({"color": "#ffffff", "selection": false}));
+    let pick = run(&mut s, "paint.pick", json!({"x": 40, "y": 80}));
+    assert_eq!(pick["into"], "stroke");
+    assert_eq!(pick["paint"], "radial");
+    assert!(matches!(s.style.stroke_paint, Some(Paint::Radial { .. })));
+}

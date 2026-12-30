@@ -55,6 +55,19 @@ pub fn current(app: &App) -> (Paint, bool) {
     }
 }
 
+/// The stroke paint the pickers show: the first selected shape's stroke paint on the active layer,
+/// else the tool stroke swatch (`None` when stroke is off).
+pub fn stroke_current(app: &App) -> (Option<Paint>, bool) {
+    for (l, e) in app.s.selected_elements() {
+        if l == app.s.layer
+            && let ElementKind::Shape(sh) = &e.kind
+        {
+            return (sh.stroke.as_ref().map(anicraft_engine::doc::Stroke::paint), true);
+        }
+    }
+    (app.s.style.use_stroke.then(|| app.s.style.stroke_paint()), false)
+}
+
 /// The Library's bitmaps, for a bitmap fill: `(id, name)`.
 pub fn bitmaps(app: &App) -> Vec<(u64, String)> {
     app.s.doc.bitmaps.iter().map(|b| (b.id.0, b.name.clone())).collect()
@@ -63,15 +76,24 @@ pub fn bitmaps(app: &App) -> Vec<(u64, String)> {
 /// Applies `edit` as `paint.set_fill` (`selection`: also to the selected fills). Solid and None
 /// edits are the caller's (each place keeps its own rule for those).
 pub fn apply_set(app: &mut App, edit: &FillEdit, selection: bool) {
+    apply_cmd(app, "paint.set_fill", edit, selection);
+}
+
+/// Applies `edit` as `paint.set_stroke` (`selection`: also to the selected strokes).
+pub fn apply_stroke_set(app: &mut App, edit: &FillEdit, selection: bool) {
+    apply_cmd(app, "paint.set_stroke", edit, selection);
+}
+
+fn apply_cmd(app: &mut App, cmd: &str, edit: &FillEdit, selection: bool) {
     if let FillEdit::Set { label, live, params } = edit {
         let mut p = params.clone();
         if !selection && let Some(o) = p.as_object_mut() {
             o.insert("selection".into(), json!(false));
         }
         if *live {
-            crate::panels::live(app, label, "paint.set_fill", p);
+            crate::panels::live(app, label, cmd, p);
         } else {
-            app.run("paint.set_fill", p);
+            app.run(cmd, p);
         }
     }
 }
@@ -97,7 +119,7 @@ fn from_bytes(c: [u8; 4]) -> Rgba {
 
 /// Paints `paint` into `r`: a colour, a gradient's ramp, a bitmap's mark, or the empty field
 /// with a slash for no fill.
-fn paint_preview(p: &egui::Painter, r: Rect, paint: Option<&Paint>) {
+pub(crate) fn paint_preview(p: &egui::Painter, r: Rect, paint: Option<&Paint>) {
     match paint {
         None => {
             p.rect_filled(r, 0.0, T.field);
@@ -132,6 +154,16 @@ fn paint_preview(p: &egui::Painter, r: Rect, paint: Option<&Paint>) {
 /// A fill swatch for Properties: shows the fill (a gradient as its ramp) and opens the fill
 /// picker. Name it with `Named::named`.
 pub fn swatch(ui: &mut egui::Ui, paint: Option<&Paint>, bitmaps: &[(u64, String)]) -> (Response, Option<FillEdit>) {
+    swatch_for(ui, paint, bitmaps, false)
+}
+
+/// A stroke swatch for Properties: shows the stroke paint (solid, gradient or bitmap) and opens
+/// the stroke paint picker.
+pub fn stroke_swatch(ui: &mut egui::Ui, paint: Option<&Paint>, bitmaps: &[(u64, String)]) -> (Response, Option<FillEdit>) {
+    swatch_for(ui, paint, bitmaps, true)
+}
+
+fn swatch_for(ui: &mut egui::Ui, paint: Option<&Paint>, bitmaps: &[(u64, String)], is_stroke: bool) -> (Response, Option<FillEdit>) {
     let size = ui.spacing().interact_size;
     let (rect, mut resp) = ui.allocate_exact_size(size, Sense::click());
     resp.widget_info(|| egui::WidgetInfo::new(Role::ColorWell));
@@ -141,7 +173,7 @@ pub fn swatch(ui: &mut egui::Ui, paint: Option<&Paint>, bitmaps: &[(u64, String)
         paint_preview(ui.painter(), rect.shrink(1.0), paint);
         ui.painter().rect_stroke(rect, T.rc(), Stroke::new(1.0, if open || resp.hovered() { T.selection } else { T.border }), StrokeKind::Inside);
     }
-    let edit = popup_for(ui, &resp, popup, paint, bitmaps);
+    let edit = popup_target(ui, &resp, popup, paint, bitmaps, is_stroke);
     if edit.is_some() {
         resp.mark_changed();
     }
@@ -151,22 +183,31 @@ pub fn swatch(ui: &mut egui::Ui, paint: Option<&Paint>, bitmaps: &[(u64, String)
 /// Opens the fill picker under `anchor` when it is clicked, and shows it while open. `paint`
 /// is the fill (`None`: no fill).
 pub fn popup_for(ui: &egui::Ui, anchor: &Response, popup: Id, paint: Option<&Paint>, bitmaps: &[(u64, String)]) -> Option<FillEdit> {
+    popup_target(ui, anchor, popup, paint, bitmaps, false)
+}
+
+/// Opens the stroke paint picker under `anchor` when clicked (`paint: None` means no stroke).
+pub fn stroke_popup_for(ui: &egui::Ui, anchor: &Response, popup: Id, paint: Option<&Paint>, bitmaps: &[(u64, String)]) -> Option<FillEdit> {
+    popup_target(ui, anchor, popup, paint, bitmaps, true)
+}
+
+fn popup_target(ui: &egui::Ui, anchor: &Response, popup: Id, paint: Option<&Paint>, bitmaps: &[(u64, String)], is_stroke: bool) -> Option<FillEdit> {
     if anchor.clicked() {
         crate::colour::new_session(ui.ctx());
     }
     let mut edit = None;
     // A click on the stage while this is open picks a colour there (the picker's eyedropper).
     egui::Popup::menu(anchor).id(popup).close_behavior(crate::colour::close_behavior(ui.ctx())).show(|ui| {
-        crate::colour::name_popup(ui, tr!("Fill colour picker"));
-        edit = fill_picker(ui, popup, paint, bitmaps);
+        crate::colour::name_popup(ui, if is_stroke { tr!("Stroke colour picker") } else { tr!("Fill colour picker") });
+        edit = paint_picker_for(ui, popup, paint, bitmaps, is_stroke);
     });
     edit
 }
 
-/// The kinds of fill on the type row, as Animate's Color Type menu: key, label, what it is.
-fn kinds() -> [(&'static str, &'static str, &'static str); 5] {
+/// The kinds of paint on the type row, as Animate's Color Type menu: key, label, what it is.
+fn kinds(is_stroke: bool) -> [(&'static str, &'static str, &'static str); 5] {
     [
-        ("none", tr!("None"), tr!("No fill")),
+        ("none", tr!("None"), if is_stroke { tr!("No stroke") } else { tr!("No fill") }),
         ("solid", tr!("Solid"), tr!("A solid colour, from clear to opaque")),
         ("linear", tr!("Linear"), tr!("Linear gradient: colours along a line")),
         ("radial", tr!("Radial"), tr!("Radial gradient: colours out from a centre")),
@@ -175,7 +216,13 @@ fn kinds() -> [(&'static str, &'static str, &'static str); 5] {
 }
 
 /// The picker's body: the type row, then what that type has.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn fill_picker(ui: &mut egui::Ui, popup: Id, paint: Option<&Paint>, bitmaps: &[(u64, String)]) -> Option<FillEdit> {
+    paint_picker_for(ui, popup, paint, bitmaps, false)
+}
+
+fn paint_picker_for(ui: &mut egui::Ui, popup: Id, paint: Option<&Paint>, bitmaps: &[(u64, String)], is_stroke: bool) -> Option<FillEdit> {
+    let noun_label = if is_stroke { tr_noop!("Stroke") } else { tr_noop!("Fill") };
     let now = match paint {
         None => "none",
         Some(Paint::Solid(_)) => "solid",
@@ -185,7 +232,7 @@ pub fn fill_picker(ui: &mut egui::Ui, popup: Id, paint: Option<&Paint>, bitmaps:
     };
     let mut pick = now;
     ui.horizontal(|ui| {
-        for (key, label, tip) in kinds() {
+        for (key, label, tip) in kinds(is_stroke) {
             let usable = key != "bitmap" || !bitmaps.is_empty();
             let r = ui.add_enabled(usable, egui::Button::selectable(pick == key, label)).named(&tr!("Fill type: {kind}", kind = tip));
             let r = if usable { r.on_hover_text(tip) } else { r.on_disabled_hover_text(tr!("Import an image into the Library first (File › Import › Import to Library), then fill with it.")) };
@@ -195,25 +242,25 @@ pub fn fill_picker(ui: &mut egui::Ui, popup: Id, paint: Option<&Paint>, bitmaps:
         }
     });
     ui.add_space(4.0);
-    // The document's gradient swatches (ADR 0078): a click fills with one.
-    if let Some(edit) = gradient_swatches(ui, paint) {
+    // The document's gradient swatches (ADR 0078): a click applies one.
+    if let Some(edit) = gradient_swatches(ui, paint, is_stroke) {
         return Some(edit);
     }
     if pick != now {
         return Some(match pick {
             "none" => FillEdit::None(true),
             "solid" => match paint {
-                // A fill again: the colour it shows.
+                // On again: the colour it shows.
                 None => FillEdit::None(false),
-                Some(p) => FillEdit::Set { label: tr_noop!("Fill"), live: false, params: json!({"type": "solid", "color": hex(p.primary_color())}) },
+                Some(p) => FillEdit::Set { label: noun_label, live: false, params: json!({"type": "solid", "color": hex(p.primary_color())}) },
             },
-            "bitmap" => FillEdit::Set { label: tr_noop!("Fill"), live: false, params: json!({"type": "bitmap", "bitmap": bitmaps.first().map_or(0, |b| b.0)}) },
-            other => FillEdit::Set { label: tr_noop!("Fill"), live: false, params: json!({"type": other}) },
+            "bitmap" => FillEdit::Set { label: noun_label, live: false, params: json!({"type": "bitmap", "bitmap": bitmaps.first().map_or(0, |b| b.0)}) },
+            other => FillEdit::Set { label: noun_label, live: false, params: json!({"type": other}) },
         });
     }
     match paint {
         None => {
-            ui.label(text(Type::Caption, tr!("No fill. Choose a type above to fill again.")));
+            ui.label(text(Type::Caption, if is_stroke { tr!("No stroke. Choose a type above to stroke again.") } else { tr!("No fill. Choose a type above to fill again.") }));
             None
         }
         Some(Paint::Solid(c)) => {
@@ -239,16 +286,17 @@ pub fn fill_picker(ui: &mut egui::Ui, popup: Id, paint: Option<&Paint>, bitmaps:
                     .set_name(tr!("Fill bitmap"));
             });
             ui.label(text(Type::Caption, tr!("Scale, turn and skew it with the Gradient Transform tool (F).")));
-            (want != current).then(|| FillEdit::Set { label: tr_noop!("Fill"), live: false, params: json!({"type": "bitmap", "bitmap": want}) })
+            (want != current).then(|| FillEdit::Set { label: noun_label, live: false, params: json!({"type": "bitmap", "bitmap": want}) })
         }
     }
 }
 
 /// The document's gradient swatches as a row (two at most; the Swatches panel has them all).
-/// The fill a click asks for.
-fn gradient_swatches(ui: &mut egui::Ui, paint: Option<&Paint>) -> Option<FillEdit> {
+/// The paint a click asks for.
+fn gradient_swatches(ui: &mut egui::Ui, paint: Option<&Paint>, is_stroke: bool) -> Option<FillEdit> {
     const CELL: f32 = 16.0;
     const PER_ROW: usize = 16;
+    let label = if is_stroke { tr_noop!("Stroke") } else { tr_noop!("Fill") };
     let all = crate::swatches_panel::for_pickers(ui.ctx());
     let grads: Vec<&anicraft_engine::doc::Swatch> = all.iter().filter(|s| s.paint.is_gradient()).take(PER_ROW * 2).collect();
     if grads.is_empty() {
@@ -268,7 +316,7 @@ fn gradient_swatches(ui: &mut egui::Ui, paint: Option<&Paint>) -> Option<FillEdi
                 let name = crate::swatches_panel::describe(&sw.paint, &sw.name);
                 a11y::control(ui, &resp, Role::Button, &tr!("Gradient swatch: {name}", name = name.as_str()), Some(on));
                 if resp.on_hover_text(name).clicked() {
-                    out = Some(FillEdit::Set { label: tr_noop!("Fill"), live: false, params: crate::swatches_panel::fill_params(&sw.paint) });
+                    out = Some(FillEdit::Set { label, live: false, params: crate::swatches_panel::fill_params(&sw.paint) });
                 }
             }
         });

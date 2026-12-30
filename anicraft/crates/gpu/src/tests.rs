@@ -33,6 +33,7 @@ fn item(path: Path, fill: Paint) -> DisplayItem {
         group: None,
         image: None,
         smooth: true,
+        stroke_image: None,
         warp: None,
     }
 }

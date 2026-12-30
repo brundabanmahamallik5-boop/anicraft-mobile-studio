@@ -71,7 +71,7 @@ impl Accuracy {
 /// the editor's working preferences, kept from session to session by the editor and never in
 /// the document or its undo history (ADR 0076). How the grid and guides look, and where the
 /// guides are, is the document's (`anicraft_doc::Aids`, `Scene::guides`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ViewAids {
     pub rulers: bool,
@@ -91,12 +91,14 @@ pub struct ViewAids {
     /// The marquee takes the objects it only touches (the default); off, only the objects
     /// wholly inside it. Raw shapes are cut at its edges either way.
     pub select_touching: bool,
+    /// Movable stage ruler zero-point in stage coordinates (P-030).
+    pub ruler_origin: [f32; 2],
 }
 
 impl Default for ViewAids {
     fn default() -> Self {
         // As in Animate: guides & Snap Align show and snap; the rulers, grid and pixel snapping are off.
-        ViewAids { rulers: false, hide_edges: false, show_grid: false, show_guides: true, lock_guides: false, snap_grid: false, snap_guides: true, snap_pixels: false, snap_align: true, grid_accuracy: Accuracy::Normal, guide_accuracy: Accuracy::Normal, select_touching: true }
+        ViewAids { rulers: false, hide_edges: false, show_grid: false, show_guides: true, lock_guides: false, snap_grid: false, snap_guides: true, snap_pixels: false, snap_align: true, grid_accuracy: Accuracy::Normal, guide_accuracy: Accuracy::Normal, select_touching: true, ruler_origin: [0.0, 0.0] }
     }
 }
 
