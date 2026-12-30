@@ -19,12 +19,14 @@ pub struct Preset {
     pub height: u32,
 }
 
-/// The sizes artists start from most: video in HD and Full HD, square and vertical social posts.
-pub const PRESETS: [Preset; 4] = [
+/// The sizes artists start from most: HD, Full HD, 4K UHD, social formats, and HTML5 web banner.
+pub const PRESETS: [Preset; 6] = [
     Preset { name: tr_noop!("HD video"), width: 1280, height: 720 },
     Preset { name: tr_noop!("Full HD video"), width: 1920, height: 1080 },
+    Preset { name: tr_noop!("4K UHD"), width: 3840, height: 2160 },
     Preset { name: tr_noop!("Square post"), width: 1080, height: 1080 },
     Preset { name: tr_noop!("Vertical story"), width: 1080, height: 1920 },
+    Preset { name: tr_noop!("HTML5 Banner"), width: 728, height: 90 },
 ];
 
 /// The frame rates offered for a new document.

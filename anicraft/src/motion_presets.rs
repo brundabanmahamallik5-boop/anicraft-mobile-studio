@@ -8,7 +8,7 @@
 use crate::app::App;
 use crate::theme::{T, Type, text};
 use crate::windows;
-use egui::{Align2, RichText, vec2};
+use egui::{Align2, vec2};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -91,8 +91,8 @@ fn builtin_presets() -> Vec<Preset> {
     };
     vec![
         Preset {
-            name: "Bounce In".into(),
-            desc: "Drops in & bounces to rest".into(),
+            name: tr!("Bounce In").into(),
+            desc: tr!("Drops in & bounces to rest").into(),
             keys: vec![
                 k("y", 0.0, -160.0, true, "BounceOut"),
                 k("y", 1.0, 0.0, true, "Linear"),
@@ -101,40 +101,40 @@ fn builtin_presets() -> Vec<Preset> {
             ],
         },
         Preset {
-            name: "Fade In".into(),
-            desc: "Smoothly appears (0% → 100%)".into(),
+            name: tr!("Fade In").into(),
+            desc: tr!("Smoothly appears (0% → 100%)").into(),
             keys: vec![
                 k("alpha", 0.0, 0.0, false, "QuadOut"),
                 k("alpha", 1.0, 100.0, false, "Linear"),
             ],
         },
         Preset {
-            name: "Fade Out".into(),
-            desc: "Smoothly fades away (100% → 0%)".into(),
+            name: tr!("Fade Out").into(),
+            desc: tr!("Smoothly fades away (100% → 0%)").into(),
             keys: vec![
                 k("alpha", 0.0, 100.0, false, "QuadIn"),
                 k("alpha", 1.0, 0.0, false, "Linear"),
             ],
         },
         Preset {
-            name: "Slide Left".into(),
-            desc: "Enters smoothly from left".into(),
+            name: tr!("Slide Left").into(),
+            desc: tr!("Enters smoothly from left").into(),
             keys: vec![
                 k("x", 0.0, -240.0, true, "CubicOut"),
                 k("x", 1.0, 0.0, true, "Linear"),
             ],
         },
         Preset {
-            name: "Slide Right".into(),
-            desc: "Enters smoothly from right".into(),
+            name: tr!("Slide Right").into(),
+            desc: tr!("Enters smoothly from right").into(),
             keys: vec![
                 k("x", 0.0, 240.0, true, "CubicOut"),
                 k("x", 1.0, 0.0, true, "Linear"),
             ],
         },
         Preset {
-            name: "Pulse Pop".into(),
-            desc: "Snappy scale pop & settle".into(),
+            name: tr!("Pulse Pop").into(),
+            desc: tr!("Snappy scale pop & settle").into(),
             keys: vec![
                 k("scale_x", 0.0, 100.0, false, "BackOut"),
                 k("scale_y", 0.0, 100.0, false, "BackOut"),
@@ -147,16 +147,16 @@ fn builtin_presets() -> Vec<Preset> {
             ],
         },
         Preset {
-            name: "Spin 360°".into(),
-            desc: "Smooth full rotation".into(),
+            name: tr!("Spin 360°").into(),
+            desc: tr!("Smooth full rotation").into(),
             keys: vec![
                 k("rotation", 0.0, 0.0, true, "QuadInOut"),
                 k("rotation", 1.0, 360.0, true, "Linear"),
             ],
         },
         Preset {
-            name: "Zoom In".into(),
-            desc: "Scales up from 25% with fade".into(),
+            name: tr!("Zoom In").into(),
+            desc: tr!("Scales up from 25% with fade").into(),
             keys: vec![
                 k("scale_x", 0.0, 25.0, false, "BackOut"),
                 k("scale_y", 0.0, 25.0, false, "BackOut"),
@@ -255,7 +255,7 @@ pub fn capture_current(app: &mut App, name: String) -> Option<Preset> {
         app.status_err(tr!("No motion keyframes found on this frame."));
         return None;
     }
-    Some(Preset { name, desc: "Saved motion preset".into(), keys })
+    Some(Preset { name, desc: tr!("Saved motion preset").into(), keys })
 }
 
 pub fn show(app: &mut App, ctx: &egui::Context) {
@@ -288,7 +288,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 if ui.button(tr!("Copy Motion")).on_hover_text(tr!("Copy this frame's motion tween")).clicked()
-                    && let Some(p) = capture_current(app, "Copied Motion".into())
+                    && let Some(p) = capture_current(app, tr!("Copied Motion").into())
                 {
                     app.motion_presets.copied = Some(p);
                     app.status_ok(tr!("Motion copied! Select another object & tap Paste Motion."));
@@ -302,7 +302,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             });
             ui.separator();
             egui::ScrollArea::vertical().max_height((max_h - 140.0).max(110.0)).show(ui, |ui| {
-                ui.label(RichText::new(tr!("Built-in Presets")).strong().size(11.5).color(T.text_dim));
+                ui.label(text(Type::Heading, tr!("Built-in Presets")).color(T.text_dim));
                 ui.add_space(4.0);
                 let builtins = builtin_presets();
                 ui.horizontal_wrapped(|ui| {
@@ -315,7 +315,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 });
                 if !app.motion_presets.custom.is_empty() {
                     ui.add_space(8.0);
-                    ui.label(RichText::new(tr!("My Saved Presets")).strong().size(11.5).color(T.text_dim));
+                    ui.label(text(Type::Heading, tr!("My Saved Presets")).color(T.text_dim));
                     let mut remove_idx = None;
                     let mut apply_item = None;
                     for (idx, p) in app.motion_presets.custom.iter().enumerate() {
@@ -345,7 +345,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 if ui.button(tr!("Save Current")).clicked() {
                     let name = app.motion_presets.save_name.trim().to_string();
                     let final_name = if name.is_empty() {
-                        format!("Preset {}", app.motion_presets.custom.len() + 1)
+                        tr!("Preset {n}", n = app.motion_presets.custom.len() + 1).to_string()
                     } else {
                         name
                     };

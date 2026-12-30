@@ -393,11 +393,14 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             },
             "--theme" => {
                 let (palette, file) = match args.next().as_deref() {
-                    Some("graphite" | "dark") => (Some(theme::Palette::Graphite), None),
+                    Some("studio-dark" | "dark") => (Some(theme::Palette::StudioDark), None),
+                    Some("darkest") => (Some(theme::Palette::Darkest), None),
+                    Some("graphite") => (Some(theme::Palette::Graphite), None),
+                    Some("medium-light") => (Some(theme::Palette::MediumLight), None),
                     Some("light") => (Some(theme::Palette::Light), None),
                     Some("high-contrast") => (Some(theme::Palette::HighContrast), None),
                     Some(file) if file.to_ascii_lowercase().ends_with(".json") => (None, Some(PathBuf::from(file))),
-                    other => return Err(format!("--theme takes dark (graphite), light, high-contrast or a theme file (.json), not {}", other.unwrap_or("nothing"))), // i18n-exempt: a console message
+                    other => return Err(format!("--theme takes dark, darkest, graphite, medium-light, light, high-contrast or a theme file (.json), not {}", other.unwrap_or("nothing"))), // i18n-exempt: a console message
                 };
                 out.look.theme = palette;
                 out.look.theme_file = file;

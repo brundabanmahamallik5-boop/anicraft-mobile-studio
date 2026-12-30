@@ -451,7 +451,10 @@ fn replacement_command(
     } else if let Some(palette) = options.look.theme {
         use crate::theme::Palette;
         let name = match palette {
+            Palette::StudioDark => "studio-dark",
+            Palette::Darkest => "darkest",
             Palette::Graphite => "graphite",
+            Palette::MediumLight => "medium-light",
             Palette::HighContrast => "high-contrast",
             Palette::Light => "light",
         };

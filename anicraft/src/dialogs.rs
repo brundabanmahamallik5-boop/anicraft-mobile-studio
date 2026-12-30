@@ -420,6 +420,30 @@ fn scale_draft_id() -> egui::Id {
     egui::Id::unique("pref_ui_scale_draft")
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum PrefPage {
+    #[default]
+    Appearance,
+    DrawingAndStage,
+    Timeline,
+    SoundAndTest,
+    Files,
+    ShortcutsAndAgents,
+    About,
+}
+
+impl PrefPage {
+    const ALL: [(PrefPage, &'static str); 7] = [
+        (PrefPage::Appearance, tr_noop!("Appearance")),
+        (PrefPage::DrawingAndStage, tr_noop!("Drawing & Stage")),
+        (PrefPage::Timeline, tr_noop!("Timeline")),
+        (PrefPage::SoundAndTest, tr_noop!("Sound & Test Movie")),
+        (PrefPage::Files, tr_noop!("Files & Recovery")),
+        (PrefPage::ShortcutsAndAgents, tr_noop!("Shortcuts & Agents")),
+        (PrefPage::About, tr_noop!("About")),
+    ];
+}
+
 fn preferences(app: &mut App, ctx: &egui::Context) {
     if !app.show_prefs {
         // Closed mid-drag: the release never came, so the next opening shows the real scale.
@@ -427,22 +451,33 @@ fn preferences(app: &mut App, ctx: &egui::Context) {
         return;
     }
     let mut open = true;
+    let mut done_clicked = false;
     let mut p = app.prefs.clone();
     let sys = app.system_fonts.clone();
     let (bundled_ui, bundled_mono) = crate::theme::bundled_names();
     let mut reset_confirms = false;
+    let mut open_shortcuts = false;
     let mut about_act: Option<crate::desktop_ui::Act> = None;
     let mut theme_act: Option<ThemeAct> = None;
-    // The marquee's choice is the session's (`view.select_touching`), so a script can set it
-    // too; the command runs once the window is drawn.
+    // The marquee's choice and drawing defaults track the live session and dispatch commands cleanly.
     let mut touching = app.s.aids.select_touching;
+    let mut obj_drawing = app.s.style.object_drawing;
+    let mut snap_objects = app.s.style.snap_objects;
     let to_about = std::mem::take(&mut app.prefs_to_about);
+    let page_id = egui::Id::unique("prefs_page");
+    let mut page = ctx.data_mut(|d| *d.get_temp_mut_or(page_id, PrefPage::Appearance));
+    if to_about {
+        page = PrefPage::About;
+    }
     // Agents in the open window: Let AI agents use this window without the AI-MCP flag (the launcher's
     // switch decides with it), saved in the agent settings once the window is drawn.
     #[cfg(not(target_arch = "wasm32"))]
     let agents_view = crate::remote::agents(app).map(|a| (a.mcp_flag(), a.connect_agents_on(), a.status().port));
     #[cfg(not(target_arch = "wasm32"))]
     let mut allow_agents: Option<bool> = None;
+    let screen = ctx.content_rect();
+    let narrow = screen.width() < 620.0;
+    let win_w = if narrow { (screen.width() - 16.0).max(280.0) } else { 700.0_f32.min(screen.width() - 24.0) };
     let title = if crate::platform::OS == crate::platform::Os::Mac { tr!("Settings") } else { tr!("Preferences") };
     let shown = crate::windows::new(ctx, title)
         // An id of its own: the window keeps its place when the language changes.
@@ -451,382 +486,469 @@ fn preferences(app: &mut App, ctx: &egui::Context) {
         .collapsible(false)
         .resizable(false)
         .pivot(egui::Align2::CENTER_CENTER)
-        .default_pos(ctx.content_rect().center())
-        .default_width(560.0)
+        .default_pos(screen.center())
+        .fixed_size(egui::vec2(win_w, (screen.height() - 88.0).clamp(300.0, 560.0)))
         .show(ctx, |ui| {
-            // Taller than small windows: the sections scroll, the footer stays.
-            let max_h = (ctx.content_rect().height() - 160.0).max(200.0);
-            egui::ScrollArea::vertical().max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
-                // A two-column form: labels in a fixed left column, controls and the notes that
-                // explain them in the right one.
-                use crate::theme::{FORM_LABEL_DIALOG as LW, Section, form_note, form_row, section};
-                // Under a radio button or checkbox, notes line up with its text, not its box.
-                // (`form_note` adds one item spacing after its indent, like a row's label column.)
-                let toggle_indent = (ui.spacing().icon_width + ui.spacing().icon_spacing - ui.spacing().item_spacing.x).max(0.0);
+            use crate::theme::{FORM_LABEL_DIALOG, Section, accent_bar, fit, form_note, form_row, section};
+            let lw = if narrow { 98.0 } else { FORM_LABEL_DIALOG };
+            let toggle_indent = (ui.spacing().icon_width + ui.spacing().icon_spacing - ui.spacing().item_spacing.x).max(0.0);
 
-                section(ui, "prefs_appearance", Section::Rule, tr!("Appearance"), None, |ui| {
-                    // The interface language (ADR 0040): first, so someone who can't read the
-                    // current one finds it at the top. Each language is named in itself.
-                    form_row(ui, LW, tr!("Language"), |ui| {
-                        let auto = crate::i18n::AUTO;
-                        let current = if p.language == auto { tr!("System language ({name})", name = crate::i18n::system_choice()) } else { crate::i18n::name_of(&p.language).into_owned() };
-                        egui::ComboBox::from_id_salt("pref_language").width(260.0).selected_text(text(Type::Body, current)).show_ui(ui, |ui| {
-                            ui.selectable_value(&mut p.language, auto.to_string(), text(Type::Body, tr!("System language ({name})", name = crate::i18n::system_choice())));
-                            ui.separator();
-                            for (code, name) in crate::i18n::offered() {
-                                ui.selectable_value(&mut p.language, code.to_string(), text(Type::Body, name));
-                            }
-                        })
-                        .response
-                        .set_name(tr!("Interface language"));
-                    });
-                    let note = if crate::i18n::offered().len() <= 2 {
-                        tr!("This build has the interface in English only. Builds with translations list their languages here.")
-                    } else {
-                        tr!("Menus, panels and dialogs. Your documents, layer names and the command line stay as they are.")
-                    };
-                    form_note(ui, LW, text(Type::Caption, note));
-                    ui.add_space(4.0);
-                    form_row(ui, LW, tr!("Theme"), |ui| {
-                        ui.vertical(|ui| {
-                            // Follow system (ADR 0064), then each palette by hand, then your own
-                            // themes (ADR 0117).
-                            let was = if p.follows_system() {
-                                ThemeChoice::System
+            if narrow {
+                // On mobile/narrow viewports, show compact wrapped category pills above the body so content keeps full width.
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
+                    for (cat, label) in PrefPage::ALL {
+                        let active = page == cat;
+                        let r = ui.add(
+                            egui::Button::new(text(Type::Label, crate::i18n::t(label)))
+                                .fill(if active { T.active } else { T.header })
+                                .stroke(egui::Stroke::new(1.0, if active { T.accent } else { T.border })),
+                        );
+                        a11y::control(ui, &r, egui::accesskit::Role::Button, crate::i18n::t(label), Some(active));
+                        if r.clicked() {
+                            page = cat;
+                        }
+                    }
+                });
+                ui.separator();
+            }
+
+            let footer_h = 68.0;
+            let body_h = (ui.available_height() - footer_h).max(160.0);
+
+            let mut draw_page = |ui: &mut egui::Ui, page: PrefPage| {
+                match page {
+                    PrefPage::Appearance => {
+                        section(ui, "prefs_appearance", Section::Rule, tr!("Appearance"), None, |ui| {
+                            form_row(ui, lw, tr!("Language"), |ui| {
+                                let auto = crate::i18n::AUTO;
+                                let current = if p.language == auto { tr!("System language ({name})", name = crate::i18n::system_choice()) } else { crate::i18n::name_of(&p.language).into_owned() };
+                                egui::ComboBox::from_id_salt("pref_language").width(fit(ui, 240.0)).selected_text(text(Type::Body, current)).show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut p.language, auto.to_string(), text(Type::Body, tr!("System language ({name})", name = crate::i18n::system_choice())));
+                                    ui.separator();
+                                    for (code, name) in crate::i18n::offered() {
+                                        ui.selectable_value(&mut p.language, code.to_string(), text(Type::Body, name));
+                                    }
+                                })
+                                .response
+                                .set_name(tr!("Interface language"));
+                            });
+                            let note = if crate::i18n::offered().len() <= 2 {
+                                tr!("This build has the interface in English only. Builds with translations list their languages here.")
                             } else {
-                                match p.user_theme() {
-                                    Some(id) => ThemeChoice::Mine(id.to_string()),
-                                    None => ThemeChoice::BuiltIn(p.theme),
-                                }
+                                tr!("Menus, panels and dialogs. Your documents, layer names and the command line stay as they are.")
                             };
-                            let mut choice = was.clone();
-                            crate::theme::radio_value(ui, &mut choice, ThemeChoice::System, text(Type::Body, tr!("Follow system")));
-                            // What following would show now, and why (ADR 0064, ADR 0077).
-                            let look = app.system_look;
-                            let says = match (look.high_contrast, look.dark) {
-                                (Some(true), _) => tr!("Light or dark as your system's apps are, and high contrast while it asks for more contrast. It does now, so it is high contrast."),
-                                (_, Some(false)) => tr!("Light or dark as your system's apps are, and high contrast while it asks for more contrast. Your system is light now."),
-                                (_, Some(true)) => tr!("Light or dark as your system's apps are, and high contrast while it asks for more contrast. Your system is dark now."),
-                                (_, None) => tr!("Light or dark as your system's apps are, and high contrast while it asks for more contrast. This system doesn't say whether it is light, so it is dark."),
-                            };
-                            form_note(ui, toggle_indent, text(Type::Caption, says));
-                            ui.add_space(2.0);
-                            for (palette, name, tip) in crate::theme::Palette::ALL {
-                                crate::theme::radio_value(ui, &mut choice, ThemeChoice::BuiltIn(palette), text(Type::Body, crate::i18n::t(name)));
-                                form_note(ui, toggle_indent, text(Type::Caption, crate::i18n::t(tip)));
-                                ui.add_space(2.0);
-                            }
-                            // Yours, from the themes folder: the ones that pass their checks can
-                            // be chosen; a refused one says why, naming what is at fault.
-                            for entry in &app.themes.entries {
-                                let file = entry.path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
-                                match &entry.theme {
-                                    Ok(t) => {
-                                        crate::theme::radio_value(ui, &mut choice, ThemeChoice::Mine(entry.id.clone()), text(Type::Body, entry.name()));
-                                        let from = match &t.author {
-                                            Some(author) => tr!("Your theme, by {author}, from {file}.", author = author, file = file),
-                                            None => tr!("Your theme, from {file}.", file = file),
-                                        };
-                                        form_note(ui, toggle_indent, text(Type::Caption, from));
-                                        if let Some(first) = t.notes.first() {
-                                            let low = trn!("Low contrast in {n} place: {pair} is {ratio}:1.", "Low contrast in {n} places, such as {pair}, which is {ratio}:1.", t.notes.len(), pair = first.pair, ratio = format!("{:.1}", first.ratio));
-                                            form_note(ui, toggle_indent, text(Type::Caption, low));
+                            form_note(ui, lw, text(Type::Caption, note));
+                            ui.add_space(4.0);
+                            form_row(ui, lw, tr!("Theme"), |ui| {
+                                ui.vertical(|ui| {
+                                    let was = if p.follows_system() {
+                                        ThemeChoice::System
+                                    } else {
+                                        match p.user_theme() {
+                                            Some(id) => ThemeChoice::Mine(id.to_string()),
+                                            None => ThemeChoice::BuiltIn(p.theme),
+                                        }
+                                    };
+                                    let mut choice = was.clone();
+                                    crate::theme::radio_value(ui, &mut choice, ThemeChoice::System, text(Type::Body, tr!("Follow system")));
+                                    let look = app.system_look;
+                                    let says = match (look.high_contrast, look.dark) {
+                                        (Some(true), _) => tr!("Light or dark as your system's apps are, and high contrast while it asks for more contrast. It does now, so it is high contrast."),
+                                        (_, Some(false)) => tr!("Light or dark as your system's apps are, and high contrast while it asks for more contrast. Your system is light now."),
+                                        (_, Some(true)) => tr!("Light or dark as your system's apps are, and high contrast while it asks for more contrast. Your system is dark now."),
+                                        (_, None) => tr!("Light or dark as your system's apps are, and high contrast while it asks for more contrast. This system doesn't say whether it is light, so it is dark."),
+                                    };
+                                    form_note(ui, toggle_indent, text(Type::Caption, says));
+                                    ui.add_space(2.0);
+                                    for (palette, name, tip) in crate::theme::Palette::ALL {
+                                        crate::theme::radio_value(ui, &mut choice, ThemeChoice::BuiltIn(palette), text(Type::Body, crate::i18n::t(name)));
+                                        form_note(ui, toggle_indent, text(Type::Caption, crate::i18n::t(tip)));
+                                        ui.add_space(2.0);
+                                    }
+                                    for entry in &app.themes.entries {
+                                        let file = entry.path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+                                        match &entry.theme {
+                                            Ok(t) => {
+                                                crate::theme::radio_value(ui, &mut choice, ThemeChoice::Mine(entry.id.clone()), text(Type::Body, entry.name()));
+                                                let from = match &t.author {
+                                                    Some(author) => tr!("Your theme, by {author}, from {file}.", author = author, file = file),
+                                                    None => tr!("Your theme, from {file}.", file = file),
+                                                };
+                                                form_note(ui, toggle_indent, text(Type::Caption, from));
+                                                if let Some(first) = t.notes.first() {
+                                                    let low = trn!("Low contrast in {n} place: {pair} is {ratio}:1.", "Low contrast in {n} places, such as {pair}, which is {ratio}:1.", t.notes.len(), pair = first.pair, ratio = format!("{:.1}", first.ratio));
+                                                    form_note(ui, toggle_indent, text(Type::Caption, low));
+                                                }
+                                            }
+                                            Err(why) => {
+                                                ui.add_enabled_ui(false, |ui| {
+                                                    let mut off = false;
+                                                    crate::theme::radio_value(ui, &mut off, true, text(Type::Body, entry.name())).set_name(&tr!("{name} (refused)", name = entry.name()));
+                                                });
+                                                form_note(ui, toggle_indent, text(Type::Caption, tr!("{file} is not used. {why}", file = file, why = why.message())).color(T.error));
+                                            }
+                                        }
+                                        ui.add_space(2.0);
+                                    }
+                                    if app.themes.left_out > 0 {
+                                        form_note(ui, toggle_indent, text(Type::Caption, trn!("{n} more theme file in the folder is not listed.", "{n} more theme files in the folder are not listed.", app.themes.left_out)));
+                                    }
+                                    if choice != was {
+                                        p.commit_theme();
+                                        p.theme_follows_system = Some(choice == ThemeChoice::System);
+                                        match choice {
+                                            ThemeChoice::System => {}
+                                            ThemeChoice::BuiltIn(palette) => {
+                                                p.theme = palette;
+                                                p.theme_file = None;
+                                            }
+                                            ThemeChoice::Mine(id) => {
+                                                p.theme = app.themes.get(&id).and_then(|e| e.theme.as_ref().ok()).map_or(p.theme, |t| t.base);
+                                                p.theme_file = Some(id);
+                                            }
                                         }
                                     }
-                                    Err(why) => {
-                                        ui.add_enabled_ui(false, |ui| {
-                                            let mut off = false;
-                                            crate::theme::radio_value(ui, &mut off, true, text(Type::Body, entry.name())).set_name(&tr!("{name} (refused)", name = entry.name()));
+                                    if app.themes_dir.is_some() {
+                                        ui.add_space(2.0);
+                                        ui.horizontal_wrapped(|ui| {
+                                            if ui.button(text(Type::Body, tr!("Open Themes Folder"))).on_hover_text(tr!("Shows the folder your own themes are kept in.")).clicked() {
+                                                theme_act = Some(ThemeAct::OpenFolder);
+                                            }
+                                            if ui.button(text(Type::Body, tr!("Reload"))).on_hover_text(tr!("Reads the themes folder again, so a file you changed shows at once.")).clicked() {
+                                                theme_act = Some(ThemeAct::Reload);
+                                            }
+                                            if ui.button(text(Type::Body, tr!("Export Current Theme"))).on_hover_text(tr!("Writes the look in use to the themes folder as a file to start your own from.")).clicked() {
+                                                theme_act = Some(ThemeAct::Export);
+                                            }
                                         });
-                                        form_note(ui, toggle_indent, text(Type::Caption, tr!("{file} is not used. {why}", file = file, why = why.message())).color(T.error));
-                                    }
-                                }
-                                ui.add_space(2.0);
-                            }
-                            if app.themes.left_out > 0 {
-                                form_note(ui, toggle_indent, text(Type::Caption, trn!("{n} more theme file in the folder is not listed.", "{n} more theme files in the folder are not listed.", app.themes.left_out)));
-                            }
-                            if choice != was {
-                                p.commit_theme();
-                                p.theme_follows_system = Some(choice == ThemeChoice::System);
-                                match choice {
-                                    ThemeChoice::System => {}
-                                    ThemeChoice::BuiltIn(palette) => {
-                                        p.theme = palette;
-                                        p.theme_file = None;
-                                    }
-                                    ThemeChoice::Mine(id) => {
-                                        // The palette it is based on: what shows if its file goes.
-                                        p.theme = app.themes.get(&id).and_then(|e| e.theme.as_ref().ok()).map_or(p.theme, |t| t.base);
-                                        p.theme_file = Some(id);
-                                    }
-                                }
-                            }
-                            // Your themes folder: small files that name colours for the roles.
-                            if app.themes_dir.is_some() {
-                                ui.add_space(2.0);
-                                ui.horizontal_wrapped(|ui| {
-                                    if ui.button(text(Type::Body, tr!("Open Themes Folder"))).on_hover_text(tr!("Shows the folder your own themes are kept in.")).clicked() {
-                                        theme_act = Some(ThemeAct::OpenFolder);
-                                    }
-                                    if ui.button(text(Type::Body, tr!("Reload"))).on_hover_text(tr!("Reads the themes folder again, so a file you changed shows at once.")).clicked() {
-                                        theme_act = Some(ThemeAct::Reload);
-                                    }
-                                    if ui.button(text(Type::Body, tr!("Export Current Theme"))).on_hover_text(tr!("Writes the look in use to the themes folder as a file to start your own from.")).clicked() {
-                                        theme_act = Some(ThemeAct::Export);
+                                        ui.add(egui::Label::new(text(Type::Caption, tr!("A theme is a small file that names colours for the interface's roles. A theme whose text would be hard to read is not used, and says which colours to change."))).wrap());
                                     }
                                 });
-                                ui.add(egui::Label::new(text(Type::Caption, tr!("A theme is a small file that names colours for the interface's roles. A theme whose text would be hard to read is not used, and says which colours to change."))).wrap());
-                            }
-                        });
-                    });
-                    ui.add_space(4.0);
-                    form_row(ui, LW, tr!("Interface font"), |ui| {
-                        if let Some(c) = font_picker(ui, "pref_ui_font", tr!("Interface font"), &p.ui_font, sys.as_ref().map(|s| s.families.as_slice()), bundled_ui) {
-                            p.ui_font = c;
-                        }
-                    });
-                    form_row(ui, LW, tr!("Data font"), |ui| {
-                        let list = sys.as_ref().map(|s| s.monospace.as_slice());
-                        if let Some(c) = font_picker(ui, "pref_data_font", tr!("Data font"), &p.data_font, list, bundled_mono) {
-                            p.data_font = c;
-                        }
-                    });
-                    form_note(ui, LW, text(Type::Caption, tr!("The data font shows numbers, timecode, rulers and shortcuts; only monospaced families are listed so digits stay aligned.")));
-                    ui.add_space(4.0);
-                    form_row(ui, LW, tr!("Preview"), |ui| {
-                        ui.vertical(|ui| {
-                            ui.label(text(Type::Body, tr!("Layer names, menus and dialog text read like this.")));
-                            ui.label(text(Type::Data, tr!("Frame {frame} · {seconds} s · X {x} Y {y} · {keys}", frame = "0042", seconds = "1.75", x = "1280.5", y = "720.0", keys = crate::platform::shortcut_label("Ctrl+Shift+S"))));
-                        });
-                    });
-                    ui.add_space(4.0);
-                    form_row(ui, LW, tr!("Interface scale"), |ui| {
-                        // The value being dragged lives across frames: the slider writes while dragging, not on release.
-                        let draft_id = scale_draft_id();
-                        let mut pct = ui.data(|d| d.get_temp::<f32>(draft_id)).unwrap_or(p.ui_scale * 100.0);
-                        let r = with_type(ui, Type::Data, |ui| {
-                            a11y::slider(ui, &mut pct, (crate::prefs::SCALE_RANGE.start() * 100.0)..=(crate::prefs::SCALE_RANGE.end() * 100.0), tr!("Interface scale"), a11y::SliderLook { suffix: " %", step: Some(5.0), max_decimals: Some(0), ..Default::default() })
-                        });
-                        // Apply on release so the slider doesn't move under the pointer while dragging.
-                        if r.dragged() {
-                            ui.data_mut(|d| d.insert_temp(draft_id, pct));
-                        }
-                        // A drag that stops with no button released was aborted (Escape, even one another
-                        // window consumed first): drop the draft, keep the scale.
-                        let cancelled = r.drag_stopped() && !ui.input(|i| i.pointer.any_released());
-                        if cancelled {
-                            ui.data_mut(|d| d.remove::<f32>(draft_id));
-                        } else if r.drag_stopped() || (r.changed() && !r.dragged()) {
-                            ui.data_mut(|d| d.remove::<f32>(draft_id));
-                            let scale = pct / 100.0;
-                            // Releasing on the percentage already shown (the slider shows whole percents) keeps a
-                            // run-only --scale such as 1.5000002 as it is.
-                            if pct.round() != (p.ui_scale * 100.0).round() {
-                                p.ui_scale = scale;
-                                p.commit_scale();
-                            }
-                        }
-                    });
-                });
-
-                section(ui, "prefs_stage", Section::Rule, tr!("Stage"), None, |ui| {
-                    form_row(ui, LW, tr!("Rendering"), |ui| {
-                        ui.vertical(|ui| {
-                            for (mode, name, tip) in RenderMode::ALL {
-                                crate::theme::radio_value(ui, &mut p.render_mode, mode, text(Type::Body, crate::i18n::t(name)));
-                                form_note(ui, toggle_indent, text(Type::Caption, crate::i18n::t(tip)));
-                                ui.add_space(2.0);
-                            }
-                        });
-                    });
-                    if crate::gpu_stage::AVAILABLE {
-                        ui.add_space(4.0);
-                        form_row(ui, LW, tr!("Renderer"), |ui| {
-                            ui.vertical(|ui| {
-                                for (choice, name, tip) in StageRenderer::ALL {
-                                    crate::theme::radio_value(ui, &mut p.stage_renderer, choice, text(Type::Body, crate::i18n::t(name)));
-                                    form_note(ui, toggle_indent, text(Type::Caption, crate::i18n::t(tip)));
-                                    ui.add_space(2.0);
-                                }
                             });
-                        });
-                        use crate::gpu_stage::State;
-                        let status = match app.stage_cache.gpu.state() {
-                            State::Off => None,
-                            State::Starting => Some(tr!("Starting the graphics card…").to_string()),
-                            State::Running { adapter, direct: true } => Some(tr!("Drawing on {adapter}, straight into the window.", adapter = adapter)),
-                            State::Running { adapter, direct: false } => Some(tr!("Drawing on {adapter}, then copied to the window (slower: the window's graphics device can't be shared).", adapter = adapter)),
-                            State::Failed(why) => Some(tr!("The graphics card can't draw the stage, so the CPU does: {why}", why = why)),
-                            State::Stopped { why, retry_at: Some(_) } => Some(tr!("The graphics card stopped drawing the stage, so the CPU does for now; AniCraft tries the graphics card again soon. It said: {why}", why = why)),
-                            State::Stopped { why, retry_at: None } => Some(tr!("The graphics card stopped drawing the stage, so the CPU does for the rest of this session. It said: {why}", why = why)),
-                        };
-                        if crate::gpu_stage::wanted(p.stage_renderer) != p.stage_renderer {
-                            form_note(ui, LW, text(Type::Caption, tr!("ANICRAFT_STAGE_RENDERER is set, and it takes precedence over this choice.")));
-                        }
-                        if let Some(s) = status {
-                            form_note(ui, LW, text(Type::Caption, s));
-                        }
-                    }
-                    ui.add_space(4.0);
-                    form_row(ui, LW, tr!("Selection"), |ui| {
-                        ui.vertical(|ui| {
-                            crate::theme::checkbox(ui, &mut touching, text(Type::Body, tr!("The marquee takes objects it touches")));
-                            form_note(ui, toggle_indent, text(Type::Caption, tr!("Off, dragging a box with the Selection tool takes only the objects that are wholly inside it. Shapes drawn without Object Drawing are cut at the box's edges either way.")));
-                        });
-                    });
-                    // How the window itself is drawn (#207, #255): read when AniCraft starts.
-                    let backends = crate::platform::window_backends(crate::platform::OS);
-                    if !backends.is_empty() {
-                        ui.add_space(4.0);
-                        form_row(ui, LW, tr!("Window graphics"), |ui| {
-                            ui.vertical(|ui| {
-                                for &choice in backends {
-                                    let (name, tip) = choice.describe();
-                                    crate::theme::radio_value(ui, &mut p.window_backend, choice, text(Type::Body, crate::i18n::t(name)));
-                                    form_note(ui, toggle_indent, text(Type::Caption, crate::i18n::t(tip)));
-                                    ui.add_space(2.0);
-                                }
+                            ui.add_space(4.0);
+                            form_row(ui, lw, tr!("Tools bar"), |ui| {
+                                crate::theme::checkbox(ui, &mut p.tools_two_columns, text(Type::Body, tr!("Show Tools bar in two columns")));
                             });
-                        });
-                        form_note(ui, LW, text(Type::Caption, tr!("A change takes effect the next time AniCraft starts. If a way doesn't work, AniCraft starts with the next one.")));
-                        if let Some(log) = crate::startup::log_path() {
-                            form_note(ui, LW, text(Type::Caption, tr!("If AniCraft has trouble starting, this start-up log says why (attach it to a bug report):")));
-                            form_note(ui, LW, text(Type::Path, log.display().to_string()));
-                        }
-                    }
-                });
-
-                section(ui, "prefs_timeline", Section::Rule, tr!("Timeline"), None, |ui| {
-                    form_row(ui, LW, tr!("Extra start gap"), |ui| {
-                        with_type(ui, Type::Data, |ui| {
-                            ui.add(egui::DragValue::new(&mut p.timeline_start_gap).range(crate::prefs::GAP_RANGE).speed(0.5).max_decimals(0).suffix(" pt")).set_name(tr!("Extra start gap"));
-                        });
-                    });
-                    form_note(ui, LW, text(Type::Caption, tr!("The timeline always leaves room before frame 1 for the playhead; this adds more. It stays the same at every zoom.")));
-                });
-
-                // Sound while you work (ADR 0095): the listener's, never the document's.
-                section(ui, "prefs_sound", Section::Rule, tr!("Sound"), None, |ui| {
-                    form_row(ui, LW, tr!("Playback volume"), |ui| {
-                        let mut pct = (p.sound_volume * 100.0).round();
-                        if crate::a11y::slider(ui, &mut pct, 0.0..=100.0, tr!("Playback volume"), crate::a11y::SliderLook { suffix: " %", max_decimals: Some(0), step: Some(1.0), logarithmic: false }).changed() {
-                            p.sound_volume = pct / 100.0;
-                        }
-                    });
-                    form_row(ui, LW, tr!("Sounds"), |ui| {
-                        ui.vertical(|ui| {
-                            crate::theme::checkbox(ui, &mut p.sound_muted, text(Type::Body, tr!("Mute sounds")));
-                            crate::theme::checkbox(ui, &mut p.audio_scrubbing, text(Type::Body, tr!("Audio scrubbing")));
-                            form_note(ui, toggle_indent, text(Type::Caption, tr!("Dragging the playhead plays a short slice of the stream sounds under it. Volume and mute are for playback only: exports keep their sound.")));
-                        });
-                    });
-                });
-
-                // Test Movie in a window of its own, or inside the editor (ADR 0062).
-                section(ui, "prefs_test_movie", Section::Rule, tr!("Test Movie"), None, |ui| {
-                    form_row(ui, LW, tr!("Window"), |ui| {
-                        ui.vertical(|ui| {
-                            crate::theme::checkbox(ui, &mut p.test_movie_window, text(Type::Body, tr!("Play Test Movie in a window of its own")));
-                            let note = match crate::platform::movie_host(ui.ctx().embed_viewports(), true) {
-                                crate::platform::MovieHost::Inside(why) => why.note().map(crate::i18n::t),
-                                crate::platform::MovieHost::Window if !crate::platform::window_positions() => Some(tr!("Off: it floats inside the editor. On Wayland the desktop places the window, so it can't open where it was last.")),
-                                crate::platform::MovieHost::Window => Some(tr!("Off: it floats inside the editor. The window opens where it was last.")),
-                            };
-                            if let Some(note) = note {
-                                form_note(ui, toggle_indent, text(Type::Caption, note));
-                            }
-                        });
-                    });
-                });
-
-                #[cfg(not(target_arch = "wasm32"))]
-                if let Some((mcp_flag, allowed, port)) = agents_view {
-                    section(ui, "prefs_agents", Section::Rule, tr!("Agents"), None, |ui| {
-                        form_row(ui, LW, tr!("AI agents"), |ui| {
-                            ui.vertical(|ui| {
-                                if mcp_flag {
-                                    ui.add(egui::Label::new(text(Type::Body, tr!("The ArtCraft Launcher's switch decides whether AI agents may use AniCraft (Settings › AI agents)."))).wrap());
-                                } else {
-                                    let mut on = allowed;
-                                    crate::theme::checkbox(ui, &mut on, text(Type::Body, tr!("Let AI agents use this window")));
-                                    if on != allowed {
-                                        allow_agents = Some(on);
+                            form_row(ui, lw, tr!("Interface scale"), |ui| {
+                                let draft_id = scale_draft_id();
+                                let mut pct = ui.data(|d| d.get_temp::<f32>(draft_id)).unwrap_or(p.ui_scale * 100.0);
+                                let r = with_type(ui, Type::Data, |ui| {
+                                    a11y::slider(ui, &mut pct, (crate::prefs::SCALE_RANGE.start() * 100.0)..=(crate::prefs::SCALE_RANGE.end() * 100.0), tr!("Interface scale"), a11y::SliderLook { suffix: " %", step: Some(5.0), max_decimals: Some(0), ..Default::default() })
+                                });
+                                if r.dragged() {
+                                    ui.data_mut(|d| d.insert_temp(draft_id, pct));
+                                }
+                                let cancelled = r.drag_stopped() && !ui.input(|i| i.pointer.any_released());
+                                if cancelled {
+                                    ui.data_mut(|d| d.remove::<f32>(draft_id));
+                                } else if r.drag_stopped() || (r.changed() && !r.dragged()) {
+                                    ui.data_mut(|d| d.remove::<f32>(draft_id));
+                                    let scale = pct / 100.0;
+                                    if pct.round() != (p.ui_scale * 100.0).round() {
+                                        p.ui_scale = scale;
+                                        p.commit_scale();
                                     }
-                                    form_note(ui, toggle_indent, text(Type::Caption, tr!("AI agents on this computer can edit the window you have open: add anicraft-cli mcp to your MCP client. Their edits appear here at once and undo like your own, and they open and save files only in the agent folders.")));
-                                }
-                                if let Some(port) = port {
-                                    form_note(ui, if mcp_flag { 0.0 } else { toggle_indent }, text(Type::Caption, tr!("On: agents connect on port {port}.", port = port)));
                                 }
                             });
-                        });
-                    });
-                }
-
-                section(ui, "prefs_files", Section::Rule, tr!("Files"), None, |ui| {
-                    form_row(ui, LW, tr!("File dialogs"), |ui| {
-                        ui.vertical(|ui| {
-                            crate::theme::checkbox(ui, &mut p.native_dialogs, text(Type::Body, tr!("Use the system's open and save dialogs")));
-                            form_note(ui, toggle_indent, text(Type::Caption, tr!("Turn off on Linux desktops without an XDG desktop portal; AniCraft then asks for a path instead.")));
-                        });
-                    });
-                    ui.add_space(4.0);
-                    form_row(ui, LW, tr!("Autosave"), |ui| {
-                        ui.vertical(|ui| {
-                            crate::theme::checkbox(ui, &mut p.autosave, text(Type::Body, tr!("Keep a recovery copy of unsaved work")));
-                            form_note(
-                                ui,
-                                toggle_indent,
-                                text(Type::Caption, tr!("If AniCraft closes unexpectedly, the next start offers to restore it. Copies stay in the settings folder, never over your files, and go away when you save.")),
-                            );
-                        });
-                    });
-                    ui.add_enabled_ui(p.autosave, |ui| {
-                        form_row(ui, LW, tr!("Every"), |ui| {
-                            let shown = crate::prefs::AUTOSAVE_INTERVALS.iter().find(|(s, _)| *s == p.autosave_secs).map_or_else(|| trn!("{n} second", "{n} seconds", p.autosave_secs), |(_, l)| crate::i18n::t(l).to_string());
-                            egui::ComboBox::from_id_salt("pref_autosave_secs").width(160.0).selected_text(text(Type::Body, shown)).show_ui(ui, |ui| {
-                                for (secs, label) in crate::prefs::AUTOSAVE_INTERVALS {
-                                    ui.selectable_value(&mut p.autosave_secs, secs, text(Type::Body, crate::i18n::t(label)));
+                            ui.add_space(4.0);
+                            form_row(ui, lw, tr!("Interface font"), |ui| {
+                                if let Some(c) = font_picker(ui, "pref_ui_font", tr!("Interface font"), &p.ui_font, sys.as_ref().map(|s| s.families.as_slice()), bundled_ui) {
+                                    p.ui_font = c;
                                 }
-                            })
-                            .response
-                            .set_name(tr!("Autosave every"));
-                        });
-                        form_row(ui, LW, tr!("Or after"), |ui| {
-                            with_type(ui, Type::Data, |ui| {
-                                ui.add(egui::DragValue::new(&mut p.autosave_edits).range(crate::prefs::AUTOSAVE_EDITS_RANGE).speed(0.5).suffix(format!(" {}", tr!("changes")))).set_name(tr!("Autosave after this many changes"));
+                            });
+                            form_row(ui, lw, tr!("Data font"), |ui| {
+                                let list = sys.as_ref().map(|s| s.monospace.as_slice());
+                                if let Some(c) = font_picker(ui, "pref_data_font", tr!("Data font"), &p.data_font, list, bundled_mono) {
+                                    p.data_font = c;
+                                }
+                            });
+                            form_note(ui, lw, text(Type::Caption, tr!("The data font shows numbers, timecode, rulers and shortcuts; only monospaced families are listed so digits stay aligned.")));
+                            ui.add_space(4.0);
+                            form_row(ui, lw, tr!("Preview"), |ui| {
+                                ui.vertical(|ui| {
+                                    ui.label(text(Type::Body, tr!("Layer names, menus and dialog text read like this.")));
+                                    ui.label(text(Type::Data, tr!("Frame {frame} · {seconds} s · X {x} Y {y} · {keys}", frame = "0042", seconds = "1.75", x = "1280.5", y = "720.0", keys = crate::platform::shortcut_label("Ctrl+Shift+S"))));
+                                });
                             });
                         });
-                        form_note(ui, LW, text(Type::Caption, tr!("Whichever comes first. 0 changes: by time only. Copies are written in the background, so drawing never waits.")));
-                    });
-                });
-
-                section(ui, "prefs_safety", Section::Rule, tr!("Safety"), None, |ui| {
-                    form_row(ui, LW, tr!("Confirmations"), |ui| {
-                        let n = app.skip_confirm.len();
-                        if ui.add_enabled(n > 0, egui::Button::new(text(Type::Body, tr!("Show all again")))).clicked() {
-                            reset_confirms = true;
+                    }
+                    PrefPage::DrawingAndStage => {
+                        section(ui, "prefs_drawing", Section::Rule, tr!("Drawing"), None, |ui| {
+                            form_row(ui, lw, tr!("Drawing mode"), |ui| {
+                                ui.vertical(|ui| {
+                                    crate::theme::checkbox(ui, &mut obj_drawing, text(Type::Body, tr!("Object Drawing (J)")));
+                                    form_note(ui, toggle_indent, text(Type::Caption, tr!("Draw shapes as grouped Drawing Objects instead of merging overlapping raw strokes.")));
+                                });
+                            });
+                            form_row(ui, lw, tr!("Snapping"), |ui| {
+                                crate::theme::checkbox(ui, &mut snap_objects, text(Type::Body, tr!("Snap to Objects")));
+                            });
+                            form_row(ui, lw, tr!("Selection"), |ui| {
+                                ui.vertical(|ui| {
+                                    crate::theme::checkbox(ui, &mut touching, text(Type::Body, tr!("The marquee takes objects it touches")));
+                                    form_note(ui, toggle_indent, text(Type::Caption, tr!("Off, dragging a box with the Selection tool takes only the objects that are wholly inside it. Shapes drawn without Object Drawing are cut at the box's edges either way.")));
+                                });
+                            });
+                        });
+                        section(ui, "prefs_stage", Section::Rule, tr!("Stage"), None, |ui| {
+                            form_row(ui, lw, tr!("Rendering"), |ui| {
+                                ui.vertical(|ui| {
+                                    for (mode, name, tip) in RenderMode::ALL {
+                                        crate::theme::radio_value(ui, &mut p.render_mode, mode, text(Type::Body, crate::i18n::t(name)));
+                                        form_note(ui, toggle_indent, text(Type::Caption, crate::i18n::t(tip)));
+                                        ui.add_space(2.0);
+                                    }
+                                });
+                            });
+                            if crate::gpu_stage::AVAILABLE {
+                                ui.add_space(4.0);
+                                form_row(ui, lw, tr!("Renderer"), |ui| {
+                                    ui.vertical(|ui| {
+                                        for (choice, name, tip) in StageRenderer::ALL {
+                                            crate::theme::radio_value(ui, &mut p.stage_renderer, choice, text(Type::Body, crate::i18n::t(name)));
+                                            form_note(ui, toggle_indent, text(Type::Caption, crate::i18n::t(tip)));
+                                            ui.add_space(2.0);
+                                        }
+                                    });
+                                });
+                                use crate::gpu_stage::State;
+                                let status = match app.stage_cache.gpu.state() {
+                                    State::Off => None,
+                                    State::Starting => Some(tr!("Starting the graphics card…").to_string()),
+                                    State::Running { adapter, direct: true } => Some(tr!("Drawing on {adapter}, straight into the window.", adapter = adapter)),
+                                    State::Running { adapter, direct: false } => Some(tr!("Drawing on {adapter}, then copied to the window (slower: the window's graphics device can't be shared).", adapter = adapter)),
+                                    State::Failed(why) => Some(tr!("The graphics card can't draw the stage, so the CPU does: {why}", why = why)),
+                                    State::Stopped { why, retry_at: Some(_) } => Some(tr!("The graphics card stopped drawing the stage, so the CPU does for now; AniCraft tries the graphics card again soon. It said: {why}", why = why)),
+                                    State::Stopped { why, retry_at: None } => Some(tr!("The graphics card stopped drawing the stage, so the CPU does for the rest of this session. It said: {why}", why = why)),
+                                };
+                                if crate::gpu_stage::wanted(p.stage_renderer) != p.stage_renderer {
+                                    form_note(ui, lw, text(Type::Caption, tr!("ANICRAFT_STAGE_RENDERER is set, and it takes precedence over this choice.")));
+                                }
+                                if let Some(s) = status {
+                                    form_note(ui, lw, text(Type::Caption, s));
+                                }
+                            }
+                            let backends = crate::platform::window_backends(crate::platform::OS);
+                            if !backends.is_empty() {
+                                ui.add_space(4.0);
+                                form_row(ui, lw, tr!("Window graphics"), |ui| {
+                                    ui.vertical(|ui| {
+                                        for &choice in backends {
+                                            let (name, tip) = choice.describe();
+                                            crate::theme::radio_value(ui, &mut p.window_backend, choice, text(Type::Body, crate::i18n::t(name)));
+                                            form_note(ui, toggle_indent, text(Type::Caption, crate::i18n::t(tip)));
+                                            ui.add_space(2.0);
+                                        }
+                                    });
+                                });
+                                form_note(ui, lw, text(Type::Caption, tr!("A change takes effect the next time AniCraft starts. If a way doesn't work, AniCraft starts with the next one.")));
+                                if let Some(log) = crate::startup::log_path() {
+                                    form_note(ui, lw, text(Type::Caption, tr!("If AniCraft has trouble starting, this start-up log says why (attach it to a bug report):")));
+                                    form_note(ui, lw, text(Type::Path, log.display().to_string()));
+                                }
+                            }
+                        });
+                    }
+                    PrefPage::Timeline => {
+                        section(ui, "prefs_timeline", Section::Rule, tr!("Timeline"), None, |ui| {
+                            form_row(ui, lw, tr!("Rows & view"), |ui| {
+                                ui.vertical(|ui| {
+                                    crate::theme::checkbox(ui, &mut p.timeline_short_rows, text(Type::Body, tr!("Short layer rows")));
+                                    crate::theme::checkbox(ui, &mut p.timeline_parenting, text(Type::Body, tr!("Show layer parenting columns")));
+                                    crate::theme::checkbox(ui, &mut p.timeline_preview, text(Type::Body, tr!("Frame thumbnail previews")));
+                                });
+                            });
+                            form_note(ui, lw, text(Type::Caption, tr!("Turn thumbnail previews off on low-memory devices for faster timeline scrubbing.")));
+                            ui.add_space(4.0);
+                            form_row(ui, lw, tr!("Extra start gap"), |ui| {
+                                with_type(ui, Type::Data, |ui| {
+                                    ui.add(egui::DragValue::new(&mut p.timeline_start_gap).range(crate::prefs::GAP_RANGE).speed(0.5).max_decimals(0).suffix(" pt")).set_name(tr!("Extra start gap"));
+                                });
+                            });
+                            form_note(ui, lw, text(Type::Caption, tr!("The timeline always leaves room before frame 1 for the playhead; this adds more. It stays the same at every zoom.")));
+                        });
+                    }
+                    PrefPage::SoundAndTest => {
+                        section(ui, "prefs_sound", Section::Rule, tr!("Sound"), None, |ui| {
+                            form_row(ui, lw, tr!("Playback volume"), |ui| {
+                                let mut pct = (p.sound_volume * 100.0).round();
+                                if crate::a11y::slider(ui, &mut pct, 0.0..=100.0, tr!("Playback volume"), crate::a11y::SliderLook { suffix: " %", max_decimals: Some(0), step: Some(1.0), logarithmic: false }).changed() {
+                                    p.sound_volume = pct / 100.0;
+                                }
+                            });
+                            form_row(ui, lw, tr!("Sounds"), |ui| {
+                                ui.vertical(|ui| {
+                                    crate::theme::checkbox(ui, &mut p.sound_muted, text(Type::Body, tr!("Mute sounds")));
+                                    crate::theme::checkbox(ui, &mut p.audio_scrubbing, text(Type::Body, tr!("Audio scrubbing")));
+                                    form_note(ui, toggle_indent, text(Type::Caption, tr!("Dragging the playhead plays a short slice of the stream sounds under it. Volume and mute are for playback only: exports keep their sound.")));
+                                });
+                            });
+                        });
+                        section(ui, "prefs_test_movie", Section::Rule, tr!("Test Movie"), None, |ui| {
+                            form_row(ui, lw, tr!("Window"), |ui| {
+                                ui.vertical(|ui| {
+                                    crate::theme::checkbox(ui, &mut p.test_movie_window, text(Type::Body, tr!("Play Test Movie in a window of its own")));
+                                    let note = match crate::platform::movie_host(ui.ctx().embed_viewports(), true) {
+                                        crate::platform::MovieHost::Inside(why) => why.note().map(crate::i18n::t),
+                                        crate::platform::MovieHost::Window if !crate::platform::window_positions() => Some(tr!("Off: it floats inside the editor. On Wayland the desktop places the window, so it can't open where it was last.")),
+                                        crate::platform::MovieHost::Window => Some(tr!("Off: it floats inside the editor. The window opens where it was last.")),
+                                    };
+                                    if let Some(note) = note {
+                                        form_note(ui, toggle_indent, text(Type::Caption, note));
+                                    }
+                                });
+                            });
+                        });
+                    }
+                    PrefPage::Files => {
+                        section(ui, "prefs_files", Section::Rule, tr!("Startup & Files"), None, |ui| {
+                            form_row(ui, lw, tr!("Start Screen"), |ui| {
+                                crate::theme::checkbox(ui, &mut p.start_screen, text(Type::Body, tr!("Show Start Screen when launching")));
+                            });
+                            form_row(ui, lw, tr!("File dialogs"), |ui| {
+                                ui.vertical(|ui| {
+                                    crate::theme::checkbox(ui, &mut p.native_dialogs, text(Type::Body, tr!("Use the system's open and save dialogs")));
+                                    form_note(ui, toggle_indent, text(Type::Caption, tr!("Turn off on Linux desktops without an XDG desktop portal; AniCraft then asks for a path instead.")));
+                                });
+                            });
+                            ui.add_space(4.0);
+                            form_row(ui, lw, tr!("Autosave"), |ui| {
+                                ui.vertical(|ui| {
+                                    crate::theme::checkbox(ui, &mut p.autosave, text(Type::Body, tr!("Keep a recovery copy of unsaved work")));
+                                    form_note(ui, toggle_indent, text(Type::Caption, tr!("If AniCraft closes unexpectedly, the next start offers to restore it. Copies stay in the settings folder, never over your files, and go away when you save.")));
+                                });
+                            });
+                            ui.add_enabled_ui(p.autosave, |ui| {
+                                form_row(ui, lw, tr!("Every"), |ui| {
+                                    let shown = crate::prefs::AUTOSAVE_INTERVALS.iter().find(|(s, _)| *s == p.autosave_secs).map_or_else(|| trn!("{n} second", "{n} seconds", p.autosave_secs), |(_, l)| crate::i18n::t(l).to_string());
+                                    egui::ComboBox::from_id_salt("pref_autosave_secs").width(fit(ui, 160.0)).selected_text(text(Type::Body, shown)).show_ui(ui, |ui| {
+                                        for (secs, label) in crate::prefs::AUTOSAVE_INTERVALS {
+                                            ui.selectable_value(&mut p.autosave_secs, secs, text(Type::Body, crate::i18n::t(label)));
+                                        }
+                                    })
+                                    .response
+                                    .set_name(tr!("Autosave every"));
+                                });
+                                form_row(ui, lw, tr!("Or after"), |ui| {
+                                    with_type(ui, Type::Data, |ui| {
+                                        ui.add(egui::DragValue::new(&mut p.autosave_edits).range(crate::prefs::AUTOSAVE_EDITS_RANGE).speed(0.5).suffix(format!(" {}", tr!("changes")))).set_name(tr!("Autosave after this many changes"));
+                                    });
+                                });
+                                form_note(ui, lw, text(Type::Caption, tr!("Whichever comes first. 0 changes: by time only. Copies are written in the background, so drawing never waits.")));
+                            });
+                        });
+                        section(ui, "prefs_safety", Section::Rule, tr!("Safety"), None, |ui| {
+                            form_row(ui, lw, tr!("Confirmations"), |ui| {
+                                let n = app.skip_confirm.len();
+                                if ui.add_enabled(n > 0, egui::Button::new(text(Type::Body, tr!("Show all again")))).clicked() {
+                                    reset_confirms = true;
+                                }
+                                ui.label(text(Type::Caption, trn!("{n} silenced this session", "{n} silenced this session", n)));
+                            });
+                        });
+                    }
+                    PrefPage::ShortcutsAndAgents => {
+                        section(ui, "prefs_shortcuts", Section::Rule, tr!("Keyboard Shortcuts"), None, |ui| {
+                            form_row(ui, lw, tr!("Shortcuts"), |ui| {
+                                if ui.button(text(Type::Body, tr!("Keyboard Shortcuts…"))).clicked() {
+                                    open_shortcuts = true;
+                                }
+                            });
+                            form_note(ui, lw, text(Type::Caption, tr!("Customize single-key tool shortcuts and menu hotkeys.")));
+                        });
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if let Some((mcp_flag, allowed, port)) = agents_view {
+                            section(ui, "prefs_agents", Section::Rule, tr!("Agents"), None, |ui| {
+                                form_row(ui, lw, tr!("AI agents"), |ui| {
+                                    ui.vertical(|ui| {
+                                        if mcp_flag {
+                                            ui.add(egui::Label::new(text(Type::Body, tr!("The ArtCraft Launcher's switch decides whether AI agents may use AniCraft (Settings › AI agents)."))).wrap());
+                                        } else {
+                                            let mut on = allowed;
+                                            crate::theme::checkbox(ui, &mut on, text(Type::Body, tr!("Let AI agents use this window")));
+                                            if on != allowed {
+                                                allow_agents = Some(on);
+                                            }
+                                            form_note(ui, toggle_indent, text(Type::Caption, tr!("AI agents on this computer can edit the window you have open: add anicraft-cli mcp to your MCP client. Their edits appear here at once and undo like your own, and they open and save files only in the agent folders.")));
+                                        }
+                                        if let Some(port) = port {
+                                            form_note(ui, if mcp_flag { 0.0 } else { toggle_indent }, text(Type::Caption, tr!("On: agents connect on port {port}.", port = port)));
+                                        }
+                                    });
+                                });
+                            });
                         }
-                        ui.label(text(Type::Caption, trn!("{n} silenced this session", "{n} silenced this session", n)));
+                    }
+                    PrefPage::About => {
+                        let (head, _) = crate::theme::section_with_header(ui, "prefs_about", Section::Rule, tr!("About"), None, |ui| {
+                            about_act = crate::desktop_ui::about(app, ui, lw);
+                        });
+                        if to_about {
+                            head.scroll_to_me(Some(egui::Align::TOP));
+                        }
+                    }
+                }
+            };
+
+            if narrow {
+                egui::ScrollArea::vertical().id_salt("prefs_scroll_mobile").max_height(body_h).auto_shrink([false, false]).show(ui, |ui| {
+                    draw_page(ui, page);
+                });
+            } else {
+                ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), body_h), egui::Layout::left_to_right(egui::Align::Min), |ui| {
+                    egui::Frame::NONE.fill(T.panel).inner_margin(egui::Margin::same(6)).show(ui, |ui| {
+                        ui.set_min_width(164.0);
+                        ui.set_max_width(164.0);
+                        ui.set_min_height(body_h);
+                        for (cat, label) in PrefPage::ALL {
+                            let active = page == cat;
+                            let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), crate::theme::TARGET), egui::Sense::click());
+                            if active {
+                                ui.painter().rect_filled(rect, T.rc(), T.active);
+                                accent_bar(ui.painter(), egui::Rect::from_min_size(rect.left_top(), egui::vec2(2.5, rect.height())));
+                            } else if resp.hovered() {
+                                ui.painter().rect_filled(rect, T.rc(), T.hover);
+                            }
+                            let g = ui.painter().layout_no_wrap(crate::i18n::t(label).to_string(), crate::theme::font(Type::Body), if active { T.on_active } else { T.text_dim });
+                            ui.painter().galley(egui::pos2(rect.left() + 10.0, rect.center().y - g.rect.height() * 0.5), g, if active { T.on_active } else { T.text_dim });
+                            a11y::control(ui, &resp, egui::accesskit::Role::Button, crate::i18n::t(label), Some(active));
+                            a11y::focus_ring(ui, &resp);
+                            if resp.clicked() {
+                                page = cat;
+                            }
+                        }
+                    });
+                    ui.separator();
+                    egui::ScrollArea::vertical().id_salt("prefs_scroll_pane").max_height(body_h).auto_shrink([false, false]).show(ui, |ui| {
+                        ui.add_space(2.0);
+                        draw_page(ui, page);
                     });
                 });
+            }
 
-                // Where this copy keeps its things, portable or installed, and an AppImage's
-                // applications menu entry (ADR 0094).
-                let (head, _) = crate::theme::section_with_header(ui, "prefs_about", Section::Rule, tr!("About"), None, |ui| {
-                    about_act = crate::desktop_ui::about(app, ui, LW);
-                });
-                if to_about {
-                    head.scroll_to_me(Some(egui::Align::TOP));
-                }
-
-            });
             ui.separator();
-            ui.label(text(Type::Caption, tr!("{os} · settings stored in {place}", os = crate::platform::OS.name(), place = crate::platform::settings_place())));
+            ui.horizontal_wrapped(|ui| {
+                if ui.button(text(Type::Body, tr!("Restore Defaults"))).clicked() {
+                    let keep_lang = p.language.clone();
+                    p = crate::prefs::Prefs::default();
+                    p.language = keep_lang;
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add(egui::Button::new(text(Type::Body, tr!("Done")).color(T.on_fill)).fill(T.accent)).clicked() {
+                        done_clicked = true;
+                    }
+                    ui.label(text(Type::Caption, tr!("{os} · settings stored in {place}", os = crate::platform::OS.name(), place = crate::platform::settings_place())));
+                });
+            });
         });
+    ctx.data_mut(|d| d.insert_temp(page_id, page));
     a11y::name_title_bar(&shown, title);
     if reset_confirms {
         app.skip_confirm.clear();
+    }
+    if open_shortcuts {
+        app.show_shortcuts = true;
     }
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(on) = allow_agents {
@@ -841,6 +963,12 @@ fn preferences(app: &mut App, ctx: &egui::Context) {
     if touching != app.s.aids.select_touching {
         app.run("view.select_touching", json!({"on": touching}));
     }
+    if obj_drawing != app.s.style.object_drawing {
+        app.run("draw.object_drawing", json!({"on": obj_drawing}));
+    }
+    if snap_objects != app.s.style.snap_objects {
+        app.run("draw.snap_to_objects", json!({"on": snap_objects}));
+    }
     if p != app.prefs {
         app.set_prefs(ctx, p);
     }
@@ -850,7 +978,7 @@ fn preferences(app: &mut App, ctx: &egui::Context) {
         Some(ThemeAct::Export) => app.export_theme(ctx),
         None => {}
     }
-    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
+    if done_clicked || ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
         open = false;
     }
     app.show_prefs = open;

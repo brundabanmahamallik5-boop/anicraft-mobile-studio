@@ -604,6 +604,8 @@ pub struct App {
     /// Whose effects Properties › Layer effects edits (ADR 0141): the whole layer's, or the
     /// keyframe's at the playhead. View state.
     pub effects_scope: crate::panels::EffectOf,
+    /// Active Adobe-style Properties Inspector sub-tab (Tool / Object / Frame / Doc / All).
+    pub props_tab: crate::panels::PropsTab,
     /// The Frame Picker panel's view state (P-026).
     pub frame_picker: crate::frame_picker::FramePicker,
     pub brush_samples: Vec<(anicraft_engine::geom::Vec2, Option<f32>)>,
@@ -1056,6 +1058,7 @@ impl App {
             brush_lib: crate::brush_panel::BrushLibraryView::default(),
             filter_naming: Default::default(),
             effects_scope: crate::panels::EffectOf::Layer,
+            props_tab: Default::default(),
             frame_picker: Default::default(),
             brush_samples: Vec::new(),
             ink: Vec::new(),
@@ -1521,7 +1524,7 @@ impl App {
             self.themes_dir = file.parent().map(|d| if d.as_os_str().is_empty() { PathBuf::from(".") } else { d.to_path_buf() });
             self.themes = self.themes_dir.as_deref().map(crate::theme_file::Library::scan).unwrap_or_default();
             p.theme_file = file.file_stem().map(|s| s.to_string_lossy().into_owned());
-            p.theme = self.themes.get(p.theme_file.as_deref().unwrap_or("")).and_then(|e| e.theme.as_ref().ok()).map_or(theme::Palette::Graphite, |t| t.base);
+            p.theme = self.themes.get(p.theme_file.as_deref().unwrap_or("")).and_then(|e| e.theme.as_ref().ok()).map_or(theme::Palette::StudioDark, |t| t.base);
             p.theme_follows_system = Some(false);
         }
         if let Some(s) = scale {

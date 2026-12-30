@@ -1435,7 +1435,7 @@ mod tests {
     #[test]
     fn stagger_checkbox_edges_and_keyboard_focus_are_visible() {
         use crate::theme::Palette;
-        for theme in [Palette::Graphite, Palette::Light, Palette::HighContrast] {
+        for theme in [Palette::StudioDark, Palette::Darkest, Palette::Graphite, Palette::MediumLight, Palette::Light, Palette::HighContrast] {
             let (mut app, ctx, _) = selected();
             let mut prefs = app.prefs.clone();
             prefs.theme = theme;

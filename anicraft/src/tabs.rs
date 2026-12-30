@@ -823,6 +823,9 @@ pub(crate) fn bar(app: &mut App, ui: &mut egui::Ui) -> Vec<Act> {
     let tabs = infos(app);
     let full = ui.max_rect();
     let mut acts: Vec<Act> = Vec::new();
+    // Adobe Animate CC Home icon on the left edge of the document tab strip.
+    let home_w = if full.width() >= 96.0 { 28.0 } else { 0.0 };
+    let tabs_rect = Rect::from_min_max(pos2(full.left() + home_w, full.top()), full.max);
     // How wide each tab is: its name, within limits; all a little narrower when they don't fit.
     let tag_w = imported_tag(ui.painter()).rect.width() + TAG_GAP;
     let natural: Vec<f32> = tabs
@@ -830,19 +833,19 @@ pub(crate) fn bar(app: &mut App, ui: &mut egui::Ui) -> Vec<Act> {
         .map(|t| (elided(ui.painter(), &t.name, TAB_MAX).rect.width() + if t.imported.is_some() { tag_w } else { 0.0 } + 2.0 * PAD + CLOSE_W + DOT_W).clamp(TAB_MIN, TAB_MAX))
         .collect();
     let wanted: f32 = natural.iter().sum();
-    let shrink = if wanted > full.width() && wanted > 0.0 { (full.width() / wanted).max(TAB_MIN / TAB_MAX) } else { 1.0 };
+    let shrink = if wanted > tabs_rect.width() && wanted > 0.0 { (tabs_rect.width() / wanted).max(TAB_MIN / TAB_MAX) } else { 1.0 };
     let widths: Vec<f32> = natural.iter().map(|w| (w * shrink).max(TAB_MIN.min(*w))).collect();
     let total: f32 = widths.iter().sum();
-    let max_scroll = (total - full.width()).max(0.0);
+    let max_scroll = (total - tabs_rect.width()).max(0.0);
     // The wheel moves along the tabs when they still don't fit.
-    if max_scroll > 0.0 && ui.rect_contains_pointer(full) {
+    if max_scroll > 0.0 && ui.rect_contains_pointer(tabs_rect) {
         let d = ui.input(|i| i.smooth_scroll_delta);
         app.tabs.scroll -= if d.x.abs() > d.y.abs() { d.x } else { d.y };
     }
     if std::mem::take(&mut app.tabs.reveal) {
         let before: f32 = widths.iter().take(app.tabs.active).sum();
         let w = widths.get(app.tabs.active).copied().unwrap_or(0.0);
-        app.tabs.scroll = app.tabs.scroll.min(before).max(before + w - full.width());
+        app.tabs.scroll = app.tabs.scroll.min(before).max(before + w - tabs_rect.width());
     }
     app.tabs.scroll = app.tabs.scroll.clamp(0.0, max_scroll);
     let pointer = ui.input(|i| i.pointer.interact_pos());
@@ -854,13 +857,38 @@ pub(crate) fn bar(app: &mut App, ui: &mut egui::Ui) -> Vec<Act> {
             node.set_label(tr!("Open documents"));
         });
         ui.set_clip_rect(full.intersect(ui.clip_rect()));
-        let mut x = full.left() - app.tabs.scroll;
+        if home_w > 0.0 {
+            let home_r = Rect::from_min_size(full.left_top(), vec2(home_w, full.height()));
+            let resp = ui.interact(home_r, Id::unique("document_tabs_home"), Sense::click());
+            a11y::control(ui, &resp, Role::Button, tr!("Home"), None);
+            let p = ui.painter();
+            if resp.hovered() {
+                p.rect_filled(home_r, theme::SQUARE, T.hover);
+            }
+            p.vline(home_r.right(), home_r.top() + 5.0..=home_r.bottom() - 5.0, Stroke::new(1.0, T.border));
+            let c = home_r.center();
+            let col = if resp.hovered() || resp.has_focus() { T.icon_hot } else { T.icon };
+            let st = Stroke::new(1.4, col);
+            // Clean geometric house outline.
+            p.line_segment([c + vec2(-5.5, -0.5), c + vec2(0.0, -5.5)], st);
+            p.line_segment([c + vec2(0.0, -5.5), c + vec2(5.5, -0.5)], st);
+            p.line_segment([c + vec2(-4.0, -1.0), c + vec2(-4.0, 5.0)], st);
+            p.line_segment([c + vec2(4.0, -1.0), c + vec2(4.0, 5.0)], st);
+            p.line_segment([c + vec2(-4.0, 5.0), c + vec2(4.0, 5.0)], st);
+            if resp.has_focus() {
+                p.rect_stroke(home_r.shrink(1.0), theme::SQUARE, Stroke::new(2.0, T.accent), StrokeKind::Inside);
+            }
+            if resp.on_hover_text(tr!("Home screen")).clicked() {
+                crate::start::open(app);
+            }
+        }
+        let mut x = tabs_rect.left() - app.tabs.scroll;
         for (i, t) in tabs.iter().enumerate() {
             let w = widths.get(i).copied().unwrap_or(TAB_MIN);
-            let r = Rect::from_min_size(pos2(x, full.top()), vec2(w, full.height()));
+            let r = Rect::from_min_size(pos2(x, tabs_rect.top()), vec2(w, tabs_rect.height()));
             x += w;
             rects.push((t.id, r));
-            let shown = r.intersect(full);
+            let shown = r.intersect(tabs_rect);
             if shown.width() <= 0.0 {
                 continue;
             }
@@ -872,12 +900,13 @@ pub(crate) fn bar(app: &mut App, ui: &mut egui::Ui) -> Vec<Act> {
                 node.set_selected(t.active);
             });
             let close_r = Rect::from_center_size(pos2(r.right() - PAD * 0.5 - CLOSE_W * 0.5, r.center().y), vec2(CLOSE_W - 4.0, CLOSE_W - 4.0));
-            let close = ui.interact(close_r.intersect(full), Id::unique(("document_tab_close", t.id)), Sense::click());
+            let close = ui.interact(close_r.intersect(tabs_rect), Id::unique(("document_tab_close", t.id)), Sense::click());
             a11y::control(ui, &close, Role::Button, &tr!("Close {name}", name = t.name), None);
             // The tab: the shown one joins the edit bar below it.
             let p = ui.painter();
             if t.active {
                 p.rect_filled(r, theme::SQUARE, T.panel);
+                p.vline(r.left(), r.top()..=r.bottom(), Stroke::new(1.0, T.border));
                 crate::theme::accent_bar(p, Rect::from_min_max(r.left_top(), pos2(r.right(), r.top() + 2.0)));
             } else if resp.hovered() || close.hovered() {
                 p.rect_filled(r, theme::SQUARE, T.hover);

@@ -333,12 +333,203 @@ pub const LIGHT: Tokens = Tokens {
     radius_window: 10,
 };
 
+/// Adobe-style Dark studio look: calibrated dark charcoal surfaces (#1d1d1f chrome, #262628
+/// panels, #2b2b2f headers), Spectrum blue accents, and crisp silver/green/lavender spans.
+pub const STUDIO_DARK: Tokens = Tokens {
+    chrome: rgb(0x1d1d1f),
+    panel: rgb(0x262628),
+    panel_alt: rgb(0x2b2b2f),
+    header: rgb(0x35353a),
+    hover: rgb(0x424248),
+    active: rgb(0x4a4a52),
+    on_active: Color32::WHITE,
+    icon: rgb(0xb8b8c0),
+    icon_hot: Color32::WHITE,
+    icon_accent: Color32::TRANSPARENT,
+    field: rgb(0x161618),
+    border: rgb(0x39393f),
+    control_edge: rgb(0x7c7c86),
+    separator: rgb(0x2e2e34),
+    text: rgb(0xf0f0f2),
+    text_dim: rgb(0xb6b6be),
+    text_faint: rgb(0xaaaab2),
+    accent: rgb(0x1473e6),
+    accent_end: rgb(0x1473e6),
+    accent_dim: rgb(0x183459),
+    accent_text: rgb(0x68afff),
+    on_fill: Color32::WHITE,
+    ink: rgb(0x0d0d10),
+    pasteboard: rgb(0x323236),
+    stage_shadow: Color32::from_black_alpha(150),
+    span: rgb(0x9ea4ac),
+    span_empty: rgb(0x2e2e33),
+    row_active: rgb(0x252a36),
+    tween: rgb(0xa08eff),
+    tween_shape: rgb(0x6bd984),
+    tween_motion: rgb(0x5ec2f5),
+    waveform: rgb(0x82c7ff),
+    tween_line: rgb(0x0d0d10),
+    playhead: rgb(0x58a7ff),
+    selection: rgb(0x1473e6),
+    danger: rgb(0xd93025),
+    error: rgb(0xff7b6e),
+    ok: rgb(0x5fe09a),
+    hint_unplaced: rgb(0xff6691),
+    hint_start: rgb(0xffc23d),
+    hint_end: rgb(0x4fe3a8),
+    onion_past: rgb(0x4f8dff),
+    onion_future: rgb(0x4cd07d),
+    slice_guide: rgb(0xd93cc4),
+    hit_area: rgb(0x1fc88c),
+    kind_graphic: rgb(0x22c7a9),
+    kind_movie_clip: rgb(0x5a8fff),
+    kind_button: rgb(0xffb53d),
+    control_outline: false,
+    dark: true,
+    control_hairline: false,
+    cell_tint: Color32::from_rgba_premultiplied(6, 6, 6, 6),
+    stage_edge: Color32::from_black_alpha(160),
+    window_shadow: 150,
+    popup_shadow: 130,
+    radius_control: 3,
+    radius_menu: 6,
+    radius_window: 10,
+};
+
+/// Deepest charcoal studio look (Animate Darkest).
+pub const DARKEST: Tokens = Tokens {
+    chrome: rgb(0x141416),
+    panel: rgb(0x1b1b1d),
+    panel_alt: rgb(0x222226),
+    header: rgb(0x2c2c31),
+    hover: rgb(0x38383f),
+    active: rgb(0x44444c),
+    on_active: Color32::WHITE,
+    icon: rgb(0xb8b8c0),
+    icon_hot: Color32::WHITE,
+    icon_accent: Color32::TRANSPARENT,
+    field: rgb(0x101012),
+    border: rgb(0x313137),
+    control_edge: rgb(0x7c7c86),
+    separator: rgb(0x25252b),
+    text: rgb(0xf0f0f2),
+    text_dim: rgb(0xb6b6be),
+    text_faint: rgb(0x9c9ca6),
+    accent: rgb(0x1473e6),
+    accent_end: rgb(0x1473e6),
+    accent_dim: rgb(0x183459),
+    accent_text: rgb(0x68afff),
+    on_fill: Color32::WHITE,
+    ink: rgb(0x0d0d10),
+    pasteboard: rgb(0x28282c),
+    stage_shadow: Color32::from_black_alpha(165),
+    span: rgb(0x9ea4ac),
+    span_empty: rgb(0x252529),
+    row_active: rgb(0x1d222e),
+    tween: rgb(0xa08eff),
+    tween_shape: rgb(0x6bd984),
+    tween_motion: rgb(0x5ec2f5),
+    waveform: rgb(0x82c7ff),
+    tween_line: rgb(0x0d0d10),
+    playhead: rgb(0x58a7ff),
+    selection: rgb(0x1473e6),
+    danger: rgb(0xd93025),
+    error: rgb(0xff7b6e),
+    ok: rgb(0x5fe09a),
+    hint_unplaced: rgb(0xff6691),
+    hint_start: rgb(0xffc23d),
+    hint_end: rgb(0x4fe3a8),
+    onion_past: rgb(0x4f8dff),
+    onion_future: rgb(0x4cd07d),
+    slice_guide: rgb(0xd93cc4),
+    hit_area: rgb(0x1fc88c),
+    kind_graphic: rgb(0x22c7a9),
+    kind_movie_clip: rgb(0x5a8fff),
+    kind_button: rgb(0xffb53d),
+    control_outline: false,
+    dark: true,
+    control_hairline: false,
+    cell_tint: Color32::from_rgba_premultiplied(5, 5, 5, 6),
+    stage_edge: Color32::from_black_alpha(170),
+    window_shadow: 165,
+    popup_shadow: 140,
+    radius_control: 3,
+    radius_menu: 6,
+    radius_window: 10,
+};
+
+/// Warm silver-grey studio light look (Medium Light).
+pub const MEDIUM_LIGHT: Tokens = Tokens {
+    chrome: rgb(0xcacacf),
+    panel: rgb(0xe4e4e9),
+    panel_alt: rgb(0xededf2),
+    header: rgb(0xd6d6dc),
+    hover: rgb(0xc7c7cf),
+    active: rgb(0xc6d5f6),
+    on_active: rgb(0x091b4f),
+    icon: rgb(0x383842),
+    icon_hot: rgb(0x0c0c10),
+    icon_accent: Color32::TRANSPARENT,
+    field: rgb(0xfafafc),
+    border: rgb(0xb8b8c2),
+    control_edge: rgb(0x64646f),
+    separator: rgb(0xd0d0d8),
+    text: rgb(0x121216),
+    text_dim: rgb(0x34343d),
+    text_faint: rgb(0x45454f),
+    accent: rgb(0x146be0),
+    accent_end: rgb(0x146be0),
+    accent_dim: rgb(0xc4d7f7),
+    accent_text: rgb(0x0e4bb8),
+    on_fill: Color32::WHITE,
+    ink: rgb(0x0c0c10),
+    pasteboard: rgb(0xc0c0c8),
+    stage_shadow: Color32::from_black_alpha(40),
+    span: rgb(0x5a8994),
+    span_empty: rgb(0xc9c9d1),
+    row_active: rgb(0xd6deef),
+    tween: rgb(0x8267f0),
+    tween_shape: rgb(0x2d904e),
+    tween_motion: rgb(0x2583c2),
+    waveform: rgb(0x154d8f),
+    tween_line: rgb(0x0c0c10),
+    playhead: rgb(0x227fe3),
+    selection: rgb(0x146be0),
+    danger: rgb(0xb82720),
+    error: rgb(0xa31c15),
+    ok: rgb(0x0f5c34),
+    hint_unplaced: rgb(0xeb507e),
+    hint_start: rgb(0xe89c17),
+    hint_end: rgb(0x2bc286),
+    onion_past: rgb(0x2f6ce6),
+    onion_future: rgb(0x1f9a50),
+    slice_guide: rgb(0xc42fb0),
+    hit_area: rgb(0x13b07a),
+    kind_graphic: rgb(0x128a74),
+    kind_movie_clip: rgb(0x2f62d8),
+    kind_button: rgb(0xb06c08),
+    control_outline: false,
+    dark: false,
+    control_hairline: true,
+    cell_tint: Color32::from_black_alpha(10),
+    stage_edge: Color32::from_black_alpha(80),
+    window_shadow: 54,
+    popup_shadow: 48,
+    radius_control: 3,
+    radius_menu: 6,
+    radius_window: 10,
+};
+
 /// Which palette the interface uses (Preferences › Appearance › Theme).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Palette {
-    /// Dark (Graphite), the default look. (Saved under its old name, so older files still open.)
+    /// Studio Dark (default): neutral charcoal chrome, Spectrum blue accent, silver/green/lavender timeline spans.
     #[default]
+    StudioDark,
+    Darkest,
+    /// Medium dark (Graphite). Saved under its classic name so older prefs still load.
     Graphite,
+    MediumLight,
     HighContrast,
     /// Light (ADR 0077).
     Light,
@@ -346,15 +537,21 @@ pub enum Palette {
 
 impl Palette {
     /// The palettes Preferences offers, in the order it lists them: name and a one-line note.
-    pub const ALL: [(Palette, &'static str, &'static str); 3] = [
-        (Palette::Graphite, tr_noop!("Dark (Graphite)"), tr_noop!("The standard dark look: graphite panels, colour where it means something.")),
+    pub const ALL: [(Palette, &'static str, &'static str); 6] = [
+        (Palette::Darkest, tr_noop!("Darkest"), tr_noop!("Deep charcoal panels calibrated for low-light rooms.")),
+        (Palette::StudioDark, tr_noop!("Dark"), tr_noop!("The default dark studio look: balanced neutral panels and blue accents.")),
+        (Palette::Graphite, tr_noop!("Medium dark"), tr_noop!("Classic graphite panels with teal and amber timeline spans.")),
+        (Palette::MediumLight, tr_noop!("Medium light"), tr_noop!("Cool silver-grey panels and dark ink for bright workspaces.")),
         (Palette::Light, tr_noop!("Light"), tr_noop!("Light grey panels and dark text, for bright rooms and eyes that find dark interfaces hard.")),
         (Palette::HighContrast, tr_noop!("High contrast"), tr_noop!("White text on black, a yellow focus and selection colour, outlined controls.")),
     ];
 
     pub fn tokens(self) -> &'static Tokens {
         match self {
+            Palette::StudioDark => &STUDIO_DARK,
+            Palette::Darkest => &DARKEST,
             Palette::Graphite => &GRAPHITE,
+            Palette::MediumLight => &MEDIUM_LIGHT,
             Palette::HighContrast => &HIGH_CONTRAST,
             Palette::Light => &LIGHT,
         }
@@ -362,9 +559,12 @@ impl Palette {
 
     fn index(self) -> u8 {
         match self {
-            Palette::Graphite => 0,
-            Palette::HighContrast => 1,
-            Palette::Light => 2,
+            Palette::StudioDark => 0,
+            Palette::Graphite => 1,
+            Palette::HighContrast => 2,
+            Palette::Light => 3,
+            Palette::Darkest => 4,
+            Palette::MediumLight => 5,
         }
     }
 }
@@ -463,9 +663,12 @@ mod user_look {
 /// The built-in palette in use, or the one the user's theme in use is based on.
 pub fn palette() -> Palette {
     match active() & !USER_LOOK {
-        1 => Palette::HighContrast,
-        2 => Palette::Light,
-        _ => Palette::Graphite,
+        1 => Palette::Graphite,
+        2 => Palette::HighContrast,
+        3 => Palette::Light,
+        4 => Palette::Darkest,
+        5 => Palette::MediumLight,
+        _ => Palette::StudioDark,
     }
 }
 
@@ -761,7 +964,7 @@ fn depth(y: i8, blur: u8, alpha: u8) -> Shadow {
 /// Fonts and the look, at start-up.
 pub fn apply(ctx: &egui::Context) {
     install_fonts(ctx, None, None, &[]);
-    apply_palette(ctx, Palette::Graphite);
+    apply_palette(ctx, Palette::default());
 }
 
 /// Switches the palette and restyles every widget with it (Preferences › Theme), live.
@@ -1234,7 +1437,6 @@ fn section_content<R>(ui: &mut egui::Ui, style: Section, title: &str, detail: Op
             p.rect_filled(rect, SQUARE, if hot { T.header } else { T.panel_alt });
             p.line_segment([rect.left_top(), rect.right_top()], Stroke::new(1.0, T.border));
             p.line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(1.0, T.border));
-            accent_bar(p, egui::Rect::from_min_size(rect.left_top() + vec2(0.0, 1.0), vec2(3.0, rect.height() - 1.0)));
         }
         Section::Rule => {
             if hot {

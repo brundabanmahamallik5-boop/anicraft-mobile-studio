@@ -61,6 +61,60 @@ pub fn bar(app: &mut App, ui: &mut egui::Ui) {
             tops.push(r.response.id);
             titles.push((r.response.id, r.response.rect));
         }
+        // Right-aligned Adobe Animate CC workspace switcher + Test Movie / Publish strip
+        // (kept outside `tops` so Alt/F10/Arrow menu navigation remains purely File..Help).
+        let room = ui.available_width();
+        if room >= 92.0 {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if room >= 210.0 {
+                    let test_btn = ui.add(egui::Button::new(text(Type::Body, tr!("▶ Test"))).fill(crate::theme::T.header));
+                    test_btn.clone().on_hover_text(tr!("Test Movie (Ctrl+Enter)"));
+                    if test_btn.clicked() {
+                        app.invoke("control.test_movie");
+                    }
+                    if room >= 300.0 {
+                        let pub_btn = ui.add(egui::Button::new(text(Type::Body, tr!("Publish"))).fill(crate::theme::T.header));
+                        pub_btn.clone().on_hover_text(tr!("Open Publish Settings"));
+                        if pub_btn.clicked() {
+                            crate::publish_panel::open(app);
+                        }
+                    }
+                }
+                let current_ws = app.prefs.workspaces.current.clone();
+                let ws_label = crate::i18n::t_dyn(crate::dock::Workspaces::name(&current_ws)).into_owned();
+                let ws_title = if room >= 150.0 { format!("{ws_label} ▾") } else { "⊞ ▾".to_string() };
+                let r = ui.menu_button(text(Type::Label, &ws_title), |ui| {
+                    ui.set_min_width(210.0);
+                    ui.label(text(Type::Caption, tr!("Workspaces")));
+                    ui.separator();
+                    let current = app.prefs.workspaces.current.clone();
+                    for key in app.prefs.workspaces.keys() {
+                        let name = crate::i18n::t_dyn(crate::dock::Workspaces::name(&key)).into_owned();
+                        if ui_item(ui, &name, "", Some(key == current)) && key != current {
+                            app.switch_workspace(&key);
+                        }
+                    }
+                    ui.separator();
+                    let cols_label = tr!("Two-Column Tools");
+                    if ui_item(ui, cols_label, "", Some(app.prefs.tools_two_columns)) {
+                        app.prefs.tools_two_columns = !app.prefs.tools_two_columns;
+                        app.save_prefs();
+                    }
+                    ui.separator();
+                    if ui_item(ui, tr!("Save Workspace…"), "", None) {
+                        app.prompt = Some(crate::app::Prompt { title: tr_noop!("Save Workspace"), cmd: "view.save_workspace", key: "name", text: String::new(), focus: true });
+                    }
+                    if ui_item(ui, tr!("Manage Workspaces…"), "", None) {
+                        crate::workspaces_window::open(app);
+                    }
+                    let cur_name = crate::i18n::t_dyn(crate::dock::Workspaces::name(&current)).into_owned();
+                    if ui_item(ui, &tr!("Reset “{name}”", name = cur_name), "", None) {
+                        app.reset_workspace();
+                    }
+                });
+                r.response.clone().on_hover_text(tr!("Switch workspace layout"));
+            });
+        }
     });
     app.menu_keys.hover(&ctx, &titles);
     app.menu_keys.after(&ctx, tops);

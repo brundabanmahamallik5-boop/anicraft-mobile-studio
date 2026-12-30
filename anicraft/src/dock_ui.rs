@@ -556,13 +556,28 @@ fn tools_bar(app: &mut App, ui: &mut egui::Ui, side: Side, layout: &Layout, acts
         Side::Top => egui::Panel::top(id),
         Side::Bottom => egui::Panel::bottom(id),
     };
-    panel.resizable(false).exact_size(BAR).frame(frame).show(ui, |ui| {
+    let two_col = app.prefs.tools_two_columns && side.stacks();
+    let bar_size = if two_col { theme::TOOL_BUTTON * 2.0 + 18.0 } else { BAR };
+    panel.resizable(false).exact_size(bar_size).frame(frame).show(ui, |ui| {
         if side.stacks() {
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), GRIP), Sense::hover());
             grip(ui, r, true, Where::Bar(side), layout, acts);
-            ui.add_space(4.0);
+            let (tr_rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 16.0), Sense::hover());
+            let toggle = ui.interact(tr_rect, Id::unique("tools_columns_toggle"), Sense::click());
+            let col_icon = if two_col { Icon::First } else { Icon::Last };
+            if toggle.hovered() {
+                ui.painter().rect_filled(tr_rect.shrink2(vec2(6.0, 1.0)), T.rc(), T.hover);
+            }
+            crate::icons::paint(ui.painter(), Rect::from_center_size(tr_rect.center(), vec2(12.0, 12.0)), col_icon, if toggle.hovered() || toggle.has_focus() { T.icon_hot } else { T.text_faint });
+            a11y::control(ui, &toggle, Role::Button, tr!("Toggle two-column tools bar"), Some(two_col));
+            a11y::focus_ring(ui, &toggle);
+            if toggle.on_hover_text(if two_col { tr!("Collapse toolbar to single column") } else { tr!("Expand toolbar to two columns") }).clicked() {
+                app.prefs.tools_two_columns = !two_col;
+                app.save_prefs();
+            }
+            ui.add_space(2.0);
             let align = if side == Side::Left { egui::RectAlign::RIGHT_START } else { egui::RectAlign::LEFT_START };
-            crate::panels::tools_aligned(app, ui, crate::panels::ToolFlow::Column, align);
+            crate::panels::tools_aligned(app, ui, if two_col { crate::panels::ToolFlow::Grid } else { crate::panels::ToolFlow::Column }, align);
         } else {
             ui.horizontal(|ui| {
                 let (r, _) = ui.allocate_exact_size(vec2(GRIP, ui.available_height()), Sense::hover());
@@ -702,7 +717,6 @@ fn band_header(ui: &mut egui::Ui, side: Side, g: &Group, rect: Rect, first_group
     p.rect_filled(rect, theme::SQUARE, T.panel_alt);
     p.line_segment([rect.left_top(), rect.right_top()], Stroke::new(1.0, T.border));
     p.line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(1.0, T.border));
-    crate::theme::accent_bar(&p, Rect::from_min_size(rect.left_top() + vec2(0.0, 1.0), vec2(3.0, rect.height() - 1.0)));
     // Fold: the group keeps only its header, giving the others its room.
     let chevron = Rect::from_center_size(pos2(rect.left() + 17.0, rect.center().y), vec2(22.0, 22.0));
     let resp = ui.interact(chevron, Id::unique(("dock_fold", shown.id())), Sense::click());
@@ -889,14 +903,18 @@ fn tab_widget(ui: &mut egui::Ui, tab: Panel, r: Rect, shown: Rect, active: bool,
     let name = crate::i18n::t(tab.label());
     resp.widget_info(|| egui::WidgetInfo::selected(Role::Button, true, active, name));
     let p = ui.painter().with_clip_rect(shown.intersect(ui.painter().clip_rect()));
-    if resp.hovered() && !active {
+    if active && several {
+        p.rect_filled(r, theme::SQUARE, T.panel);
+        p.vline(r.left(), r.top()..=r.bottom(), Stroke::new(1.0, T.border));
+        p.vline(r.right(), r.top()..=r.bottom(), Stroke::new(1.0, T.border));
+    } else if resp.hovered() && !active {
         p.rect_filled(r, T.rc(), T.hover);
     }
     let colour = if active { theme::color(Type::Heading) } else { T.text_dim };
     // Drawn inside the strip only: never over the buttons.
     p.galley_with_override_text_color(pos2(r.left() + TAB_PAD * 0.5, r.center().y - galley.rect.height() * 0.5), galley.clone(), colour);
     if active && several {
-        crate::theme::accent_bar(&p, Rect::from_min_max(pos2(r.left() + 6.0, r.bottom() - 2.0), pos2(r.right() - 6.0, r.bottom())));
+        crate::theme::accent_bar(&p, Rect::from_min_max(r.left_top(), pos2(r.right(), r.top() + 2.0)));
     }
     if resp.has_focus() {
         p.rect_stroke(r, T.rc(), Stroke::new(2.0, T.accent), StrokeKind::Inside);
@@ -1239,7 +1257,7 @@ fn flyout(app: &mut App, ctx: &egui::Context, auto: (f32, f32), layout: &Layout,
         ui.painter().rect_stroke(rect, theme::SQUARE, Stroke::new(1.0, T.border), StrokeKind::Inside);
         let header = Rect::from_min_size(rect.min, vec2(rect.width(), BAND_H));
         ui.painter().rect_filled(header, theme::SQUARE, T.panel_alt);
-        crate::theme::accent_bar(ui.painter(), Rect::from_min_size(header.left_top(), vec2(3.0, header.height())));
+        ui.painter().line_segment([header.left_bottom(), header.right_bottom()], Stroke::new(1.0, T.border));
         let title = crate::i18n::t(p.label());
         let galley = ui.painter().layout_no_wrap(title.to_string(), font(Type::Heading), theme::color(Type::Heading));
         let tr = Rect::from_min_max(header.min + vec2(12.0, 0.0), pos2(header.right() - 2.0 * MENU_W - 6.0, header.bottom()));
@@ -1823,7 +1841,8 @@ mod tests {
             let region = app.dock_view.stage.expect("Stage region");
             let tabs = app.tabs.rects[0].1;
             let canvas = app.stage_cache.canvas;
-            assert_eq!(tabs.left_top(), region.left_top());
+            assert_eq!(tabs.top(), region.top());
+            assert!(tabs.left() >= region.left() && tabs.right() <= region.right());
             assert!(region.contains_rect(canvas) && canvas.top() > tabs.bottom(), "{tools:?}, {top:?}, scale {scale}: region {region:?}, tabs {tabs:?}, canvas {canvas:?}");
             assert!(canvas.height() > 10.0 && canvas.width() > 10.0);
             for dock in app.dock_view.drawn.iter().filter(|d| matches!(d.over, Over::Group(Side::Top))) {

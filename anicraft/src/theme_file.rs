@@ -89,7 +89,10 @@ fn ratio(r: f32) -> String {
 /// The name a base palette has in a theme file.
 pub fn base_name(p: Palette) -> &'static str {
     match p {
+        Palette::StudioDark => "studio-dark",
+        Palette::Darkest => "darkest",
         Palette::Graphite => "dark",
+        Palette::MediumLight => "medium-light",
         Palette::Light => "light",
         Palette::HighContrast => "high-contrast",
     }
@@ -97,7 +100,10 @@ pub fn base_name(p: Palette) -> &'static str {
 
 fn base_named(name: &str) -> Option<Palette> {
     match name {
+        "studio-dark" => Some(Palette::StudioDark),
+        "darkest" => Some(Palette::Darkest),
         "dark" | "graphite" => Some(Palette::Graphite),
+        "medium-light" => Some(Palette::MediumLight),
         "light" => Some(Palette::Light),
         "high-contrast" => Some(Palette::HighContrast),
         _ => None,

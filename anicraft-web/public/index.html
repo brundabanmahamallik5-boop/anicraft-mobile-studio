@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
     <meta name="color-scheme" content="dark">
-    <meta name="theme-color" content="#131316">
+    <meta name="theme-color" content="#1d1d1f">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -15,8 +15,8 @@
       * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
       html, body {
         margin: 0; padding: 0; width: 100%; height: 100%; height: 100dvh;
-        overflow: hidden; background: #131316;
-        font-family: system-ui, -apple-system, sans-serif; color: #e8e8ee;
+        overflow: hidden; background: #1d1d1f;
+        font-family: system-ui, -apple-system, sans-serif; color: #f0f0f2;
       }
       canvas#anicraft_canvas {
         position: fixed; inset: 0; width: 100%; height: 100%; display: block;
@@ -25,72 +25,72 @@
       #anicraft_loading {
         position: fixed; inset: 0; display: flex; flex-direction: column; gap: 14px;
         align-items: center; justify-content: center; padding: 2em; text-align: center;
-        color: #c8c8d2; font: 15px/1.5 system-ui, sans-serif; background: #131316; z-index: 40;
+        color: #f0f0f2; font: 15px/1.5 system-ui, sans-serif; background: #1d1d1f; z-index: 40;
       }
       #anicraft_loading .spinner {
-        width: 34px; height: 34px; border: 3px solid #2b2b34; border-top-color: #3b82f6;
+        width: 34px; height: 34px; border: 3px solid #35353a; border-top-color: #1473e6;
         border-radius: 50%; animation: spin 0.9s linear infinite;
       }
-      #anicraft_loading small { color: #8c8c99; font-size: 12px; max-width: 320px; }
+      #anicraft_loading small { color: #b6b6be; font-size: 12px; max-width: 320px; }
       @keyframes spin { to { transform: rotate(360deg); } }
 
-      /* Mobile Touch Pill — sits in empty tab-bar space beside Untitled tab */
+      /* Mobile Touch Pill — sits cleanly in top bar area matching Studio Dark chrome */
       #ac_fab {
         position: fixed; top: 27px; right: 38px; z-index: 50;
-        background: rgba(24, 28, 38, 0.94); color: #f4f6fb;
-        border: 1px solid #3c465a; border-radius: 999px;
+        background: rgba(38, 38, 40, 0.95); color: #f0f0f2;
+        border: 1px solid #424248; border-radius: 999px;
         padding: 4px 10px; font: 600 11px system-ui, sans-serif;
         display: inline-flex; align-items: center; gap: 5px;
         cursor: pointer; backdrop-filter: blur(8px);
         box-shadow: 0 2px 10px rgba(0,0,0,0.45);
       }
-      #ac_fab.recording { border-color: #ef4444; background: rgba(127, 29, 29, 0.96); }
-      #ac_dot { width: 7px; height: 7px; border-radius: 50%; background: #3b82f6; }
-      #ac_fab.recording #ac_dot { background: #ef4444; animation: pulse 1s infinite; }
+      #ac_fab.recording { border-color: #d93025; background: rgba(120, 24, 24, 0.96); }
+      #ac_dot { width: 7px; height: 7px; border-radius: 50%; background: #1473e6; }
+      #ac_fab.recording #ac_dot { background: #ff7b6e; animation: pulse 1s infinite; }
       @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.3} }
 
       #ac_bar {
         position: fixed; left: 6px; right: 6px; top: 56px; z-index: 49;
         display: none; flex-wrap: nowrap; gap: 6px; overflow-x: auto;
-        padding: 8px; border-radius: 10px;
-        background: rgba(18, 22, 30, 0.96); border: 1px solid #364054;
+        padding: 8px; border-radius: 8px;
+        background: rgba(38, 38, 40, 0.97); border: 1px solid #39393f;
         backdrop-filter: blur(10px); box-shadow: 0 10px 28px rgba(0,0,0,0.6);
         scrollbar-width: none;
       }
       #ac_bar::-webkit-scrollbar { display: none; }
       #ac_bar.open { display: flex; }
       .ac-btn {
-        flex: 0 0 auto; padding: 8px 11px; border-radius: 8px;
-        background: #232a3a; color: #f0f3f9; border: 1px solid #3a455c;
+        flex: 0 0 auto; padding: 8px 11px; border-radius: 6px;
+        background: #35353a; color: #f0f0f2; border: 1px solid #424248;
         font: 600 12px system-ui, sans-serif; cursor: pointer; white-space: nowrap;
         touch-action: manipulation;
       }
-      .ac-btn:active { background: #33405c; }
-      .ac-btn.primary { background: #2563eb; border-color: #3b82f6; color: #fff; }
+      .ac-btn:active { background: #4a4a52; }
+      .ac-btn.primary { background: #1473e6; border-color: #58a7ff; color: #fff; }
       .ac-btn.amber { background: #b45309; border-color: #f59e0b; color: #fff; }
-      .ac-btn.rec { background: #dc2626; border-color: #ef4444; color: #fff; }
+      .ac-btn.rec { background: #d93025; border-color: #ff7b6e; color: #fff; }
 
       #ac_mobile_tip {
         position: fixed; left: 8px; right: 8px; bottom: 76px; z-index: 48;
         display: none; align-items: center; justify-content: space-between; gap: 8px;
-        padding: 8px 10px; border-radius: 10px;
-        background: rgba(20, 26, 38, 0.95); border: 1px solid #3b82f6;
-        color: #eef2fb; font: 12px/1.35 system-ui, sans-serif;
+        padding: 8px 10px; border-radius: 8px;
+        background: rgba(29, 29, 31, 0.96); border: 1px solid #1473e6;
+        color: #f0f0f2; font: 12px/1.35 system-ui, sans-serif;
         box-shadow: 0 6px 20px rgba(0,0,0,0.55);
       }
       #ac_mobile_tip button {
-        flex: 0 0 auto; padding: 6px 10px; border-radius: 7px; border: 0;
-        background: #2563eb; color: #fff; font: 600 12px system-ui, sans-serif; cursor: pointer;
+        flex: 0 0 auto; padding: 6px 10px; border-radius: 6px; border: 0;
+        background: #1473e6; color: #fff; font: 600 12px system-ui, sans-serif; cursor: pointer;
       }
       #ac_mobile_tip .x {
-        background: transparent; border: 1px solid #3b465c; color: #cbd5e1; padding: 5px 8px;
+        background: transparent; border: 1px solid #424248; color: #b6b6be; padding: 5px 8px;
       }
 
       #ac_toast {
         position: fixed; left: 50%; top: 112px; transform: translateX(-50%);
-        z-index: 60; padding: 7px 14px; border-radius: 8px;
-        background: rgba(18, 22, 30, 0.96); border: 1px solid #3c465a;
-        color: #f0f3f9; font: 12px system-ui, sans-serif; display: none;
+        z-index: 60; padding: 7px 14px; border-radius: 6px;
+        background: rgba(29, 29, 31, 0.96); border: 1px solid #39393f;
+        color: #f0f0f2; font: 12px system-ui, sans-serif; display: none;
         max-width: 90vw; text-align: center;
       }
     </style>
@@ -102,10 +102,10 @@
       <div class="spinner"></div>
       <div id="ac_load_title">Loading AniCraft Mobile Studio…</div>
       <small id="ac_load_sub">First load ~7.6 MB (4G par 15–30s lag sakta hai; agli baar cached rahega).</small>
-      <div id="ac_load_err" style="display:none;max-width:340px;padding:10px 12px;border-radius:8px;background:#2a1719;border:1px solid #ef4444;color:#fecaca;font:12px/1.4 monospace;word-break:break-word;text-align:left;"></div>
+      <div id="ac_load_err" style="display:none;max-width:340px;padding:10px 12px;border-radius:8px;background:#2a1719;border:1px solid #d93025;color:#fecaca;font:12px/1.4 monospace;word-break:break-word;text-align:left;"></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;">
-        <button id="ac_retry_btn" type="button" style="display:none;margin-top:6px;padding:8px 14px;border-radius:8px;border:1px solid #3b82f6;background:#2563eb;color:#fff;font:600 13px system-ui,sans-serif;cursor:pointer;">Retry Loading</button>
-        <button id="ac_reset_btn" type="button" style="display:none;margin-top:6px;padding:8px 14px;border-radius:8px;border:1px solid #475569;background:#1e293b;color:#e2e8f0;font:600 13px system-ui,sans-serif;cursor:pointer;">Reset &amp; Open</button>
+        <button id="ac_retry_btn" type="button" style="display:none;margin-top:6px;padding:8px 14px;border-radius:6px;border:1px solid #58a7ff;background:#1473e6;color:#fff;font:600 13px system-ui,sans-serif;cursor:pointer;">Retry Loading</button>
+        <button id="ac_reset_btn" type="button" style="display:none;margin-top:6px;padding:8px 14px;border-radius:6px;border:1px solid #424248;background:#2b2b2f;color:#f0f0f2;font:600 13px system-ui,sans-serif;cursor:pointer;">Reset &amp; Open</button>
       </div>
     </div>
 
@@ -140,7 +140,7 @@
 
     <noscript>AniCraft needs JavaScript and WebAssembly.</noscript>
     <script type="module">
-      const BUILD_VER = "13";
+      const BUILD_VER = "14";
       const loadStart = Date.now();
       const errBox = document.getElementById("ac_load_err");
       const loadSub = document.getElementById("ac_load_sub");

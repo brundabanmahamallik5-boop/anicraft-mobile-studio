@@ -298,6 +298,8 @@ pub struct Prefs {
     /// Optional Timeline frame thumbnail previews (`Frame View › Preview`, P-050). Off by
     /// default so startup allocates no extra thumbnail textures on mobile.
     pub timeline_preview: bool,
+    /// Show the docked Tools bar in two columns instead of one slim column (`»` / `«`).
+    pub tools_two_columns: bool,
     /// Persisted look fields held aside while `--theme` / `--scale` overrides them for this run.
     #[serde(skip)]
     pub(crate) run_only_look: RunOnlyLook,
@@ -344,7 +346,7 @@ impl Default for Prefs {
             language: crate::i18n::AUTO.to_string(),
             ui_font: FontChoice::Bundled,
             data_font: FontChoice::Bundled,
-            theme: crate::theme::Palette::Graphite,
+            theme: crate::theme::Palette::StudioDark,
             theme_file: None,
             theme_follows_system: None,
             ui_scale: 1.0,
@@ -387,6 +389,7 @@ impl Default for Prefs {
             audio_scrubbing: true,
             desktop_offered: false,
             timeline_preview: false,
+            tools_two_columns: false,
             run_only_look: RunOnlyLook::default(),
         }
     }
@@ -452,18 +455,18 @@ impl Prefs {
         self.theme_follows_system.unwrap_or(false)
     }
 
-    /// Never chose a look: Dark (Graphite), with high contrast when the system asks for it.
+    /// Never chose a look: Studio Dark, with high contrast when the system asks for it.
     fn default_look(&self) -> bool {
-        self.theme_follows_system.is_none() && self.theme == crate::theme::Palette::Graphite && self.theme_file.is_none()
+        self.theme_follows_system.is_none() && self.theme == crate::theme::Palette::StudioDark && self.theme_file.is_none()
     }
 
     /// The palette to draw with, given what the system says (each part `None` where it doesn't
     /// say, or hasn't yet). More contrast wins over light or dark; a system that says nothing gets
-    /// Graphite.
+    /// Studio Dark.
     pub fn palette(&self, system: crate::platform::SystemLook) -> crate::theme::Palette {
         use crate::theme::Palette;
         if self.default_look() {
-            return if system.high_contrast == Some(true) { Palette::HighContrast } else { Palette::Graphite };
+            return if system.high_contrast == Some(true) { Palette::HighContrast } else { Palette::StudioDark };
         }
         if !self.follows_system() {
             return self.theme;
@@ -471,7 +474,7 @@ impl Prefs {
         match (system.high_contrast, system.dark) {
             (Some(true), _) => Palette::HighContrast,
             (_, Some(false)) => Palette::Light,
-            _ => Palette::Graphite,
+            _ => Palette::StudioDark,
         }
     }
 
@@ -634,14 +637,14 @@ mod tests {
         let look = |high_contrast, dark| SystemLook { high_contrast, dark };
         // New installs, and files that kept the default: dark, but high contrast when the system
         // asks for more contrast; a light system doesn't turn the editor light (#266).
-        for p in [Prefs::default(), Prefs::from_json(r#"{"theme": "Graphite"}"#)] {
+        for p in [Prefs::default(), Prefs::from_json(r#"{"theme": "StudioDark"}"#)] {
             assert!(!p.follows_system());
             assert_eq!(p.palette(look(Some(true), None)), Palette::HighContrast);
             assert_eq!(p.palette(look(Some(true), Some(false))), Palette::HighContrast, "more contrast wins over light");
-            assert_eq!(p.palette(look(Some(false), None)), Palette::Graphite);
-            assert_eq!(p.palette(look(Some(false), Some(false))), Palette::Graphite, "a light system: still dark by default");
-            assert_eq!(p.palette(look(None, Some(true))), Palette::Graphite);
-            assert_eq!(p.palette(SystemLook::default()), Palette::Graphite, "a system that doesn't say: graphite");
+            assert_eq!(p.palette(look(Some(false), None)), Palette::StudioDark);
+            assert_eq!(p.palette(look(Some(false), Some(false))), Palette::StudioDark, "a light system: still dark by default");
+            assert_eq!(p.palette(look(None, Some(true))), Palette::StudioDark);
+            assert_eq!(p.palette(SystemLook::default()), Palette::StudioDark, "a system that doesn't say: studio dark");
         }
         // Follow system, chosen: light or dark as the system is (ADR 0077).
         let follow = Prefs { theme_follows_system: Some(true), ..Prefs::default() };
@@ -669,13 +672,13 @@ mod tests {
         assert_eq!(Prefs::from_json(r#"{"theme_file": "../../etc/passwd"}"#).theme_file, None);
         assert_eq!(Prefs::from_json(r#"{"theme_file": "", "ui_scale": 1.5}"#).ui_scale, 1.5);
         let chosen = Prefs::from_json(r#"{"theme_file": "plum"}"#);
-        assert_eq!((chosen.user_theme(), chosen.palette(look(Some(true), None))), (Some("plum"), Palette::Graphite), "a theme chosen by hand is not overridden");
+        assert_eq!((chosen.user_theme(), chosen.palette(look(Some(true), None))), (Some("plum"), Palette::StudioDark), "a theme chosen by hand is not overridden");
         // A palette this build doesn't know (a newer file) falls back to the defaults, not a crash.
         let newer = Prefs::from_json(r#"{"theme": "Sepia", "ui_scale": 1.5}"#);
-        assert_eq!((newer.theme, newer.ui_scale), (Palette::Graphite, 1.5), "the other preferences stay");
-        // Graphite chosen by hand stays graphite; the choice survives a round trip.
+        assert_eq!((newer.theme, newer.ui_scale), (Palette::StudioDark, 1.5), "the other preferences stay");
+        // Default theme chosen by hand stays studio dark; the choice survives a round trip.
         let manual = Prefs { theme_follows_system: Some(false), ..Prefs::default() };
-        assert_eq!(manual.palette(look(Some(true), Some(false))), Palette::Graphite);
+        assert_eq!(manual.palette(look(Some(true), Some(false))), Palette::StudioDark);
         let back = Prefs::from_json(&serde_json::to_string(&manual).unwrap_or_default());
         assert_eq!(back.theme_follows_system, Some(false));
         assert!(!serde_json::to_string(&Prefs::default()).unwrap_or_default().contains("theme_follows_system"), "nothing new written until chosen");

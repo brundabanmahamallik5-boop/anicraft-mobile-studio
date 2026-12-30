@@ -88,10 +88,25 @@ pub(crate) fn tools_aligned(app: &mut App, ui: &mut egui::Ui, flow: ToolFlow, al
     let hidden = egui::scroll_area::ScrollBarVisibility::AlwaysHidden;
     let gap = ui.spacing().item_spacing;
     // The magnet and colour wells sit outside the scrolling region.
+    let compact_host = match flow {
+        ToolFlow::Row => ui.available_width() < 340.0,
+        ToolFlow::Column | ToolFlow::Grid => ui.available_height() < 300.0,
+    };
     let items = |app: &mut App, ui: &mut egui::Ui| {
+        let dividers = matches!(flow, ToolFlow::Column);
         let grouped: Vec<_> = crate::tool_flyouts::SLOTS.iter()
-            .filter_map(|slot| crate::tool_flyouts::button(app, ui, slot, area, align))
+            .filter_map(|slot| {
+                let rect = crate::tool_flyouts::button(app, ui, slot, area, align);
+                if dividers && rect.is_some() && matches!(slot.id, "lasso" | "eraser" | "text" | "eyedropper" | "rigging") {
+                    let (sep, _) = ui.allocate_exact_size(vec2(TOOL_BUTTON, 4.0), Sense::hover());
+                    ui.painter().hline(sep.left() + 4.0..=sep.right() - 4.0, sep.center().y, Stroke::new(1.0, T.border));
+                }
+                rect
+            })
             .collect();
+        if compact_host {
+            tool_options_buttons(app, ui);
+        }
         if app.tool_flyout.is_open(ui.ctx()) {
             // Let a new group take the next press without exposing the stage to it.
             ui.memory_mut(|m| {
@@ -103,7 +118,8 @@ pub(crate) fn tools_aligned(app: &mut App, ui: &mut egui::Ui, flow: ToolFlow, al
     };
     match flow {
         ToolFlow::Column => {
-            let height = (ui.available_height() - 2.0 * (TOOL_BUTTON + gap.y) - 4.0).max(0.0);
+            let reserve = if compact_host { 2.0 * (TOOL_BUTTON + gap.y) + 4.0 } else { 3.0 * (TOOL_BUTTON + gap.y) + 36.0 };
+            let height = (ui.available_height() - reserve).max(0.0);
             let bar = if ui.ctx().content_rect().height() < 520.0 {
                 egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded
             } else {
@@ -112,29 +128,102 @@ pub(crate) fn tools_aligned(app: &mut App, ui: &mut egui::Ui, flow: ToolFlow, al
             egui::ScrollArea::vertical().id_salt("tools").max_height(height).scroll_bar_visibility(bar).show(ui, |ui| {
                 egui::Frame::NONE.inner_margin(egui::Margin::symmetric(6, 0)).show(ui, |ui| ui.vertical_centered(|ui| items(app, ui)));
             });
-            egui::Frame::NONE.inner_margin(egui::Margin::symmetric(6, 0)).show(ui, |ui| ui.vertical_centered(|ui| tool_footer(app, ui)));
+            egui::Frame::NONE.inner_margin(egui::Margin::symmetric(6, 0)).show(ui, |ui| ui.vertical_centered(|ui| tool_footer(app, ui, !compact_host)));
         }
         ToolFlow::Row => {
-            let width = (ui.available_width() - 2.0 * (TOOL_BUTTON + gap.x) - 4.0).max(0.0);
+            let reserve = if compact_host { 2.0 * (TOOL_BUTTON + gap.x) + 4.0 } else { 4.0 * (TOOL_BUTTON + gap.x) + 16.0 };
+            let width = (ui.available_width() - reserve).max(0.0);
             egui::ScrollArea::horizontal().id_salt("tools_row").max_width(width).scroll_bar_visibility(hidden).show(ui, |ui| {
                 egui::Frame::NONE.inner_margin(egui::Margin::symmetric(0, 6)).show(ui, |ui| ui.horizontal(|ui| items(app, ui)));
             });
-            egui::Frame::NONE.inner_margin(egui::Margin::symmetric(0, 6)).show(ui, |ui| ui.horizontal(|ui| tool_footer(app, ui)));
+            egui::Frame::NONE.inner_margin(egui::Margin::symmetric(0, 6)).show(ui, |ui| ui.horizontal(|ui| tool_footer(app, ui, !compact_host)));
         }
         ToolFlow::Grid => {
-            let height = (ui.available_height() - TOOL_BUTTON - gap.y - 4.0).max(0.0);
+            let footer_h = if compact_host {
+                TOOL_BUTTON + gap.y + 4.0
+            } else if ui.available_width() < 120.0 {
+                3.0 * TOOL_BUTTON + gap.y * 2.0 + 28.0
+            } else {
+                TOOL_BUTTON + gap.y + 8.0
+            };
+            let height = (ui.available_height() - footer_h).max(0.0);
             egui::ScrollArea::vertical().id_salt("tools_grid").max_height(height).auto_shrink([false, true]).show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
                     items(app, ui);
                 });
             });
-            ui.horizontal(|ui| tool_footer(app, ui));
+            ui.horizontal_wrapped(|ui| tool_footer(app, ui, !compact_host));
         }
     }
 }
 
-fn tool_footer(app: &mut App, ui: &mut egui::Ui) {
+fn tool_options_buttons(app: &mut App, ui: &mut egui::Ui) {
+    // Object Drawing mode (J): switches between merge drawing and drawing objects.
+    let (od_rect, od_resp) = ui.allocate_exact_size(vec2(TOOL_BUTTON, TOOL_BUTTON), Sense::click());
+    let od_on = app.s.style.object_drawing;
+    let od_bg = if od_on {
+        T.active
+    } else if od_resp.hovered() {
+        T.header
+    } else {
+        Color32::TRANSPARENT
+    };
+    ui.painter().rect_filled(od_rect, T.rc(), od_bg);
+    let od_tint = if od_on { T.on_active } else if od_resp.hovered() { T.icon_hot } else { T.icon };
+    let oc = od_rect.center();
+    ui.painter().rect_stroke(Rect::from_center_size(oc, vec2(15.0, 15.0)), T.rc(), Stroke::new(1.3, od_tint), StrokeKind::Inside);
+    ui.painter().circle_stroke(oc, 4.5, Stroke::new(1.3, od_tint));
+    let od_name = a11y::with_key(tr!("Object Drawing"), app.keymap.primary("draw.object_drawing"));
+    a11y::control(ui, &od_resp, Role::CheckBox, &od_name, Some(od_on));
+    a11y::focus_ring(ui, &od_resp);
+    if od_resp.on_hover_text(tr!("{name}: draw each shape as a wrapped Drawing Object instead of merging raw strokes.", name = od_name)).clicked() {
+        app.run("draw.object_drawing", json!({}));
+    }
+
+    // Compact Default B&W and Swap Fill/Stroke buttons.
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        let bw = ui.add_sized(vec2(17.0, 20.0), egui::Button::new("").fill(Color32::TRANSPARENT));
+        let bc = bw.rect.center();
+        ui.painter().rect_filled(Rect::from_min_size(bc + vec2(-5.0, -4.0), vec2(6.0, 6.0)), crate::theme::SQUARE, Color32::BLACK);
+        ui.painter().rect_stroke(Rect::from_min_size(bc + vec2(-5.0, -4.0), vec2(6.0, 6.0)), crate::theme::SQUARE, Stroke::new(1.0, T.border), StrokeKind::Outside);
+        ui.painter().rect_filled(Rect::from_min_size(bc + vec2(-1.0, -1.0), vec2(6.0, 6.0)), crate::theme::SQUARE, Color32::WHITE);
+        ui.painter().rect_stroke(Rect::from_min_size(bc + vec2(-1.0, -1.0), vec2(6.0, 6.0)), crate::theme::SQUARE, Stroke::new(1.0, T.border), StrokeKind::Inside);
+        a11y::control(ui, &bw, Role::Button, tr!("Black and white defaults"), None);
+        if bw.on_hover_text(tr!("Reset stroke to black and fill to white")).clicked() {
+            app.s.style.use_stroke = true;
+            app.s.style.set_stroke_color(Rgba::BLACK);
+            app.s.style.use_fill = true;
+            app.s.style.set_fill_color(Rgba::WHITE);
+            if app.s.selected_elements().iter().any(|(_, e)| matches!(e.kind, ElementKind::Shape(_))) {
+                live(app, tr_noop!("Stroke colour"), "element.set_stroke", json!({"color": "#000000"}));
+                live(app, tr_noop!("Fill colour"), "element.set_fill", json!({"color": "#ffffff"}));
+            }
+        }
+
+        let sw = ui.add_sized(vec2(17.0, 20.0), egui::Button::new(text(Type::DataSmall, "⇄")).fill(Color32::TRANSPARENT));
+        a11y::control(ui, &sw, Role::Button, tr!("Swap fill and stroke"), None);
+        if sw.on_hover_text(tr!("Swap fill and stroke colours")).clicked() {
+            let (s_hex, f_hex) = {
+                let st = &mut app.s.style;
+                std::mem::swap(&mut st.use_fill, &mut st.use_stroke);
+                std::mem::swap(&mut st.fill, &mut st.stroke);
+                std::mem::swap(&mut st.fill_paint, &mut st.stroke_paint);
+                (
+                    if st.use_stroke { json!(crate::colour::to_hex(rgba(st.stroke), true)) } else { Value::Null },
+                    if st.use_fill { json!(crate::colour::to_hex(rgba(st.fill), true)) } else { Value::Null },
+                )
+            };
+            if app.s.selected_elements().iter().any(|(_, e)| matches!(e.kind, ElementKind::Shape(_))) {
+                live(app, tr_noop!("Stroke colour"), "element.set_stroke", json!({"color": s_hex}));
+                live(app, tr_noop!("Fill colour"), "element.set_fill", json!({"color": f_hex}));
+            }
+        }
+    });
+}
+
+fn tool_footer(app: &mut App, ui: &mut egui::Ui, include_extra: bool) {
     // Snap to Objects (Animate's magnet, ADR 0042): on, dragged points and selections snap
     // to points, lines and fill edges.
     let (rect, resp) = ui.allocate_exact_size(vec2(TOOL_BUTTON, TOOL_BUTTON), Sense::click());
@@ -156,6 +245,9 @@ Dragged points and selections snap to points, lines and fill edges within 10 pix
 Dragged points and selections snap to points, lines and fill edges within 10 pixels.", name = name) });
     if resp.clicked() {
         app.run("draw.snap_to_objects", json!({}));
+    }
+    if include_extra {
+        tool_options_buttons(app, ui);
     }
     tool_swatches(app, ui);
 }
@@ -967,7 +1059,55 @@ pub(crate) fn history(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
+/// Adobe-style Properties Inspector context sub-tabs. `All` (default) shows all sections so
+/// narrow panels, quick editing, and headless automation always expose every active row at once;
+/// selecting a single category focuses just that context tab.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PropsTab {
+    #[default]
+    All,
+    Tool,
+    Object,
+    Frame,
+    Doc,
+}
+
+impl PropsTab {
+    const TABS: [(PropsTab, &'static str); 5] = [
+        (PropsTab::Tool, tr_noop!("Tool")),
+        (PropsTab::Object, tr_noop!("Object")),
+        (PropsTab::Frame, tr_noop!("Frame")),
+        (PropsTab::Doc, tr_noop!("Doc")),
+        (PropsTab::All, tr_noop!("All")),
+    ];
+}
+
 pub(crate) fn properties(app: &mut App, ui: &mut egui::Ui) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(3.0, 3.0);
+        for (tab, label) in PropsTab::TABS {
+            let active = app.props_tab == tab;
+            let resp = ui.add(
+                egui::Button::new(text(Type::Label, crate::i18n::t(label)))
+                    .fill(if active { T.active } else { T.header })
+                    .stroke(Stroke::new(1.0, if active { T.accent } else { T.border })),
+            );
+            a11y::control(ui, &resp, Role::Button, crate::i18n::t(label), Some(active));
+            if active {
+                crate::theme::accent_bar(ui.painter(), Rect::from_min_max(pos2(resp.rect.left() + 2.0, resp.rect.bottom() - 2.0), pos2(resp.rect.right() - 2.0, resp.rect.bottom())));
+            }
+            if resp.clicked() {
+                app.props_tab = tab;
+            }
+        }
+    });
+    ui.separator();
+
+    let show_tool = matches!(app.props_tab, PropsTab::All | PropsTab::Tool);
+    let show_object = matches!(app.props_tab, PropsTab::All | PropsTab::Object);
+    let show_frame = matches!(app.props_tab, PropsTab::All | PropsTab::Frame);
+    let show_doc = matches!(app.props_tab, PropsTab::All | PropsTab::Doc);
+
     // The selection on every layer (ADR 0044).
     let sel: Vec<_> = app.s.selected_elements().into_iter().map(|(_, e)| e).collect();
 
@@ -981,7 +1121,7 @@ pub(crate) fn properties(app: &mut App, ui: &mut egui::Ui) {
     let layers = app.s.selected_layers();
     let posed = !layers.is_empty() && layers.iter().all(|id| app.s.timeline().layer(*id).is_some_and(|l| l.kind == anicraft_engine::doc::LayerKind::Armature));
     let header_actions = (instances || mixed_art) && !posed;
-    if header_actions {
+    if show_object && header_actions {
         // The instances' own rows (Type, name, Swap) stay in a mixed selection: they touch only
         // the instances, so the artwork beside them is left as it is.
         let first_instance = sel.iter().find(|e| matches!(e.kind, ElementKind::Symbol { .. }));
@@ -1001,29 +1141,38 @@ pub(crate) fn properties(app: &mut App, ui: &mut egui::Ui) {
 
     // ---- while typing on the stage: the selected characters' style (ADR 0085) ----
     app.text_props_rect = None;
-    if let Some(title) = app.text_edit.as_ref().map(crate::rich_edit::title) {
-        section(ui, "prop_text_selection", Section::Rule, &title, None, |ui| crate::rich_edit::selection_rows(app, ui));
+    let typing_title = app.text_edit.as_ref().map(crate::rich_edit::title);
+    if (show_tool || show_object)
+        && let Some(title) = typing_title.as_deref()
+    {
+        section(ui, "prop_text_selection", Section::Rule, title, None, |ui| crate::rich_edit::selection_rows(app, ui));
     }
     // ---- tool options first while a drawing tool is in hand: they're what you reach for ----
     // (While typing, the selected characters' section above takes the Text tool's place.)
     let typing = app.text_edit.is_some();
-    if (!typing || app.tool != Tool::Text) && matches!(app.tool, Tool::Lasso | Tool::RectPrimitive | Tool::OvalPrimitive | Tool::Rect | Tool::Oval | Tool::Star | Tool::Line | Tool::Pen | Tool::Text | Tool::Pencil | Tool::Brush | Tool::PaintBrush | Tool::Eraser | Tool::PaintBucket | Tool::InkBottle | Tool::Eyedropper) {
+    let has_draw_tool_opts = (!typing || app.tool != Tool::Text) && matches!(app.tool, Tool::Lasso | Tool::RectPrimitive | Tool::OvalPrimitive | Tool::Rect | Tool::Oval | Tool::Star | Tool::Line | Tool::Pen | Tool::Text | Tool::Pencil | Tool::Brush | Tool::PaintBrush | Tool::Eraser | Tool::PaintBucket | Tool::InkBottle | Tool::Eyedropper);
+    if show_tool && has_draw_tool_opts {
         let title = tr!("{tool} tool", tool = crate::i18n::t(app.tool.label()));
         section(ui, "prop_tool", Section::Rule, &title, None, |ui| tool_props(app, ui));
     }
-    if app.tool == Tool::Transform {
+    if show_tool && app.tool == Tool::Transform {
         let title = tr!("{tool} tool", tool = crate::i18n::t(app.tool.label()));
         section(ui, "prop_tool", Section::Rule, &title, None, |ui| transform_origin_row(app, ui));
     }
     // ---- the camera, with the Camera tool or its layer active (ADR 0027) ----
     let camera_layer = app.s.timeline().camera_layer().map(|l| l.id);
-    if camera_layer.is_some() && (app.tool == Tool::Camera || camera_layer == Some(app.s.layer)) {
+    let has_camera_section = camera_layer.is_some() && (app.tool == Tool::Camera || camera_layer == Some(app.s.layer));
+    if has_camera_section && ((show_tool && app.tool == Tool::Camera) || (show_frame && camera_layer == Some(app.s.layer))) {
         section(ui, "prop_camera", Section::Rule, tr!("Camera"), None, |ui| camera_props(app, ui));
     }
     // ---- the bone picked on the stage (ADR 0043) ----
-    if let Some(id) = app.bone_sel {
+    let mut bone_shown = false;
+    if show_object
+        && let Some(id) = app.bone_sel
+    {
         let name = app.s.timeline().layers.iter().find_map(|l| l.armature.as_ref().and_then(|a| a.bone(id)).map(|b| b.name.clone()));
         if let Some(name) = name {
+            bone_shown = true;
             let title = if name.is_empty() { tr!("Bone").to_string() } else { tr!("Bone: {name}", name = name) };
             section(ui, "prop_bone", Section::Rule, &title, None, |ui| bone_props(app, ui, id));
         }
@@ -1037,10 +1186,12 @@ pub(crate) fn properties(app: &mut App, ui: &mut egui::Ui) {
             [e] if matches!(&e.kind, ElementKind::Shape(sh) if sh.live_warp().is_some()) => Some(e.id),
             _ => None,
         });
-    if app.tool == Tool::Warp || warp_target.is_some() {
+    if (app.tool == Tool::Warp && show_tool) || (warp_target.is_some() && show_object) {
         section(ui, "prop_warp", Section::Rule, tr!("Asset Warp"), None, |ui| warp_props(app, ui, warp_target));
     }
-    if let Some(e) = sel.first() {
+    if let Some(e) = sel.first()
+        && show_object
+    {
         // One count per template: the layers' phrase is its own plural, with its preposition, so
         // its grammar travels with it, and the outer sentence places it.
         let title = match (sel.len(), app.s.selected_layers().len()) {
@@ -1059,15 +1210,26 @@ pub(crate) fn properties(app: &mut App, ui: &mut egui::Ui) {
         // The same section id either way, so its open state survives a change of selection. With
         // header actions the instance header stays outside it, and its rows fold like any other.
         section(ui, "prop_selection", Section::Rule, &title, None, |ui| selection_props(app, ui, e, &sel, header_actions, &mixed_values));
-    } else if let Some((id, name)) = app.s.editing_symbol().and_then(|id| app.s.doc.symbol(id).map(|x| (id, x.name.clone()))) {
-        // Inside a symbol, nothing selected: the symbol's own settings (ADR 0055).
-        section(ui, "prop_symbol", Section::Rule, &tr!("Symbol: {name}", name = name), None, |ui| scale_grid_props(app, ui, id, "open"));
-    } else {
-        section(ui, "prop_document", Section::Rule, tr!("Document"), None, |ui| document_props(app, ui));
+    }
+    if show_doc && (sel.is_empty() || app.props_tab == PropsTab::Doc) {
+        if let Some((id, name)) = app.s.editing_symbol().and_then(|id| app.s.doc.symbol(id).map(|x| (id, x.name.clone()))) {
+            // Inside a symbol, nothing selected: the symbol's own settings (ADR 0055).
+            section(ui, "prop_symbol", Section::Rule, &tr!("Symbol: {name}", name = name), None, |ui| scale_grid_props(app, ui, id, "open"));
+        } else {
+            section(ui, "prop_document", Section::Rule, tr!("Document"), None, |ui| document_props(app, ui));
+        }
+    }
+    if app.props_tab == PropsTab::Tool && typing_title.is_none() && !has_draw_tool_opts && app.tool != Tool::Transform && app.tool != Tool::Camera && app.tool != Tool::Warp {
+        ui.label(text(Type::Caption, tr!("No tool options for the active tool. Pick Object, Frame, or Doc above, or choose a drawing tool.")));
+    }
+    if app.props_tab == PropsTab::Object && sel.is_empty() && !bone_shown && warp_target.is_none() && typing_title.is_none() {
+        ui.label(text(Type::Caption, tr!("Nothing selected on the stage. Pick a shape, symbol, bone, or text field.")));
     }
     // ---- frame ----
     let frame = app.s.frame;
-    if let Some(layer) = app.s.active_layer().cloned() {
+    if show_frame
+        && let Some(layer) = app.s.active_layer().cloned()
+    {
         // Mixed title: prose label, data value.
         let detail = format!("{} · {}", frame + 1, layer.name);
         section(ui, "prop_frame", Section::Rule, tr!("Frame"), Some(&detail), |ui| frame_props(app, ui, &layer, frame));

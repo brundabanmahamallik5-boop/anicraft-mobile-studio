@@ -968,15 +968,15 @@ mod tests {
         app.set_prefs(&ctx, p);
         app.set_system_look(&ctx, look(Some(false), Some(false)));
         let light = (crate::theme::palette(), ctx.global_style().visuals.panel_fill, ctx.global_style().visuals.dark_mode);
-        assert_eq!(default_on_light, Palette::Graphite);
+        assert_eq!(default_on_light, Palette::StudioDark);
         // Chosen by hand: the system's setting no longer changes it.
         let mut p = app.prefs.clone();
         p.theme_follows_system = Some(false);
         app.set_prefs(&ctx, p);
         app.set_system_look(&ctx, look(Some(true), Some(false)));
         let manual = crate::theme::palette();
-        crate::theme::apply_palette(&egui::Context::default(), Palette::Graphite);
-        assert_eq!((followed, back, manual), (Palette::HighContrast, Palette::Graphite, Palette::Graphite));
+        crate::theme::apply_palette(&egui::Context::default(), Palette::StudioDark);
+        assert_eq!((followed, back, manual), (Palette::HighContrast, Palette::StudioDark, Palette::StudioDark));
         assert_eq!(light, (Palette::Light, crate::theme::LIGHT.panel, false));
     }
 
@@ -984,7 +984,7 @@ mod tests {
     fn choosing_a_theme_in_preferences_restyles_everything_in_the_same_frame() {
         use crate::theme::{LIGHT, Palette, T};
         let (_, mut app, ctx) = tree(|_, _| {});
-        for palette in [Palette::Light, Palette::HighContrast, Palette::Graphite] {
+        for palette in [Palette::StudioDark, Palette::Darkest, Palette::Light, Palette::MediumLight, Palette::HighContrast, Palette::Graphite] {
             let mut p = app.prefs.clone();
             p.theme = palette;
             p.theme_follows_system = Some(false);
@@ -997,10 +997,10 @@ mod tests {
             }
             assert_eq!((crate::theme::palette(), T.panel, ctx.theme() == egui::Theme::Dark), (palette, tokens.panel, tokens.dark));
         }
-        // The light look's controls carry their hairline; Graphite's stay flat.
+        // The light look's controls carry their hairline; dark looks stay flat.
         app.set_prefs(&ctx, crate::prefs::Prefs { theme: Palette::Light, theme_follows_system: Some(false), ..app.prefs.clone() });
         assert_eq!(ctx.global_style().visuals.widgets.inactive.bg_stroke.color, LIGHT.border);
-        crate::theme::apply_palette(&egui::Context::default(), Palette::Graphite);
+        crate::theme::apply_palette(&egui::Context::default(), Palette::StudioDark);
     }
 
     /// Your own themes (ADR 0117), end to end: listed in Preferences with what was refused and
@@ -1008,7 +1008,7 @@ mod tests {
     /// exported to start a new one from.
     #[test]
     fn your_own_themes_are_listed_chosen_reloaded_and_exported() {
-        use crate::theme::{GRAPHITE, Palette, T, role_colour};
+        use crate::theme::{GRAPHITE, Palette, STUDIO_DARK, T, role_colour};
         let dir = std::env::temp_dir().join(format!("anicraft-themes-shell-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("a folder");
@@ -1044,12 +1044,12 @@ mod tests {
         std::fs::write(dir.join("plum.json"), plum("#a13fe0")).expect("written");
         app.reload_themes(&ctx);
         assert_eq!(T.accent, role_colour(0xa1, 0x3f, 0xe0, 255));
-        // The file breaks: nothing of it is applied, the built-in palette it was based on shows,
+        // The file breaks: nothing of it is applied, the default palette shows,
         // and the reason is said. The choice is kept, so mending the file brings it back.
         std::fs::write(dir.join("plum.json"), plum("#24242a")).expect("written");
         app.reload_themes(&ctx);
         assert!(!crate::theme::user_theme_active());
-        assert_eq!(*T, GRAPHITE);
+        assert_eq!(*T, STUDIO_DARK);
         assert!(app.status.as_ref().is_some_and(|s| s.error), "the refusal is said");
         assert_eq!(app.prefs.theme_file.as_deref(), Some("plum"));
         std::fs::write(dir.join("plum.json"), plum("#9a3ce0")).expect("written");
@@ -1066,11 +1066,11 @@ mod tests {
         choose(&mut app, &ctx, "faint");
         assert!(!crate::theme::user_theme_active());
         assert!(app.status.as_ref().is_some_and(|s| s.error && s.text.contains("text_dim on panel")), "{:?}", app.status.as_ref().map(|s| &s.text));
-        // A file that is gone: the palette it was based on, and a message.
+        // A file that is gone: drops back to the default palette, and a message.
         choose(&mut app, &ctx, "plum");
         std::fs::remove_file(dir.join("plum.json")).expect("removed");
         app.reload_themes(&ctx);
-        assert!(!crate::theme::user_theme_active() && *T == GRAPHITE);
+        assert!(!crate::theme::user_theme_active() && *T == STUDIO_DARK);
         assert!(app.status.as_ref().is_some_and(|s| s.error && s.text.contains("not in the themes folder")));
         // A built-in palette chosen again forgets the file.
         let mut p = app.prefs.clone();

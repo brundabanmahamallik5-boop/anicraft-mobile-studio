@@ -787,7 +787,13 @@ fn default_home(p: Panel) -> Home {
 // ----- workspaces ---------------------------------------------------------------------------------
 
 /// The built-in workspaces: `(key, name)`. The name is English, translated where shown.
-pub const BUILT_IN: [(&str, &str); 3] = [("essentials", tr_noop!("Essentials")), ("animator", tr_noop!("Animator")), ("designer", tr_noop!("Designer"))];
+pub const BUILT_IN: [(&str, &str); 5] = [
+    ("essentials", tr_noop!("Essentials")),
+    ("classic", tr_noop!("Classic")),
+    ("animator", tr_noop!("Animator")),
+    ("designer", tr_noop!("Designer")),
+    ("small_screen", tr_noop!("Small Screen")),
+];
 
 /// Most workspaces of your own kept, and the longest name one has.
 pub const MAX_SAVED: usize = 50;
@@ -804,6 +810,12 @@ pub fn built_in(key: &str) -> Option<Layout> {
             bottom: zone(vec![Group::of(&[Panel::Timeline, Panel::MotionEditor], 1.0)], None),
             ..Layout::default()
         },
+        // Classic Animate layout: Timeline docked above the stage, Properties + Colour/Swatches/Align + Library on the right.
+        "classic" => Layout {
+            top: zone(vec![Group::of(&[Panel::Timeline, Panel::MotionEditor], 1.0)], Some(200.0)),
+            right: zone(vec![Group::of(&[Panel::Properties], 5.4), Group::of(&[Panel::Colour, Panel::Swatches, Panel::Align], 2.4), Group::of(&[Panel::Library, Panel::MovieExplorer], 3.0)], Some(300.0)),
+            ..Layout::default()
+        },
         // Animation first: a tall timeline with the Output and History beside it, a slim right
         // dock.
         "animator" => Layout {
@@ -815,6 +827,12 @@ pub fn built_in(key: &str) -> Option<Layout> {
         "designer" => Layout {
             right: zone(vec![Group::of(&[Panel::Properties], 6.0), Group::of(&[Panel::Colour, Panel::Swatches, Panel::Align], 2.6), Group::of(&[Panel::Library, Panel::MovieExplorer, Panel::History], 3.6)], Some(400.0)),
             bottom: zone(vec![Group::of(&[Panel::Timeline, Panel::MotionEditor], 1.0)], Some(200.0)),
+            ..Layout::default()
+        },
+        // Small Screen / mobile touchspaces: right panels collapsed into a slim icon strip for maximum stage space, compact timeline below.
+        "small_screen" => Layout {
+            right: Zone { groups: vec![Group::of(&[Panel::Properties, Panel::Library, Panel::Colour, Panel::Swatches, Panel::Align, Panel::History], 1.0)], size: Some(250.0), collapsed: true },
+            bottom: zone(vec![Group::of(&[Panel::Timeline, Panel::MotionEditor], 1.0)], Some(165.0)),
             ..Layout::default()
         },
         _ => return None,
@@ -1177,6 +1195,10 @@ mod tests {
         assert_eq!(w.reset(), mine);
         assert!(w.save_as("essentials", &mine).is_err() && w.save_as("Animator", &mine).is_err() && w.save_as(" ", &mine).is_err());
         assert!(w.switch("nope").is_none());
-        assert_eq!(w.keys(), vec!["essentials", "animator", "designer", "Inking"]);
+        assert_eq!(w.keys(), vec!["essentials", "classic", "animator", "designer", "small_screen", "Inking"]);
+        let classic = built_in("classic").expect("classic");
+        assert!(matches!(classic.place(Panel::Timeline), Some(Place::Docked { side: Side::Top, .. })));
+        let small = built_in("small_screen").expect("small_screen");
+        assert!(small.right.collapsed && small.is_open(Panel::Properties));
     }
 }
