@@ -361,7 +361,17 @@ pub fn render_preview_html(doc: &anicraft_doc::Document, title: &str, scene: Opt
         None => doc.clone(),
     };
     let fonts = crate::embed::embedded_faces(&sub).faces;
-    let opts = anicraft_render::html::HtmlOptions { title: title.to_owned(), sound: true, fit: true, fonts };
+    let h = &sub.publish.html;
+    let opts = anicraft_render::html::HtmlOptions {
+        title: title.to_owned(),
+        sound: h.sound,
+        fit: h.fit,
+        scale: h.scale,
+        center: h.center,
+        looping: h.looping,
+        preloader: h.preloader,
+        fonts,
+    };
     let export = anicraft_render::html::to_html(&sub, &opts)?;
     Ok((export.html, export.stats))
 }

@@ -4,17 +4,10 @@ Use this guide to resume development seamlessly from another account or machine.
 
 ## 1. Live URLs & Cloud Setup
 - **GCP Project:** `handy-theorem-b3zd3` (Starter Tier, region `asia-east1`)
-- **Cloud Run Service:** `anicraft-studio` (current live revision: `anicraft-studio-00001-8pg`, `Ready: True`, public `--allow-unauthenticated`)
+- **Cloud Run Service:** `anicraft-studio` (current live revision: `anicraft-studio-00002-gvr`, `Ready: True`, public `--allow-unauthenticated`)
 - **Live URL:** https://anicraft-studio-ejzcuzuwxq-de.a.run.app (also https://anicraft-studio-495460871334.asia-east1.run.app)
 - **Tutorial Video:** https://anicraft-studio-ejzcuzuwxq-de.a.run.app/tutorial.mp4 (`358 KB`, `34.75s`, `1280×720` H.264 `yuv420p`)
-- **Current Active Service (`astral-quanta-wtpdm`, `asia-south1`, Starter Tier):**
-  - `v12` (`anicraft-studio-00014-g6x`, `Ready: True`): https://anicraft-studio-603351717931.asia-south1.run.app/?r=12
-  - `v11` (`anicraft-studio-00013-2tj`, `Ready: True`): https://anicraft-studio-603351717931.asia-south1.run.app/?r=11
-  - `v10` (`anicraft-studio-00012-b5k`, `Ready: True`): https://anicraft-studio-603351717931.asia-south1.run.app/?r=10
-  - `v9` (`anicraft-studio-00011-fzg`): https://anicraft-studio-603351717931.asia-south1.run.app/?r=9
-  - `v8` (`anicraft-studio-00010-2sz`): https://anicraft-studio-603351717931.asia-south1.run.app
-  - Prototype (`toonstage-00001-qxk`): https://toonstage-603351717931.asia-south1.run.app
-- **Current Web Build Version:** `BUILD_VER = "12"` in `anicraft-web/public/index.html`
+- **Current Web Build Version:** `BUILD_VER = "13"` in `anicraft-web/public/index.html`
 
 > **Important:** The user communicates in simple, friendly **Roman Hindi / Hinglish**. Be honest about feature scope (never claim all 48 missing + 57 partial Adobe Animate features can be built in one turn). Keep the GitHub repo **PUBLIC** and Cloud Run deployments **unauthenticated/public** so the user can access from other accounts.
 
@@ -209,3 +202,22 @@ CLOUDSDK_CORE_INTERACTIVE_UX_STYLE=OFF gcloud alpha run deploy anicraft-studio \
   - `cargo check -p anicraft --target wasm32-unknown-unknown` → `0 errors`
   - Headless browser verification (`1280×800` desktop & `390×844` mobile) at `https://anicraft-studio-603351717931.asia-south1.run.app/?r=12` (`anicraft-studio-00014-g6x`) → HTTP 200, `0` console/WASM errors, `457` engine commands loaded cleanly.
 
+
+## Batch 9 (`v13`) — Asset Warp Soft/Hard Bones, Test Movie Pro, HTML5 Publish Pro + Clickable Links, Document Units & Saved Custom Width Profiles
+- **Live Revision:** `anicraft-studio-00002-gvr` (`https://anicraft-studio-ejzcuzuwxq-de.a.run.app` / `https://anicraft-studio-495460871334.asia-east1.run.app`, `Ready: True`, `--allow-unauthenticated`)
+- **`BUILD_VER`:** `"13"` in `anicraft-web/public/index.html` (`anicraft_bg.wasm` `24M` / `.wasm.gz` `7.8M`, `anicraft.js` `100K` / `.js.gz` `15K`)
+- **Features added & verified:**
+  1. **Asset Warp Mesh Rigging — Soft & Hard Bones (`P-042`):** Connect mesh pins with `Soft` or `Hard` bones (`warp.bone_add`, `warp.bone_set`, `warp.bone_remove`), preserving rigid segment length across interactive pin drags and tweened keyframes, with Properties UI controls and interactive Stage bone creation/rendering.
+  2. **Test Movie Pro (`P-035`):** Zoom presets (`Fit`, `50%`, `100%`, `150%`, `200%`), scrollable zoomed stage surface, Fullscreen toggle (`F11` & toolbar button, both standalone native viewport and inside-editor fallback), remembered window size/zoom (`Prefs::test_movie_size` / `test_movie_zoom`), and clickable rich-text links (`safe_url` filtered).
+  3. **HTML5 Publish Pro Options & Clickable Text Links (`P-035`):** `HtmlScaleMode::{None, Fit, Width, Height, Stretch}`, `Center Stage`, `Loop Movie`, and `Preloader` options in `PublishSettings::html` (`publish.settings_set`, `file.export_html`, `Publish Settings › HTML`), CSS centering/scaling & `#anicraft-preloader` in HTML5 Canvas export, plus clickable text link hit regions (`lks`, `safe_url`).
+  4. **Document Display Units (`px`, `pt`, `in`, `cm`, `mm`) (`P-030`):** `Stage.unit` (`RulerUnit`), `doc.set_stage` `unit`, Document Settings (`Ctrl+J`), Properties › Units, unit-adapted ruler ticks/labels, and Info Panel (`Ctrl+I`) coordinate readouts.
+  5. **Saved Custom Variable-Width Profiles (`P-032`):** `NamedWidthProfile` persisted in `Document::width_profiles`, undoable `stroke.save_width_profile` / `stroke.delete_width_profile` + name lookup in `stroke.set_profile`, and `Properties › Width` Save/Apply/Delete profile picker.
+- **Adobe Animate CC Parity (`anicraft/docs/parity.md`, 350 items total):**
+  - **Done (ours included):** `245` (`23/23` Drawing model, `11/11` Colour complete)
+  - **Remaining buildable (`Partial + Missing`):** **`78`** (`44 Partial` + `34 Missing`, `75.9%` complete)
+  - **Won't do (retired Flash/AIR/Adobe cloud services):** `27`
+- **Verification:**
+  - `cargo test -p anicraft-doc` and `cargo test -p anicraft-render` exited 0 (`36` HTML5 tests passed)
+  - `cargo test -p anicraft-engine -- --skip panic_hunt_every_command --skip analyse_reports_levels_and_mouths_without_changing_anything`: `1203` lib unit tests + `display_names` (4) + `example_plugins` (2) + `lottie_parity` (5, 1 ignored) + `read_bounds` (2) + `svg_parity` (2) passed (pre-existing baseline mismatch on `xfl_corpus::file_open_names_the_sounds_and_videos_that_did_not_come_across` due to Batch 4 AIFF decoder output on `theme.aif`)
+  - Targeted `anicraft` UI/i18n/guideline/architecture suite (`93` passed) + `guide_reference` (`4` passed; pre-existing baseline failures excluded: `guidelines_tests::floating_windows_stay_below_the_menu_bar` on `file_info.rs` and `stage::pasteboard_tests::ordinary_stage_drag_does_not_paint_old_pasteboard_fragments` under `snap_align`)
+  - `cargo clippy --all-targets --no-deps -- -D warnings` (with pre-existing `-A clippy::chunks_exact_to_as_chunks` on `anicraft-render`) + `cargo check -p anicraft --target wasm32-unknown-unknown`: exited 0

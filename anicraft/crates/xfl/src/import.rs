@@ -1664,6 +1664,7 @@ fn import_from_with_budget<'a>(read: &'a Reader<'a>, fonts: Option<&'a Fonts>, b
         fps: stage.frame_rate.unwrap_or(24.0).clamp(1.0, 120.0),
         // Animate leaves the default, white, out of the file (#163).
         background: if stage.has_background_color { color(&root, "backgroundColor", "__none") } else { Rgba::WHITE },
+        ..Stage::default()
     };
     b.register_folders(&root);
     b.register_bitmaps(&root)?;

@@ -12,7 +12,7 @@
 use crate::params::*;
 use crate::{CommandSpec, EngineError, Result, Session};
 use anicraft_doc::Document;
-use anicraft_doc::publish::{FrameRange, MAX_OUTPUT_CHARS, MAX_PUBLISH_SCALE, MAX_TITLE_CHARS, PublishFormat, PublishProfile, SpriteSheetFormat};
+use anicraft_doc::publish::{FrameRange, HtmlScaleMode, MAX_OUTPUT_CHARS, MAX_PUBLISH_SCALE, MAX_TITLE_CHARS, PublishFormat, PublishProfile, SpriteSheetFormat};
 use serde_json::{Map, Value, json};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -34,7 +34,7 @@ pub fn specs() -> Vec<CommandSpec> {
             label: "Publish Settings",
             menu: "",
             shortcut: None,
-            params: "{profile? (a whole profile, as publish.settings_get returns it), format? (html | gif | apng | webp | video | lottie | sprite_sheet | png_sequence | png | svg | audio), enabled?, output? (relative to the document's folder; {name} is the document's name), and that format's options: title, sound, fit (html); from, to, scale, loop (gif); from, to, scale, loop (true, false or how many times it plays; 0: forever), background (apng, webp); from, to, scale, audio (video); from, to, background (lottie); from, to, scale, columns, padding, background, sheet_format (sprite_sheet: json | array | starling); from, to, scale, background (png_sequence); frame, scale, background (png); frame (svg); from, to, rate, bits (audio). from/to/frame are movie frames, null for the movie's ends}",
+            params: "{profile? (a whole profile, as publish.settings_get returns it), format? (html | gif | apng | webp | video | lottie | sprite_sheet | png_sequence | png | svg | audio), enabled?, output? (relative to the document's folder; {name} is the document's name), and that format's options: title, sound, fit, scale (none | fit | width | height | stretch), center, loop, preloader (html); from, to, scale, loop (gif); from, to, scale, loop (true, false or how many times it plays; 0: forever), background (apng, webp); from, to, scale, audio (video); from, to, background (lottie); from, to, scale, columns, padding, background, sheet_format (sprite_sheet: json | array | starling); from, to, scale, background (png_sequence); frame, scale, background (png); frame (svg); from, to, rate, bits (audio). from/to/frame are movie frames, null for the movie's ends}",
             mutates: true,
             run: settings_set,
         },
@@ -196,6 +196,10 @@ pub fn plan(doc: &Document, path: Option<&Path>, only: Option<&[PublishFormat]>)
                 }
                 p.insert("sound".into(), json!(h.sound));
                 p.insert("fit".into(), json!(h.fit));
+                p.insert("scale".into(), json!(h.scale.key()));
+                p.insert("center".into(), json!(h.center));
+                p.insert("loop".into(), json!(h.looping));
+                p.insert("preloader".into(), json!(h.preloader));
                 ("file.export_html", 0, vec![out])
             }
             PublishFormat::Gif => {
@@ -561,7 +565,7 @@ pub fn settings_json(doc: &Document, path: Option<&Path>) -> Value {
 /// Keys each format's options take (besides `enabled` and `output`).
 fn option_keys(f: PublishFormat) -> &'static [&'static str] {
     match f {
-        PublishFormat::Html => &["title", "sound", "fit"],
+        PublishFormat::Html => &["title", "sound", "fit", "scale", "center", "loop", "preloader"],
         PublishFormat::Gif => &["from", "to", "scale", "loop"],
         PublishFormat::Apng | PublishFormat::Webp => &["from", "to", "scale", "loop", "background"],
         PublishFormat::Video => &["from", "to", "scale", "audio"],
@@ -640,7 +644,19 @@ fn apply(prof: &mut PublishProfile, f: PublishFormat, p: &Value) -> Result<()> {
                 h.title = t.to_string();
             }
             set_bool(&mut h.sound, p, "sound")?;
-            set_bool(&mut h.fit, p, "fit")?;
+            if let Some(b) = opt_bool(p, "fit")? {
+                h.fit = b;
+                h.scale = if b { HtmlScaleMode::Fit } else { HtmlScaleMode::None };
+            }
+            if let Some(raw) = opt_str(p, "scale")? {
+                let s = HtmlScaleMode::from_key(raw)
+                    .ok_or_else(|| EngineError::Param(format!("unknown html scale '{raw}' (use none, fit, width, height or stretch)")))?;
+                h.scale = s;
+                h.fit = s != HtmlScaleMode::None;
+            }
+            set_bool(&mut h.center, p, "center")?;
+            set_bool(&mut h.looping, p, "loop")?;
+            set_bool(&mut h.preloader, p, "preloader")?;
         }
         PublishFormat::Gif => {
             let g = &mut prof.gif;

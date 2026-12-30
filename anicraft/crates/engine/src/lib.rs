@@ -436,6 +436,11 @@ impl ToolStyle {
         self.stroke_profile = p;
         self.custom_profile = None;
     }
+    /// Sets a custom width profile directly (or switches to Uniform on `None`).
+    pub fn set_custom_profile(&mut self, p: Option<anicraft_doc::WidthProfile>) {
+        self.stroke_profile = p.as_ref().and_then(|q| q.preset()).unwrap_or(anicraft_doc::ProfilePreset::Uniform);
+        self.custom_profile = p;
+    }
 }
 
 /// An open document plus everything the editor tracks about it.

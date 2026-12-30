@@ -895,7 +895,7 @@ pub fn stage(contents: &[u8]) -> Option<Stage> {
     }
     let (w, h) = (u32::try_from(w).ok()?, u32::try_from(h).ok()?);
     let c = |i: usize| bg.get(i).map_or(1.0, |v| *v as f32 / 255.0);
-    Some(Stage { width: w, height: h, fps, background: Rgba::new(c(0), c(1), c(2), 1.0) })
+    Some(Stage { width: w, height: h, fps, background: Rgba::new(c(0), c(1), c(2), 1.0), ..Stage::default() })
 }
 
 /// The fallback for a library stream whose timeline doesn't decode: its first `CPicShape`

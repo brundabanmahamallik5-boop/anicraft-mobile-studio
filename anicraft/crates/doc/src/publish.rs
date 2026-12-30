@@ -153,6 +153,59 @@ macro_rules! format_settings {
     };
 }
 
+/// How the HTML5 Canvas export scales the movie to the browser viewport (`Publish Settings › HTML`, P-035).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HtmlScaleMode {
+    /// Fixed stage pixel dimensions.
+    None,
+    /// Fit inside the viewport keeping aspect ratio (default).
+    #[default]
+    Fit,
+    /// Fit horizontally to the viewport width.
+    Width,
+    /// Fit vertically to the viewport height.
+    Height,
+    /// Stretch to fill the entire viewport.
+    Stretch,
+}
+
+impl HtmlScaleMode {
+    pub const ALL: [HtmlScaleMode; 5] = [HtmlScaleMode::None, HtmlScaleMode::Fit, HtmlScaleMode::Width, HtmlScaleMode::Height, HtmlScaleMode::Stretch];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            HtmlScaleMode::None => "none",
+            HtmlScaleMode::Fit => "fit",
+            HtmlScaleMode::Width => "width",
+            HtmlScaleMode::Height => "height",
+            HtmlScaleMode::Stretch => "stretch",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            HtmlScaleMode::None => "None (stage size)",
+            HtmlScaleMode::Fit => "Fit window",
+            HtmlScaleMode::Width => "Fit width",
+            HtmlScaleMode::Height => "Fit height",
+            HtmlScaleMode::Stretch => "Stretch to fill",
+        }
+    }
+
+    pub fn from_key(s: &str) -> Option<HtmlScaleMode> {
+        let k = s.trim().to_ascii_lowercase().replace([' ', '-'], "_");
+        match k.as_str() {
+            "none" | "false" => Some(HtmlScaleMode::None),
+            "fit" | "true" | "show_all" => Some(HtmlScaleMode::Fit),
+            "width" | "fit_width" => Some(HtmlScaleMode::Width),
+            "height" | "fit_height" => Some(HtmlScaleMode::Height),
+            "stretch" | "fill" => Some(HtmlScaleMode::Stretch),
+            _ => None,
+        }
+    }
+}
+
 format_settings!(
     /// The movie as one web page (`file.export_html`, ADR 0028).
     HtmlSettings, PublishFormat::Html, true, {
@@ -160,6 +213,11 @@ format_settings!(
         title: String = String::new(),
         sound: bool = true,
         fit: bool = true,
+        scale: HtmlScaleMode = HtmlScaleMode::Fit,
+        center: bool = true,
+        #[serde(rename = "loop")]
+        looping: bool = true,
+        preloader: bool = false,
     }
 );
 format_settings!(
@@ -403,6 +461,11 @@ impl PublishProfile {
                 *r = FrameRange { from: Some(b), to: Some(a) };
             }
         }
+        if !self.html.fit && self.html.scale == HtmlScaleMode::Fit {
+            self.html.scale = HtmlScaleMode::None;
+        } else {
+            self.html.fit = self.html.scale != HtmlScaleMode::None;
+        }
     }
 }
 
@@ -414,6 +477,9 @@ mod tests {
     fn keys_round_trip_and_defaults_are_distinct() {
         for f in PublishFormat::ALL {
             assert_eq!(PublishFormat::from_key(f.key()), Some(f));
+        }
+        for s in HtmlScaleMode::ALL {
+            assert_eq!(HtmlScaleMode::from_key(s.key()), Some(s));
         }
         let p = PublishProfile::default();
         assert_eq!(p.enabled(), vec![PublishFormat::Html], "a new document publishes its web page");
@@ -431,11 +497,20 @@ mod tests {
         p.gif.looping = false;
         p.gif.range = FrameRange { from: Some(2), to: Some(9) };
         p.html.title = "Walk".into();
+        p.html.scale = HtmlScaleMode::Width;
+        p.html.center = false;
+        p.html.looping = false;
+        p.html.preloader = true;
         p.audio.bits = 24;
         let text = serde_json::to_string(&p).unwrap();
         assert!(text.contains("\"loop\":false") && text.contains("\"enabled\":true"), "{text}");
         let back: PublishProfile = serde_json::from_str(&text).unwrap();
         assert_eq!(back, p);
+        // Legacy `{"html":{"fit":false}}` upgrades to `HtmlScaleMode::None`.
+        let mut legacy: PublishProfile = serde_json::from_str(r#"{"html":{"fit":false}}"#).unwrap();
+        legacy.sanitize();
+        assert_eq!(legacy.html.scale, HtmlScaleMode::None);
+        assert!(!legacy.html.fit);
         // A profile from an older build, with fields and formats missing.
         let partial: PublishProfile = serde_json::from_str(r#"{"gif": {"enabled": true}}"#).unwrap();
         assert!(partial.gif.enabled && partial.html.enabled);

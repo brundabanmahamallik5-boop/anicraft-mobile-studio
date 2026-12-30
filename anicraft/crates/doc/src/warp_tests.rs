@@ -242,3 +242,40 @@ fn a_shape_edited_by_another_tool_drops_out_of_its_warp() {
     // Rebased, nothing moves: the edited outline is the new rest and the pins stay where they show.
     assert!(w.at_rest() && w.pins.iter().any(|p| p.rest == Vec2::new(190.0, 150.0)));
 }
+
+#[test]
+fn hard_bones_keep_exact_length_and_rotate_mesh_rigidly() {
+    let mut w = Warp::new(Arc::new(Path::rect(0.0, 0.0, 200.0, 100.0)), 10);
+    w.pins = vec![
+        pin(1, (20.0, 50.0), (20.0, 50.0)),
+        pin(2, (120.0, 50.0), (160.0, 90.0)),
+    ];
+    w.bones.push(WarpBone { id: WarpBoneId(10), from: PinId(1), to: PinId(2), kind: WarpBoneKind::Hard, rigidity: 1.0 });
+    w.enforce_hard_bones(PinId(2));
+    let p1 = w.pin(PinId(1)).expect("p1");
+    let p2 = w.pin(PinId(2)).expect("p2");
+    let rest_len = p1.rest.distance(p2.rest);
+    let at_len = p1.at.distance(p2.at);
+    assert!((at_len - rest_len).abs() < 1e-3, "hard bone preserves exact rest length {rest_len}, got {at_len}");
+
+    // Points beside the middle of the bone rotate cleanly around Pin 1 alongside Pin 2.
+    let mid_before = Vec2::new(70.0, 30.0);
+    let mid_after = w.map(mid_before);
+    assert!(mid_after.y > 40.0, "upper point rotates downward with the hard bone: {mid_after:?}");
+}
+
+#[test]
+fn soft_bones_and_sanitize_preserve_valid_bones_only() {
+    let mut w = Warp::new(Arc::new(Path::rect(0.0, 0.0, 200.0, 100.0)), 8);
+    w.pins = vec![pin(1, (20.0, 50.0), (20.0, 50.0)), pin(2, (180.0, 50.0), (180.0, 80.0))];
+    w.bones = vec![
+        WarpBone { id: WarpBoneId(1), from: PinId(1), to: PinId(2), kind: WarpBoneKind::Soft, rigidity: 5.0 },
+        WarpBone { id: WarpBoneId(2), from: PinId(1), to: PinId(999), kind: WarpBoneKind::Hard, rigidity: 1.0 },
+        WarpBone { id: WarpBoneId(3), from: PinId(1), to: PinId(1), kind: WarpBoneKind::Hard, rigidity: 1.0 },
+    ];
+    assert!(w.sanitize());
+    assert_eq!(w.bones.len(), 1);
+    assert_eq!(w.bones[0].rigidity, 2.0);
+    assert!(w.map(Vec2::new(100.0, 50.0)).y > 50.0);
+}
+

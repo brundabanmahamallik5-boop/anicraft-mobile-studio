@@ -115,6 +115,84 @@ pub fn sanitize_guides(guides: &mut Vec<Guide>) {
     }
 }
 
+/// Physical display unit for rulers, Info panel, and Document Settings (`Stage.unit`, P-030).
+/// Stage geometry stays stored in canonical pixels (`1 px = 1 pt = 1/72 in`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RulerUnit {
+    #[default]
+    Px,
+    Pt,
+    In,
+    Cm,
+    Mm,
+}
+
+impl RulerUnit {
+    pub const ALL: [RulerUnit; 5] = [RulerUnit::Px, RulerUnit::Pt, RulerUnit::In, RulerUnit::Cm, RulerUnit::Mm];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            RulerUnit::Px => "px",
+            RulerUnit::Pt => "pt",
+            RulerUnit::In => "in",
+            RulerUnit::Cm => "cm",
+            RulerUnit::Mm => "mm",
+        }
+    }
+
+    pub fn suffix(self) -> &'static str {
+        match self {
+            RulerUnit::Px => " px",
+            RulerUnit::Pt => " pt",
+            RulerUnit::In => " in",
+            RulerUnit::Cm => " cm",
+            RulerUnit::Mm => " mm",
+        }
+    }
+
+    pub fn short(self) -> &'static str {
+        self.key()
+    }
+
+    pub fn from_key(s: &str) -> Option<RulerUnit> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "px" | "pixel" | "pixels" => Some(RulerUnit::Px),
+            "pt" | "point" | "points" => Some(RulerUnit::Pt),
+            "in" | "inch" | "inches" => Some(RulerUnit::In),
+            "cm" | "centimeter" | "centimeters" => Some(RulerUnit::Cm),
+            "mm" | "millimeter" | "millimeters" => Some(RulerUnit::Mm),
+            _ => None,
+        }
+    }
+
+    /// Stage pixels per 1 display unit (Adobe Animate standard: 72 px = 1 in).
+    pub fn px_per_unit(self) -> f32 {
+        match self {
+            RulerUnit::Px | RulerUnit::Pt => 1.0,
+            RulerUnit::In => 72.0,
+            RulerUnit::Cm => 72.0 / 2.54,
+            RulerUnit::Mm => 72.0 / 25.4,
+        }
+    }
+
+    pub fn from_px(self, px: f32) -> f32 {
+        px / self.px_per_unit()
+    }
+
+    pub fn to_px(self, value: f32) -> f32 {
+        value * self.px_per_unit()
+    }
+
+    pub fn format_value(self, px: f32) -> String {
+        let v = self.from_px(px);
+        match self {
+            RulerUnit::Px | RulerUnit::Pt | RulerUnit::Mm => format!("{v:.1}"),
+            RulerUnit::In | RulerUnit::Cm => format!("{v:.2}"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,5 +209,17 @@ mod tests {
         assert_eq!(Guide::new(GuideAxis::Vertical, f32::NAN), None);
         assert_eq!(GuideAxis::parse(" V "), Some(GuideAxis::Vertical));
         assert_eq!(GuideAxis::parse("diagonal"), None);
+    }
+
+    #[test]
+    fn ruler_unit_conversions_and_keys_round_trip() {
+        for u in RulerUnit::ALL {
+            assert_eq!(RulerUnit::from_key(u.key()), Some(u));
+        }
+        assert!((RulerUnit::In.from_px(720.0) - 10.0).abs() < 1e-4);
+        assert!((RulerUnit::Cm.to_px(2.54) - 72.0).abs() < 1e-4);
+        assert!((RulerUnit::Mm.to_px(25.4) - 72.0).abs() < 1e-4);
+        assert_eq!(RulerUnit::Pt.from_px(128.0), 128.0);
+        assert_eq!(RulerUnit::In.format_value(144.0), "2.00");
     }
 }

@@ -342,6 +342,8 @@ pub enum Drag {
     ArmatureMove { layer: anicraft_engine::doc::LayerId, last: egui::Pos2 },
     /// Asset Warp (ADR 0079): pin `pin` of `element` follows the pointer.
     WarpPin { element: anicraft_engine::doc::ElementId, pin: anicraft_engine::doc::warp::PinId },
+    /// Linking two Asset Warp pins into a Soft or Hard bone (P-042).
+    WarpBone { element: anicraft_engine::doc::ElementId, from: anicraft_engine::doc::warp::PinId, from_pos: egui::Pos2, cur: egui::Pos2 },
     /// Moving one of the open symbol's 9-slice guides (ADR 0055).
     SliceGuide { guide: crate::scale_grid::Guide },
     /// Selection tool: moving the scene's guide `index` (ADR 0076); `off`: the pointer is over a
@@ -644,6 +646,12 @@ pub struct App {
     pub bind: crate::bind_tool::BindOptions,
     /// The warp pin picked with the Warp tool, and the artwork it is on (ADR 0079; view state).
     pub warp_pin: Option<(anicraft_engine::doc::ElementId, anicraft_engine::doc::warp::PinId)>,
+    /// Selected bone on an Asset Warp mesh (P-042; view state).
+    pub warp_bone: Option<(anicraft_engine::doc::ElementId, anicraft_engine::doc::warp::WarpBoneId)>,
+    /// True while Asset Warp links pins with bones on plain drag (handy on mobile/touch).
+    pub warp_link_mode: bool,
+    /// Kind used when linking a new bone on an Asset Warp mesh.
+    pub warp_bone_kind: anicraft_engine::doc::warp::WarpBoneKind,
     /// Subselection: the selected motion path anchors, whose handles show (ADR 0030, 0038).
     pub motion_anchors: Vec<usize>,
     /// The motion path as it was when the drag on it began.
@@ -1068,6 +1076,9 @@ impl App {
             bone_sel: None,
             bind: crate::bind_tool::BindOptions::default(),
             warp_pin: None,
+            warp_bone: None,
+            warp_link_mode: false,
+            warp_bone_kind: anicraft_engine::doc::warp::WarpBoneKind::Hard,
             motion_anchors: Vec::new(),
             motion_drag: None,
             frame_sel: None,

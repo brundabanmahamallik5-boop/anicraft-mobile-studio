@@ -56,6 +56,14 @@ pub struct HtmlOptions {
     pub sound: bool,
     /// Scale the movie to fit the browser window (else it shows at its stage size).
     pub fit: bool,
+    /// How the movie scales inside the viewport (`none`, `fit`, `width`, `height`, `stretch`).
+    pub scale: anicraft_doc::publish::HtmlScaleMode,
+    /// Center the stage horizontally and vertically inside the viewport.
+    pub center: bool,
+    /// Repeat playback automatically after reaching the final frame.
+    pub looping: bool,
+    /// Show a lightweight loading indicator until images and scripts settle.
+    pub preloader: bool,
     /// Glyph outlines the page carries for text fields (ADR 0107): the caller reads them from
     /// the fonts (this crate has none) for the characters fields ask to embed, where the
     /// fonts' licences allow.
@@ -64,8 +72,36 @@ pub struct HtmlOptions {
 
 impl Default for HtmlOptions {
     fn default() -> Self {
-        HtmlOptions { title: "AniCraft movie".into(), sound: true, fit: true, fonts: Vec::new() }
+        HtmlOptions {
+            title: "AniCraft movie".into(),
+            sound: true,
+            fit: true,
+            scale: anicraft_doc::publish::HtmlScaleMode::Fit,
+            center: true,
+            looping: true,
+            preloader: false,
+            fonts: Vec::new(),
+        }
     }
+}
+
+impl HtmlOptions {
+    pub fn resolved_scale(&self) -> anicraft_doc::publish::HtmlScaleMode {
+        if !self.fit && self.scale == anicraft_doc::publish::HtmlScaleMode::Fit {
+            anicraft_doc::publish::HtmlScaleMode::None
+        } else {
+            self.scale
+        }
+    }
+}
+
+fn piece_link(p: &Path, url: &str) -> Option<Value> {
+    let u = anicraft_doc::safe_url(url).filter(|s| !s.is_empty())?;
+    let b = p.bounds();
+    if b.is_empty() {
+        return None;
+    }
+    Some(json!([coord(b.min.x), coord(b.min.y), coord(b.max.x), coord(b.max.y), u]))
 }
 
 /// The em size [`EmbeddedFace`] outlines and advances are given at.
@@ -650,9 +686,14 @@ impl<'a> Bake<'a> {
             o["oc"] = actions(&f.on_change);
         }
         // Authored text in several colours: its pieces, each in its colour (ADR 0085).
+        let fills = t.fill_paths();
         if !t.fills.is_empty() {
-            let pieces: Vec<Value> = t.fill_paths().iter().map(|(c, _, p)| json!([self.path(p), self.paint(&Paint::Solid(*c))])).collect();
+            let pieces: Vec<Value> = fills.iter().map(|(c, _, p)| json!([self.path(p), self.paint(&Paint::Solid(*c))])).collect();
             o["pp"] = json!(pieces);
+        }
+        let lks: Vec<Value> = fills.iter().filter_map(|(_, u, p)| piece_link(p, u)).collect();
+        if !lks.is_empty() {
+            o["lks"] = Value::Array(lks);
         }
         if f.background {
             o["bg"] = json!(self.paint(&Paint::Solid(f.background_color)));
@@ -737,14 +778,24 @@ impl<'a> Bake<'a> {
                             let pp: Vec<Value> = pieces.iter().map(|(c, _, p)| json!([self.path(p), self.paint(&Paint::Solid(*c))])).collect();
                             o.insert("pp".into(), Value::Array(pp));
                         }
+                        let lks: Vec<Value> = pieces.iter().filter_map(|(_, u, p)| piece_link(p, u)).collect();
+                        if !lks.is_empty() {
+                            o.insert("lks".into(), Value::Array(lks));
+                        }
                         filters_json(&t.filters, o);
                     }
                     out.push(item);
                 }
                 None => {
-                    for (color, _, path) in t.fill_paths() {
+                    for (color, url, path) in t.fill_paths() {
                         let fill = Paint::Solid(color);
-                        out.push(self.shape(&path, &el.transform, &el.color.transform(), Some(&fill), None, FillRule::NonZero));
+                        let mut v = self.shape(&path, &el.transform, &el.color.transform(), Some(&fill), None, FillRule::NonZero);
+                        if let Some(lk) = piece_link(&path, url)
+                            && let Some(o) = v.as_object_mut()
+                        {
+                            o.insert("lks".into(), Value::Array(vec![lk]));
+                        }
+                        out.push(v);
                     }
                 }
             },
@@ -1106,11 +1157,16 @@ pub fn movie(doc: &Document, opts: &HtmlOptions) -> Movie {
     }
     let stage = doc.stage;
     let fps = if stage.fps.is_finite() && stage.fps > 0.0 { stage.fps } else { 24.0 };
+    let scale_mode = opts.resolved_scale();
     let json = json!({
         "v": FORMAT_VERSION,
         "generator": format!("AniCraft {}", env!("CARGO_PKG_VERSION")),
         "stage": {"w": stage.width.max(1), "h": stage.height.max(1), "fps": num(fps, 1000.0), "bg": stage.background.to_hex()},
-        "fit": opts.fit,
+        "fit": scale_mode != anicraft_doc::publish::HtmlScaleMode::None,
+        "scale": scale_mode.key(),
+        "center": opts.center,
+        "loop": opts.looping,
+        "preloader": opts.preloader,
         "scenes": doc.scenes.iter().enumerate().map(|(i, s)| json!({"name": s.name, "tl": i})).collect::<Vec<_>>(),
         "symbols": symbols,
         "timelines": timelines,
@@ -1182,7 +1238,11 @@ pub fn to_html(doc: &Document, opts: &HtmlOptions) -> Result<HtmlExport, String>
     let mut html = String::with_capacity(data.len() + PLAYER_JS.len() + FILTERS_JS.len() + CANVAS_JS.len() + 1024);
     html.push_str("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n");
     html.push_str(&format!("<meta name=\"generator\" content=\"AniCraft {}\">\n<title>{title}</title>\n", env!("CARGO_PKG_VERSION")));
-    html.push_str(&format!("<style>html,body{{margin:0;height:100%;background:{bg}}}body{{display:flex;align-items:center;justify-content:center;overflow:hidden}}canvas{{display:block;touch-action:none;user-select:none}}</style>\n</head>\n<body>\n"));
+    let body_css = if opts.center { "display:flex;align-items:center;justify-content:center;overflow:hidden" } else { "display:block;overflow:auto" };
+    html.push_str(&format!("<style>html,body{{margin:0;height:100%;background:{bg}}}body{{{body_css}}}canvas{{display:block;touch-action:none;user-select:none}}</style>\n</head>\n<body>\n"));
+    if opts.preloader {
+        html.push_str(&format!("<div id=\"anicraft-preloader\" role=\"status\" aria-live=\"polite\" style=\"position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:{bg};color:#8c8c8c;font:13px/1.4 system-ui,sans-serif;z-index:10\">Loading...</div>\n"));
+    }
     html.push_str(&format!("<canvas id=\"anicraft-stage\" width=\"{w}\" height=\"{h}\" role=\"img\" aria-label=\"{title}\"></canvas>\n"));
     html.push_str("<script type=\"application/json\" id=\"anicraft-movie\">");
     html.push_str(&data);

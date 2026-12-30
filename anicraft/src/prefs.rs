@@ -112,6 +112,49 @@ fn lenient_thumbnail_background<'de, D: serde::Deserializer<'de>>(d: D) -> Resul
     Ok(serde_json::from_value(serde_json::Value::deserialize(d)?).unwrap_or_default())
 }
 
+/// Default zoom preset for Test Movie (P-035).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TestMovieZoom {
+    #[default]
+    Fit,
+    Pct50,
+    Pct100,
+    Pct150,
+    Pct200,
+}
+
+impl TestMovieZoom {
+    pub const ALL: [TestMovieZoom; 5] = [TestMovieZoom::Fit, TestMovieZoom::Pct50, TestMovieZoom::Pct100, TestMovieZoom::Pct150, TestMovieZoom::Pct200];
+
+    pub fn label(self) -> String {
+        match self {
+            TestMovieZoom::Fit => crate::i18n::t("Fit").to_string(),
+            // i18n-exempt: zoom percentage preset
+            TestMovieZoom::Pct50 => "50%".to_string(),
+            // i18n-exempt: zoom percentage preset
+            TestMovieZoom::Pct100 => "100%".to_string(),
+            // i18n-exempt: zoom percentage preset
+            TestMovieZoom::Pct150 => "150%".to_string(),
+            // i18n-exempt: zoom percentage preset
+            TestMovieZoom::Pct200 => "200%".to_string(),
+        }
+    }
+
+    pub fn factor(self) -> Option<f32> {
+        match self {
+            TestMovieZoom::Fit => None,
+            TestMovieZoom::Pct50 => Some(0.5),
+            TestMovieZoom::Pct100 => Some(1.0),
+            TestMovieZoom::Pct150 => Some(1.5),
+            TestMovieZoom::Pct200 => Some(2.0),
+        }
+    }
+}
+
+fn lenient_test_movie_zoom<'de, D: serde::Deserializer<'de>>(d: D) -> Result<TestMovieZoom, D::Error> {
+    Ok(serde_json::from_value(serde_json::Value::deserialize(d)?).unwrap_or_default())
+}
+
 /// Saved theme settings held aside while `--theme` overrides them for this run only.
 #[derive(Clone, Debug, PartialEq)]
 struct PersistedTheme {
@@ -229,6 +272,11 @@ pub struct Prefs {
     /// Where the Test Movie window was last, in points (its top-left corner); `None` until it
     /// has been opened where the system says where windows are.
     pub test_movie_pos: Option<[f32; 2]>,
+    /// Last inner size of the Test Movie window, in points (`None`: fit stage to screen).
+    pub test_movie_size: Option<[f32; 2]>,
+    /// Last zoom preset used in Test Movie.
+    #[serde(deserialize_with = "lenient_test_movie_zoom")]
+    pub test_movie_zoom: TestMovieZoom,
     /// Window › Workspace (ADR 0075): the workspace in use, each one's arrangement of the
     /// panels, and your own saved ones.
     #[serde(deserialize_with = "crate::dock::lenient_workspaces")]
@@ -329,6 +377,8 @@ impl Default for Prefs {
             filter_presets_hidden: Vec::new(),
             test_movie_window: true,
             test_movie_pos: None,
+            test_movie_size: None,
+            test_movie_zoom: TestMovieZoom::Fit,
             workspaces: crate::dock::Workspaces::default(),
             tool_faces: Default::default(),
             aids: Default::default(),
@@ -469,6 +519,7 @@ impl Prefs {
         self.filter_presets.restore_hidden(&self.filter_presets_hidden);
         self.filter_presets_hidden = self.filter_presets.hidden().to_vec();
         self.test_movie_pos = self.test_movie_pos.filter(|[x, y]| x.is_finite() && y.is_finite() && x.abs() < 1e5 && y.abs() < 1e5);
+        self.test_movie_size = self.test_movie_size.filter(|[w, h]| w.is_finite() && h.is_finite() && (320.0..=16384.0).contains(w) && (240.0..=16384.0).contains(h));
         self
     }
 

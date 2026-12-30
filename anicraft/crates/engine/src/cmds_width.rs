@@ -20,7 +20,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Width Profile",
             "",
             None,
-            "{profile: uniform|taper_both|taper_start|taper_end|bulge|pinch | [[t, left, right], ..], id? (default: the selected shapes)}",
+            "{profile: uniform|taper_both|taper_start|taper_end|bulge|pinch | saved name | [[t, left, right], ..], id? (default: the selected shapes)}",
             true,
             (|s, p| s.each_layer(false, |s| set_profile(s, p))) as crate::RunFn,
         ),
@@ -34,6 +34,16 @@ pub fn specs() -> Vec<CommandSpec> {
             set_width_point,
         ),
         c("stroke.delete_width_point", "Delete Width Point", "", None, "{id, index}", true, delete_width_point),
+        c(
+            "stroke.save_width_profile",
+            "Save Width Profile",
+            "",
+            None,
+            "{name, points? ([[t, left, right], ..]; default: the selected shape's profile), id?}",
+            true,
+            save_width_profile,
+        ),
+        c("stroke.delete_width_profile", "Delete Width Profile", "", None, "{name}", true, delete_width_profile),
         c("stroke.width_at", "Width at Point", "", None, "{x, y, id? (default: the topmost stroke there on the active layer), slop?}", false, width_at),
     ]
 }
@@ -87,7 +97,21 @@ fn factor(p: &Value, key: &str) -> Result<Option<f32>> {
 }
 
 fn set_profile(s: &mut Session, p: &Value) -> Result<Value> {
-    let profile = opt_profile(p, "profile")?.ok_or_else(|| EngineError::Param("param 'profile' is required".into()))?;
+    let saved_match = p
+        .get("profile")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .and_then(|name| {
+            s.doc
+                .width_profiles
+                .iter()
+                .find(|sp| sp.name == name || sp.name.eq_ignore_ascii_case(name))
+                .and_then(|sp| sp.profile().map(|prof| (sp.name.clone(), prof)))
+        });
+    let (profile, saved_name) = match saved_match {
+        Some((name, prof)) => (Some(prof), Some(name)),
+        None => (opt_profile(p, "profile")?.ok_or_else(|| EngineError::Param("param 'profile' is required".into()))?, None),
+    };
     let ids: Vec<ElementId> = match id_param(p)? {
         Some(id) => vec![id],
         None => s.selection.on(s.layer),
@@ -104,7 +128,10 @@ fn set_profile(s: &mut Session, p: &Value) -> Result<Value> {
             st.profile = profile.clone();
         }
     }
-    Ok(json!({"changed": stroked.len(), "profile": profile.as_ref().and_then(WidthProfile::preset).map_or(if profile.is_some() { "custom" } else { "uniform" }, |pr| pr.key())}))
+    let label = saved_name.as_deref().unwrap_or_else(|| {
+        profile.as_ref().and_then(WidthProfile::preset).map_or(if profile.is_some() { "custom" } else { "uniform" }, |pr| pr.key())
+    });
+    Ok(json!({"changed": stroked.len(), "profile": label}))
 }
 
 fn set_width_point(s: &mut Session, p: &Value) -> Result<Value> {
@@ -172,6 +199,58 @@ fn delete_width_point(s: &mut Session, p: &Value) -> Result<Value> {
     }
     st.profile = pr.without(index);
     Ok(json!({"points": st.profile.as_ref().map_or(0, |p| p.points().len())}))
+}
+
+fn save_width_profile(s: &mut Session, p: &Value) -> Result<Value> {
+    let raw_name = opt_str(p, "name")?.ok_or_else(|| EngineError::Param("param 'name' is required".into()))?;
+    let clean: String = raw_name.trim().chars().take(anicraft_doc::MAX_WIDTH_PROFILE_NAME).collect();
+    if clean.is_empty() {
+        return Err(EngineError::Param("param 'name' must not be empty".into()));
+    }
+    let profile = match opt_profile(p, "points")? {
+        Some(Some(prof)) => prof,
+        Some(None) => return Err(EngineError::Param("cannot save a uniform width profile (add at least one varied width point)".into())),
+        None => {
+            let id = match id_param(p)? {
+                Some(id) => Some(id),
+                None => s.selection.on(s.layer).into_iter().find(|id| visible_shape(s, *id).is_ok()),
+            }
+            .ok_or_else(|| EngineError::State("select a stroked shape or pass 'points'".into()))?;
+            let el = visible_shape(s, id)?;
+            match &el.kind {
+                ElementKind::Shape(sh) => sh.stroke.as_ref().and_then(|st| st.profile.clone()),
+                _ => None,
+            }
+            .ok_or_else(|| EngineError::State("that stroke is uniform (shape it with the Width tool before saving)".into()))?
+        }
+    };
+    let entry = anicraft_doc::NamedWidthProfile::sanitized(&clean, profile.points().to_vec())
+        .ok_or_else(|| EngineError::Param("cannot save a uniform width profile".into()))?;
+    let list = std::sync::Arc::make_mut(&mut s.doc.width_profiles);
+    if let Some(slot) = list.iter_mut().find(|wp| wp.name.eq_ignore_ascii_case(&entry.name)) {
+        *slot = entry.clone();
+    } else if list.len() >= anicraft_doc::MAX_SAVED_WIDTH_PROFILES {
+        return Err(EngineError::State(format!("at most {} custom width profiles per document", anicraft_doc::MAX_SAVED_WIDTH_PROFILES)));
+    } else {
+        list.push(entry.clone());
+    }
+    Ok(json!({"name": entry.name, "points": entry.points.len(), "count": s.doc.width_profiles.len()}))
+}
+
+fn delete_width_profile(s: &mut Session, p: &Value) -> Result<Value> {
+    let raw_name = opt_str(p, "name")?.ok_or_else(|| EngineError::Param("param 'name' is required".into()))?;
+    let needle = raw_name.trim();
+    if needle.is_empty() {
+        return Err(EngineError::Param("param 'name' must not be empty".into()));
+    }
+    let idx = s
+        .doc
+        .width_profiles
+        .iter()
+        .position(|wp| wp.name == needle || wp.name.eq_ignore_ascii_case(needle))
+        .ok_or_else(|| EngineError::Param(format!("no saved width profile named '{needle}'")))?;
+    let removed = std::sync::Arc::make_mut(&mut s.doc.width_profiles).remove(idx);
+    Ok(json!({"name": removed.name, "count": s.doc.width_profiles.len()}))
 }
 
 fn width_at(s: &mut Session, p: &Value) -> Result<Value> {
@@ -321,5 +400,30 @@ mod tests {
         let (a, b) = (ProfilePreset::TaperBoth.profile().unwrap(), ProfilePreset::Bulge.profile().unwrap());
         let w = mid.at(0.5).0;
         assert!(w > a.at(0.5).0 && w < b.at(0.5).0, "between the two keyframes: {w}");
+    }
+
+    #[test]
+    fn saved_width_profiles_save_apply_persist_and_delete() {
+        let mut s = Session::default();
+        let a = line(&mut s);
+        s.execute("stroke.set_width_point", &json!({"id": a, "t": 0.5, "width": 2.5})).unwrap();
+        let v = s.execute("stroke.save_width_profile", &json!({"name": "Hero Swell"})).unwrap();
+        assert_eq!((v["name"].as_str(), v["count"].as_u64()), (Some("Hero Swell"), Some(1)));
+        // Apply to a second stroked line by saved profile name.
+        let b = s.execute("draw.line", &json!({"x0": 100, "y0": 200, "x1": 300, "y1": 200, "stroke_width": 8})).unwrap()["element"].as_u64().unwrap();
+        let applied = s.execute("stroke.set_profile", &json!({"profile": "hero swell", "id": b})).unwrap();
+        assert_eq!(applied["profile"], "Hero Swell");
+        assert_eq!(profile(&s, b), profile(&s, a));
+        // Round-trips cleanly in JSON.
+        let text = crate::format::to_json(&s.doc).unwrap();
+        assert!(text.contains("\"Hero Swell\""), "{text}");
+        assert_eq!(crate::format::from_json(&text).unwrap(), s.doc);
+        // Deleting removes it cleanly and is undoable.
+        s.execute("stroke.delete_width_profile", &json!({"name": "Hero Swell"})).unwrap();
+        assert!(s.doc.width_profiles.is_empty());
+        s.undo().unwrap();
+        assert_eq!(s.doc.width_profiles.len(), 1);
+        assert!(s.execute("stroke.save_width_profile", &json!({"name": "   "})).is_err());
+        assert!(s.execute("stroke.delete_width_profile", &json!({"name": "missing"})).is_err());
     }
 }

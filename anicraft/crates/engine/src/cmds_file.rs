@@ -135,7 +135,7 @@ pub fn specs() -> Vec<CommandSpec> {
             label: "Export HTML Canvas…",
             menu: "File/Export",
             shortcut: None,
-            params: "{path (.html: one self-contained page), title? (default: the file name), sound? (default true: embed the movie's sounds), fit? (default true: scale to the browser window), confirm?}",
+            params: "{path (.html: one self-contained page), title? (default: the file name), sound? (default true: embed the movie's sounds), fit? (default true: scale to the browser window), scale? (none | fit | width | height | stretch), center? (default true), loop? (default true), preloader? (default false), confirm?}",
             mutates: false,
             run: export_html,
         },
@@ -146,7 +146,7 @@ pub fn specs() -> Vec<CommandSpec> {
             label: "Document Settings",
             menu: "Modify",
             shortcut: Some("Ctrl+J"),
-            params: "{width?, height?, fps?, background?: \"#rrggbb\"}",
+            params: "{width?, height?, fps?, background?: \"#rrggbb\", unit?: \"px | pt | in | cm | mm\"}",
             mutates: true,
             run: set_stage,
         },
@@ -1500,7 +1500,26 @@ fn export_html(s: &mut Session, p: &Value) -> Result<Value> {
     let started = web_time::Instant::now();
     // Glyph outlines for fields that embed characters (ADR 0107), where the fonts allow it.
     let embedded = crate::embed::embedded_faces(&s.doc);
-    let opts = anicraft_render::html::HtmlOptions { title, sound: opt_bool(p, "sound")?.unwrap_or(true), fit: opt_bool(p, "fit")?.unwrap_or(true), fonts: embedded.faces };
+    let fit = opt_bool(p, "fit")?.unwrap_or(true);
+    let scale = match opt_str(p, "scale")? {
+        Some(raw) => anicraft_doc::publish::HtmlScaleMode::from_key(raw)
+            .ok_or_else(|| EngineError::Param(format!("unknown html scale '{raw}' (use none, fit, width, height or stretch)")))?,
+        None if fit => anicraft_doc::publish::HtmlScaleMode::Fit,
+        None => anicraft_doc::publish::HtmlScaleMode::None,
+    };
+    let center = opt_bool(p, "center")?.unwrap_or(true);
+    let looping = opt_bool(p, "loop")?.unwrap_or(true);
+    let preloader = opt_bool(p, "preloader")?.unwrap_or(false);
+    let opts = anicraft_render::html::HtmlOptions {
+        title,
+        sound: opt_bool(p, "sound")?.unwrap_or(true),
+        fit: scale != anicraft_doc::publish::HtmlScaleMode::None,
+        scale,
+        center,
+        looping,
+        preloader,
+        fonts: embedded.faces,
+    };
     let mut out = anicraft_render::html::to_html(&s.doc, &opts).map_err(EngineError::Param)?;
     for (note, n) in embedded.notes {
         out.report.insert(note, n);
@@ -1587,7 +1606,17 @@ fn set_stage(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(c) = opt_color(p, "background")? {
         s.doc.stage.background = c;
     }
-    Ok(json!({"width": s.doc.stage.width, "height": s.doc.stage.height, "fps": s.doc.stage.fps, "background": s.doc.stage.background.to_hex()}))
+    if let Some(u) = opt_str(p, "unit")? {
+        s.doc.stage.unit = anicraft_doc::RulerUnit::from_key(u)
+            .ok_or_else(|| EngineError::Param(format!("unknown unit '{u}' (use px, pt, in, cm or mm)")))?;
+    }
+    Ok(json!({
+        "width": s.doc.stage.width,
+        "height": s.doc.stage.height,
+        "fps": s.doc.stage.fps,
+        "background": s.doc.stage.background.to_hex(),
+        "unit": s.doc.stage.unit.key(),
+    }))
 }
 
 #[cfg(test)]

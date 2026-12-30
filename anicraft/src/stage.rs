@@ -637,6 +637,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             _ if let Drag::SliceGuide { guide } = app.drag => guide.cursor(),
             _ if let Some(guide) = slice_hot => guide.cursor(),
             _ if matches!(app.drag, Drag::Hint { .. } | Drag::CameraPan { .. } | Drag::BonePose { .. } | Drag::WarpPin { .. }) => CursorIcon::Grabbing,
+            _ if matches!(app.drag, Drag::WarpBone { .. }) => CursorIcon::Crosshair,
             _ if matches!(app.drag, Drag::ArmatureMove { .. }) => CursorIcon::Move,
             Tool::Select if app.drag == Drag::None && pointer.is_some_and(|p| crate::bone_tool::hit(app, xf, p).is_some()) => CursorIcon::Grab,
             _ if paused => CursorIcon::NotAllowed,
@@ -800,7 +801,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 Tool::Lasso => Drag::None,
                 Tool::Bone => crate::bone_tool::drag_start(app, xf, press),
                 Tool::Bind => crate::bind_tool::drag_start(app, xf, press),
-                Tool::Warp => crate::warp_tool::drag_start(app, xf, press),
+                Tool::Warp => crate::warp_tool::drag_start(app, xf, press, shift),
                 Tool::Width => crate::widthtool::drag_start(app, press, xf),
                 Tool::GradientTransform => crate::gradient_tool::drag_start(app, press, xf),
                 Tool::Pencil => {
@@ -1035,6 +1036,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 let (element, pin) = (*element, *pin);
                 crate::warp_tool::drag_to(app, element, pin, c);
             }
+            (Drag::WarpBone { cur, .. }, Some(pos)) => *cur = pos,
             (d @ Drag::Width { .. }, Some(c)) => {
                 let d = *d;
                 crate::widthtool::drag_to(app, d, to_v(c), alt, zoom);
@@ -1091,6 +1093,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
             Drag::Bend { .. } | Drag::RawPoint { .. } | Drag::RawHandle { .. } | Drag::PullHandle { target: crate::pathtools::PullTarget::Raw, .. } => end_raw_drag(app),
             Drag::Transform { .. } | Drag::SliceGuide { .. } | Drag::Points { .. } | Drag::PullHandle { target: crate::pathtools::PullTarget::Object { .. }, .. } | Drag::Hint { .. } | Drag::MotionMove { .. } | Drag::CameraPan { .. } | Drag::CameraRotate { .. } | Drag::BonePose { .. } | Drag::ArmatureMove { .. } | Drag::WarpPin { .. } => app.s.end_gesture(),
+            Drag::WarpBone { element, from, cur, .. } => crate::warp_tool::drag_bone_end(app, xf, element, from, cur),
             Drag::Bone { from, parent, head, cur } => crate::bone_tool::drag_end(app, xf, from, parent, head, cur),
             Drag::Guide { index, .. } => crate::rulers::drag_end(app, index, geo, ui.input(|i| i.pointer.latest_pos())),
             Drag::Width { .. } => crate::widthtool::drag_end(app),

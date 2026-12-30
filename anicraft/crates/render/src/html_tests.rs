@@ -52,7 +52,7 @@ fn on(event: ButtonEvent, actions: Vec<Action>) -> EventHandler {
 /// fades it on hover, a nested clip addressed by a dotted path, a looping graphic under a mask,
 /// a faded group, a gradient, a target that doesn't exist, and a second scene that goes back.
 fn fixture() -> Document {
-    let mut d = Document { stage: anicraft_doc::Stage { width: 640, height: 360, fps: 24.0, background: Rgba::hex(0x223344) }, ..Document::default() };
+    let mut d = Document { stage: anicraft_doc::Stage { width: 640, height: 360, fps: 24.0, background: Rgba::hex(0x223344), ..Default::default() }, ..Document::default() };
     // The door: closed (stop), opening (a slide), open (stop, trace).
     let slide_a = rect(1001, 0.0, 0.0, 80.0, 120.0, 0x8b5a2b);
     let mut slide_b = (*slide_a).clone();
@@ -954,7 +954,7 @@ fn field_el(id: u64, name: &str, at: Vec2, (w, h): (f32, f32), text: &str, f: Op
 /// the dynamic field until a key takes the movie to a frame without the fields.
 fn fields_doc() -> Document {
     use anicraft_doc::{TextField, TextKind};
-    let mut d = Document { stage: anicraft_doc::Stage { width: 200, height: 100, fps: 24.0, background: Rgba::hex(0xffffff) }, ..Document::default() };
+    let mut d = Document { stage: anicraft_doc::Stage { width: 200, height: 100, fps: 24.0, background: Rgba::hex(0xffffff), ..Default::default() }, ..Document::default() };
     d.library = vec![symbol(100, SymbolKind::MovieClip, vec![layer(101, vec![kf(0, 1, vec![rect(1001, 0.0, 0.0, 20.0, 20.0, 0x884422)], vec![], "")])])];
     let mut score = TextField::new(TextKind::Dynamic);
     (score.background, score.background_color, score.border, score.border_color) = (true, Rgba::hex(0xffffee), true, Rgba::hex(0x333333));
@@ -1040,7 +1040,7 @@ fn the_js_player_runs_text_fields_like_the_rust_player() {
 /// `restrict`; a change listener and the input field's change actions; wrong-kind messages.
 fn html_fields_doc() -> Document {
     use anicraft_doc::{CharStyle, TextField, TextKind, TextRun};
-    let mut d = Document { stage: anicraft_doc::Stage { width: 200, height: 100, fps: 24.0, background: Rgba::hex(0xffffff) }, ..Document::default() };
+    let mut d = Document { stage: anicraft_doc::Stage { width: 200, height: 100, fps: 24.0, background: Rgba::hex(0xffffff), ..Default::default() }, ..Document::default() };
     d.library = vec![symbol(100, SymbolKind::MovieClip, vec![layer(101, vec![kf(0, 1, vec![rect(1001, 0.0, 0.0, 20.0, 20.0, 0x884422)], vec![], "")])])];
     let mut name = TextField::new(TextKind::Input);
     name.on_change = vec![Action::Trace { message: "edited".into() }];
@@ -1345,7 +1345,7 @@ fn filter_cases() -> Vec<Vec<anicraft_doc::Filter>> {
 /// A movie clip with a gradient, a translucent shape and a stroke (soft edges everywhere), on a
 /// small stage, with `filters`.
 fn filtered_doc(filters: &[anicraft_doc::Filter]) -> Document {
-    let mut d = Document { stage: anicraft_doc::Stage { width: 64, height: 56, fps: 24.0, background: Rgba::WHITE }, ..Document::default() };
+    let mut d = Document { stage: anicraft_doc::Stage { width: 64, height: 56, fps: 24.0, background: Rgba::WHITE, ..Default::default() }, ..Document::default() };
     let grad = Paint::linear(Vec2::new(0.0, 0.0), Vec2::new(24.0, 18.0), vec![stop(0.0, 0xff3300, 1.0), stop(1.0, 0x3366ff, 0.6)]);
     let mut a = Shape::filled(Path::ellipse(12.0, 10.0, 11.0, 8.5), grad);
     a.stroke = Some(anicraft_doc::Stroke::new(Rgba::hex(0x112233), 1.5));
@@ -1750,7 +1750,7 @@ fn filters_on_text_reach_the_page_and_group_as_in_the_renderer() {
     let off = FilterEntry { filter: Filter::new("blur").unwrap(), enabled: false };
     let mut note = TextField::new(TextKind::Dynamic);
     (note.background, note.border) = (true, true);
-    let mut doc = Document { stage: anicraft_doc::Stage { width: 200, height: 120, fps: 24.0, background: Rgba::hex(0xffffff) }, ..Document::default() };
+    let mut doc = Document { stage: anicraft_doc::Stage { width: 200, height: 120, fps: 24.0, background: Rgba::hex(0xffffff), ..Default::default() }, ..Document::default() };
     let els = vec![
         // Static text with a glow, half transparent: the group fades, after the filters.
         with(field_el(60, "", Vec2::new(5.0, 5.0), (40.0, 16.0), "Hi", None), vec![glow.clone()], ColorEffect::Alpha(0.5)),
@@ -1865,4 +1865,58 @@ fn gradient_stroke_exports_and_renders_on_html_canvas() {
     js.eval("P.start().output");
     let sp = js.eval("(function () { var hit = null; P.evaluate({ item: function (i) { hit = i.sp; } }); return hit !== undefined && hit !== null; })()");
     assert_eq!(sp, json!(true), "runtime display list keeps stroke paint handle");
+}
+
+#[test]
+fn html_publish_pro_options_and_clickable_text_links() {
+    use anicraft_doc::TextBlock;
+    use anicraft_doc::publish::HtmlScaleMode;
+    let mut doc = Document::default();
+    let mut tb = TextBlock { text: "Click link".into(), size: 32.0, color: Rgba::BLACK, url: "https://example.org/hello".into(), ..TextBlock::default() };
+    tb.set_outline(vec![(Rgba::BLACK, "https://example.org/hello".into(), Path::rect(10.0, 10.0, 120.0, 32.0))]);
+    // Ensure a dangerous javascript: run is filtered out of exported lks.
+    let mut tb_bad = TextBlock { text: "Bad".into(), size: 24.0, color: Rgba::BLACK, ..TextBlock::default() };
+    tb_bad.set_outline(vec![(Rgba::BLACK, "javascript:alert(1)".into(), Path::rect(10.0, 60.0, 50.0, 24.0))]);
+    let el_good = Arc::new(Element { id: ElementId(11), name: String::new(), transform: Affine::translate(20.0, 15.0), color: ColorEffect::default(), kind: ElementKind::Text(Arc::new(tb)) });
+    let el_bad = Arc::new(Element { id: ElementId(12), name: String::new(), transform: Affine::IDENTITY, color: ColorEffect::default(), kind: ElementKind::Text(Arc::new(tb_bad)) });
+    {
+        let layer = Arc::make_mut(&mut doc.timeline_mut(0).layers[0]);
+        layer.keyframes = vec![
+            kf(0, 1, vec![el_good, el_bad], vec![], ""),
+            kf(1, 1, vec![], vec![], ""),
+        ];
+    }
+    let opts = HtmlOptions {
+        title: "Pro".into(),
+        sound: true,
+        fit: true,
+        scale: HtmlScaleMode::Width,
+        center: false,
+        looping: false,
+        preloader: true,
+        fonts: Vec::new(),
+    };
+    let exp = to_html(&doc, &opts).unwrap();
+    assert!(exp.html.contains("id=\"anicraft-preloader\""), "preloader element included");
+    assert!(exp.html.contains("body{display:block;overflow:auto}"), "uncensored/non-centered layout css");
+    let m = movie(&doc, &opts);
+    assert_eq!(m.json["scale"], json!("width"));
+    assert_eq!(m.json["center"], json!(false));
+    assert_eq!(m.json["loop"], json!(false));
+    assert_eq!(m.json["preloader"], json!(true));
+    let good_e = &m.json["contents"][0]["l"][0]["e"][0];
+    let bad_e = &m.json["contents"][0]["l"][0]["e"][1];
+    assert_eq!(good_e["lks"][0][4], json!("https://example.org/hello"));
+    assert!(bad_e.get("lks").is_none(), "javascript: scheme stripped from exported link rects");
+    let mut js = Js::new(&m);
+    js.eval("P.start().output");
+    let lks = js.eval("(function () { var found = []; P.evaluate({ item: function (i) { if (i.lks) found.push(i.lks); } }); return found; })()");
+    assert_eq!(lks[0][0][4], json!("https://example.org/hello"));
+    // Non-looping movie stops at frame 1 instead of wrapping back to 0.
+    js.eval("P.step([])");
+    let snap1 = js.eval("P.snapshot()");
+    assert_eq!((snap1["frame"].as_u64(), snap1["playing"].as_bool()), (Some(1), Some(true)));
+    js.eval("P.step([])");
+    let snap2 = js.eval("P.snapshot()");
+    assert_eq!((snap2["frame"].as_u64(), snap2["playing"].as_bool()), (Some(1), Some(false)));
 }

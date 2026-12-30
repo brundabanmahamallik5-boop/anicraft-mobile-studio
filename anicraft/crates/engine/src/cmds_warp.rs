@@ -14,7 +14,7 @@
 
 use crate::params::*;
 use crate::{CommandSpec, EngineError, KeyEdit, MAX_FRAME, Result, Session};
-use anicraft_doc::warp::{self, MAX_EXTENT, MAX_PINS, MAX_RESOLUTION, MAX_WARP_POINTS, MIN_RESOLUTION, PIN_SPACING, Pin, PinId, Warp};
+use anicraft_doc::warp::{self, MAX_EXTENT, MAX_PINS, MAX_RESOLUTION, MAX_WARP_BONES, MAX_WARP_POINTS, MIN_RESOLUTION, PIN_SPACING, Pin, PinId, Warp, WarpBone, WarpBoneId, WarpBoneKind};
 use anicraft_doc::{Element, ElementId, ElementKind, LayerId, Paint, Shape, evaluate_layer_elements};
 use anicraft_geom::{Affine, Path, Vec2};
 use serde_json::{Value, json};
@@ -41,8 +41,11 @@ pub fn specs() -> Vec<CommandSpec> {
         ),
         c("warp.pin_move", "Move Warp Pin", "", "{element?, pin, x?, y? (stage px: where the pin goes), dx?, dy? (stage px: by how much), frame?} → {element, pin, at}. Bends the artwork at the frame (keying it inside a tween); pins tween between keyframes", true, pin_move),
         c("warp.pin_remove", "Remove Warp Pin", "", "{element?, pin} removes the pin from every keyframe that bends the same mesh; the artwork follows the pins that are left", true, pin_remove),
+        c("warp.bone_add", "Link Warp Bone", "", "{element?, from, to (pin ids), kind?: soft|hard (default hard), rigidity?: 0.1..2.0 (default 1.0)} links two warp pins with a Soft or Hard bone across every keyframe holding the mesh", true, bone_add),
+        c("warp.bone_set", "Set Warp Bone", "", "{element?, bone, kind?: soft|hard, rigidity?: 0.1..2.0} sets a warp bone's Soft/Hard kind and rigidity across every keyframe holding the mesh", true, bone_set),
+        c("warp.bone_remove", "Remove Warp Bone", "", "{element?, bone} removes the bone from every keyframe holding the mesh", true, bone_remove),
         c("warp.remove", "Remove Warp", "Modify/Asset Warp", "{element?} takes the warp mesh and its pins off the artwork on every keyframe of its layer: it shows as drawn again", true, remove),
-        c("warp.info", "Warp Mesh", "", "{element?, frame?} → the artwork's warp at the frame: resolution, the mesh's columns, rows, vertices and triangles, whether it is bent, and its pins (id, where they show in stage px, and where they were placed on the artwork as drawn, in its own space)", false, info),
+        c("warp.info", "Warp Mesh", "", "{element?, frame?} → the artwork's warp at the frame: resolution, the mesh's columns, rows, vertices and triangles, whether it is bent, its pins, and its soft/hard bones", false, info),
     ]
 }
 
@@ -305,8 +308,10 @@ fn pin_move(s: &mut Session, p: &Value) -> Result<Value> {
             return Err(EngineError::Param("the pin must stay within ±1,000,000 px".into()));
         }
         q.at = local;
+        w.enforce_hard_bones(pin);
+        let constrained = w.pin(pin).map_or(local, |p| p.at);
         sh.set_warp(w);
-        Ok(local)
+        Ok(constrained)
     })?;
     let shown = xf.apply(at);
     Ok(json!({"element": id.0, "pin": pin.0, "at": [shown.x, shown.y]}))
@@ -325,13 +330,142 @@ fn pin_remove(s: &mut Session, p: &Value) -> Result<Value> {
         if w.pins.len() == before {
             return Err(EngineError::State(format!("no pin with id {} on that artwork", pin.0)));
         }
+        w.bones.retain(|b| b.from != pin && b.to != pin);
         let mesh = (w.rest.clone(), w.resolution);
         sh.set_warp(w);
         Ok(mesh)
     })?;
     let skip = key_start(s, layer, frame);
-    let n = each_other(s, layer, skip, id, &mesh.0, mesh.1, |w, _| w.pins.retain(|q| q.id != pin))?;
+    let n = each_other(s, layer, skip, id, &mesh.0, mesh.1, |w, _| {
+        w.pins.retain(|q| q.id != pin);
+        w.bones.retain(|b| b.from != pin && b.to != pin);
+    })?;
     Ok(json!({"element": id.0, "pin": pin.0, "keyframes": n + 1}))
+}
+
+fn bone_id_param(p: &Value) -> Result<WarpBoneId> {
+    opt_u64(p, "bone")?.map(WarpBoneId).ok_or_else(|| EngineError::Param("param 'bone' (a bone id; see warp.info) is required".into()))
+}
+
+fn kind_param(p: &Value) -> Result<Option<WarpBoneKind>> {
+    match opt_str(p, "kind")? {
+        Some(k) => WarpBoneKind::from_key(k).map(Some).ok_or_else(|| EngineError::Param("param 'kind' must be 'soft' or 'hard'".into())),
+        None => Ok(None),
+    }
+}
+
+fn rigidity_param(p: &Value) -> Result<Option<f32>> {
+    match opt_f32(p, "rigidity")? {
+        Some(r) if !(0.1..=2.0).contains(&r) => Err(EngineError::Param("param 'rigidity' must be 0.1…2.0".into())),
+        r => Ok(r),
+    }
+}
+
+fn bone_add(s: &mut Session, p: &Value) -> Result<Value> {
+    let id = element_param(s, p)?;
+    let from = PinId(opt_u64(p, "from")?.ok_or_else(|| EngineError::Param("param 'from' (pin id) is required".into()))?);
+    let to = PinId(opt_u64(p, "to")?.ok_or_else(|| EngineError::Param("param 'to' (pin id) is required".into()))?);
+    if from == to {
+        return Err(EngineError::Param("'from' and 'to' pins must be different".into()));
+    }
+    let kind = kind_param(p)?.unwrap_or(WarpBoneKind::Hard);
+    let rigidity = rigidity_param(p)?.unwrap_or(1.0);
+    let (layer, el) = find(s, id, s.frame)?;
+    shape_of(&el)?;
+    let frame = s.frame;
+    let bone = WarpBoneId(s.doc.alloc_id());
+    let mesh = edit_at(s, layer, frame, id, |sh, _| {
+        let mut w = current(sh).ok_or_else(|| EngineError::State("the artwork has no warp mesh".into()))?;
+        if w.pin(from).is_none() || w.pin(to).is_none() {
+            return Err(EngineError::State("both pins must exist on that warp mesh".into()));
+        }
+        if w.bones.iter().any(|b| (b.from == from && b.to == to) || (b.from == to && b.to == from)) {
+            return Err(EngineError::State("those two pins are already linked by a bone".into()));
+        }
+        if w.bones.len() >= MAX_WARP_BONES {
+            return Err(EngineError::State(format!("a warp has at most {MAX_WARP_BONES} bones")));
+        }
+        w.bones.push(WarpBone { id: bone, from, to, kind, rigidity });
+        let mesh = (w.rest.clone(), w.resolution);
+        sh.set_warp(w);
+        Ok(mesh)
+    })?;
+    let skip = key_start(s, layer, frame);
+    let synced = each_other(s, layer, skip, id, &mesh.0, mesh.1, |w, _| {
+        if w.bones.len() < MAX_WARP_BONES && w.pin(from).is_some() && w.pin(to).is_some() && w.bone(bone).is_none() {
+            w.bones.push(WarpBone { id: bone, from, to, kind, rigidity });
+        }
+    })?;
+    Ok(json!({"element": id.0, "bone": bone.0, "from": from.0, "to": to.0, "kind": kind.key(), "rigidity": rigidity, "keyframes": synced + 1}))
+}
+
+fn bone_set(s: &mut Session, p: &Value) -> Result<Value> {
+    let id = element_param(s, p)?;
+    let bone = bone_id_param(p)?;
+    let kind = kind_param(p)?;
+    let rigidity = rigidity_param(p)?;
+    if kind.is_none() && rigidity.is_none() {
+        return Err(EngineError::Param("give 'kind' or 'rigidity' to change".into()));
+    }
+    let (layer, el) = find(s, id, s.frame)?;
+    shape_of(&el)?;
+    let frame = s.frame;
+    let (mesh, out_kind, out_rig) = edit_at(s, layer, frame, id, |sh, _| {
+        let mut w = current(sh).ok_or_else(|| EngineError::State("the artwork has no warp mesh".into()))?;
+        let b = w.bones.iter_mut().find(|b| b.id == bone).ok_or_else(|| EngineError::State(format!("no bone with id {} on that artwork", bone.0)))?;
+        if let Some(k) = kind {
+            b.kind = k;
+        }
+        if let Some(r) = rigidity {
+            b.rigidity = r;
+        }
+        let (ok, or) = (b.kind, b.rigidity);
+        let to_pin = b.to;
+        if ok == WarpBoneKind::Hard {
+            w.enforce_hard_bones(to_pin);
+        }
+        let mesh = (w.rest.clone(), w.resolution);
+        sh.set_warp(w);
+        Ok((mesh, ok, or))
+    })?;
+    let skip = key_start(s, layer, frame);
+    let synced = each_other(s, layer, skip, id, &mesh.0, mesh.1, |w, _| {
+        if let Some(b) = w.bones.iter_mut().find(|b| b.id == bone) {
+            if let Some(k) = kind {
+                b.kind = k;
+            }
+            if let Some(r) = rigidity {
+                b.rigidity = r;
+            }
+            let to_pin = b.to;
+            if b.kind == WarpBoneKind::Hard {
+                w.enforce_hard_bones(to_pin);
+            }
+        }
+    })?;
+    Ok(json!({"element": id.0, "bone": bone.0, "kind": out_kind.key(), "rigidity": out_rig, "keyframes": synced + 1}))
+}
+
+fn bone_remove(s: &mut Session, p: &Value) -> Result<Value> {
+    let id = element_param(s, p)?;
+    let bone = bone_id_param(p)?;
+    let (layer, el) = find(s, id, s.frame)?;
+    shape_of(&el)?;
+    let frame = s.frame;
+    let mesh = edit_at(s, layer, frame, id, |sh, _| {
+        let mut w = current(sh).ok_or_else(|| EngineError::State("the artwork has no warp mesh".into()))?;
+        let before = w.bones.len();
+        w.bones.retain(|b| b.id != bone);
+        if w.bones.len() == before {
+            return Err(EngineError::State(format!("no bone with id {} on that artwork", bone.0)));
+        }
+        let mesh = (w.rest.clone(), w.resolution);
+        sh.set_warp(w);
+        Ok(mesh)
+    })?;
+    let skip = key_start(s, layer, frame);
+    let n = each_other(s, layer, skip, id, &mesh.0, mesh.1, |w, _| w.bones.retain(|b| b.id != bone))?;
+    Ok(json!({"element": id.0, "bone": bone.0, "keyframes": n + 1}))
 }
 
 fn remove(s: &mut Session, p: &Value) -> Result<Value> {
@@ -381,6 +515,11 @@ fn info(s: &mut Session, p: &Value) -> Result<Value> {
             json!({"pin": q.id.0, "at": [at.x, at.y], "rest": [q.rest.x, q.rest.y]})
         })
         .collect();
+    let bones: Vec<Value> = w
+        .bones
+        .iter()
+        .map(|b| json!({"bone": b.id.0, "from": b.from.0, "to": b.to.0, "kind": b.kind.key(), "rigidity": b.rigidity}))
+        .collect();
     Ok(json!({
         "element": id.0,
         "layer": layer.0,
@@ -393,5 +532,46 @@ fn info(s: &mut Session, p: &Value) -> Result<Value> {
         "vertices": g.map_or(0, |g| (g.nx + 1) * (g.ny + 1)),
         "triangles": g.map_or(0, |g| 2 * g.nx * g.ny),
         "pins": pins,
+        "bones": bones,
     }))
+}
+
+#[cfg(test)]
+mod warp_bone_tests {
+    use super::*;
+
+    fn run(s: &mut Session, id: &str, p: Value) -> Value {
+        s.execute(id, &p).unwrap_or_else(|e| panic!("{id}: {e}"))
+    }
+
+    #[test]
+    fn warp_bones_add_constrain_restyle_and_prune() {
+        let mut s = Session::default();
+        run(&mut s, "draw.rect", json!({"x": 40, "y": 40, "w": 200, "h": 80, "fill": "#cc7733"}));
+        let el = s.selection.ids().next().expect("rect").0;
+        let p1 = run(&mut s, "warp.pin_add", json!({"element": el, "x": 80, "y": 80}))["pin"].as_u64().expect("pin 1");
+        let p2 = run(&mut s, "warp.pin_add", json!({"element": el, "x": 180, "y": 80}))["pin"].as_u64().expect("pin 2");
+        let bone = run(&mut s, "warp.bone_add", json!({"element": el, "from": p1, "to": p2, "kind": "hard"}));
+        let bone_id = bone["bone"].as_u64().expect("bone id");
+        assert_eq!(bone["kind"], "hard");
+
+        // Trying to stretch a Hard bone past rest length (100 px) clamps it at radius 100 around p1 (80, 80).
+        let moved = run(&mut s, "warp.pin_move", json!({"element": el, "pin": p2, "x": 280, "y": 80}));
+        let ax = moved["at"][0].as_f64().expect("x");
+        assert!((ax - 180.0).abs() < 1e-2, "hard bone kept length 100 from x=80 -> x={ax}");
+
+        // Switching to Soft allows stretching freely.
+        run(&mut s, "warp.bone_set", json!({"element": el, "bone": bone_id, "kind": "soft", "rigidity": 1.5}));
+        let stretched = run(&mut s, "warp.pin_move", json!({"element": el, "pin": p2, "x": 240, "y": 80}));
+        let sx = stretched["at"][0].as_f64().expect("sx");
+        assert!((sx - 240.0).abs() < 1e-2, "soft bone allows stretching -> x={sx}");
+
+        let inf = run(&mut s, "warp.info", json!({"element": el}));
+        assert_eq!(inf["bones"].as_array().map_or(0, Vec::len), 1);
+
+        // Removing an endpoint pin automatically prunes the attached bone.
+        run(&mut s, "warp.pin_remove", json!({"element": el, "pin": p2}));
+        let inf = run(&mut s, "warp.info", json!({"element": el}));
+        assert_eq!(inf["bones"].as_array().map_or(0, Vec::len), 0);
+    }
 }

@@ -1,6 +1,6 @@
 # Command reference
 
-Everything you can do in AniCraft is a command: the menus, the shortcuts, the command palette (**Ctrl+K**, macOS **⌘K**), `anicraft-cli` and AI assistants over MCP all run the same 457 commands, listed here by menu. The id is what scripts and [working headless](../working-headless.md) use; the parameters are what a command takes as JSON. Commands that change the document are one undo step each. Your own shortcuts (**Edit › Keyboard Shortcuts**) replace the defaults shown here; see the [shortcut reference](shortcuts.md).
+Everything you can do in AniCraft is a command: the menus, the shortcuts, the command palette (**Ctrl+K**, macOS **⌘K**), `anicraft-cli` and AI assistants over MCP all run the same 462 commands, listed here by menu. The id is what scripts and [working headless](../working-headless.md) use; the parameters are what a command takes as JSON. Commands that change the document are one undo step each. Your own shortcuts (**Edit › Keyboard Shortcuts**) replace the defaults shown here; see the [shortcut reference](shortcuts.md).
 
 This page is generated from the command registry, so it always matches the version of AniCraft it came with.
 
@@ -47,7 +47,7 @@ This page is generated from the command registry, so it always matches the versi
 - **Export Lottie Animation…** `file.export_lottie` · File › Export
   Parameters: `{path, from?, to? (movie frames: every scene in order), background? (default false: transparent), confirm?}`
 - **Export HTML Canvas…** `file.export_html` · File › Export
-  Parameters: `{path (.html: one self-contained page), title? (default: the file name), sound? (default true: embed the movie's sounds), fit? (default true: scale to the browser window), confirm?}`
+  Parameters: `{path (.html: one self-contained page), title? (default: the file name), sound? (default true: embed the movie's sounds), fit? (default true: scale to the browser window), scale? (none | fit | width | height | stretch), center? (default true), loop? (default true), preloader? (default false), confirm?}`
 - **Publish Settings…** `publish.settings_get` · **Ctrl+Shift+F12** (macOS **⇧⌘F12**)
   Parameters: `{} (the document's publish profile, and where each format would go)`
 - **Publish** `file.publish` · **Shift+F12** (macOS **⇧F12**)
@@ -177,7 +177,7 @@ This page is generated from the command registry, so it always matches the versi
 ## Modify
 
 - **Document Settings** `doc.set_stage` · **Ctrl+J** (macOS **⌘J**) · changes the document
-  Parameters: `{width?, height?, fps?, background?: "#rrggbb"}`
+  Parameters: `{width?, height?, fps?, background?: "#rrggbb", unit?: "px | pt | in | cm | mm"}`
 - **Envelope** `modify.envelope` · Modify › Transform
   Parameters: `{} opens an envelope around the selected shapes and drawing objects on the active layer (ADR 0080): a mesh of 4 × 4 Bézier control points over their bounds, at rest → {points: [[x, y] × 16] (row by row from the top-left), bounds: [x, y, w, h], shapes}. Then modify.envelope_move bends them. Symbols, text, groups and bitmaps can't be bent: break them apart first`
 - **Distort** `modify.distort` · Modify › Transform
@@ -410,7 +410,7 @@ These commands have no menu item: the panels, the stage and the timeline use the
 - **Magic Wand Selection** `raw.select_wand` · changes the document
   Parameters: `{x, y (stage coordinates), threshold? (0..=200, default 10: how far each of a pixel's red, green, blue and alpha, 0 to 255, may be from the clicked pixel's), smoothing?: pixels|rough|normal|smooth (default normal: the selection's edge may leave the pixels' edges by 0, 0.5, 1 or 2 bitmap pixels), add?: bool} the Lasso's Magic Wand: on the topmost filled shape under the point, which must be a bitmap that has been broken apart (Modify › Break Apart), selects the area of pixels joined to the clicked one, side to side, whose colour is within the threshold of it. The bitmap is cut along the area's edge, as the Lasso cuts (deselecting heals it). In a tiled bitmap fill the area stays within the copy clicked. Bitmaps of up to 4096 × 4096 pixels → {selected, cut, whole, pixels: the area's size in bitmap pixels, points: the points of its edge, edge_tolerance: how far (in bitmap pixels) the edge may leave the pixels' edges (more than the smoothing asked for when the edge had to be thinned to 10,000 points)}`
 - **Publish Settings** `publish.settings_set` · changes the document
-  Parameters: `{profile? (a whole profile, as publish.settings_get returns it), format? (html | gif | apng | webp | video | lottie | sprite_sheet | png_sequence | png | svg | audio), enabled?, output? (relative to the document's folder; {name} is the document's name), and that format's options: title, sound, fit (html); from, to, scale, loop (gif); from, to, scale, loop (true, false or how many times it plays; 0: forever), background (apng, webp); from, to, scale, audio (video); from, to, background (lottie); from, to, scale, columns, padding, background, sheet_format (sprite_sheet: json | array | starling); from, to, scale, background (png_sequence); frame, scale, background (png); frame (svg); from, to, rate, bits (audio). from/to/frame are movie frames, null for the movie's ends}`
+  Parameters: `{profile? (a whole profile, as publish.settings_get returns it), format? (html | gif | apng | webp | video | lottie | sprite_sheet | png_sequence | png | svg | audio), enabled?, output? (relative to the document's folder; {name} is the document's name), and that format's options: title, sound, fit, scale (none | fit | width | height | stretch), center, loop, preloader (html); from, to, scale, loop (gif); from, to, scale, loop (true, false or how many times it plays; 0: forever), background (apng, webp); from, to, scale, audio (video); from, to, background (lottie); from, to, scale, columns, padding, background, sheet_format (sprite_sheet: json | array | starling); from, to, scale, background (png_sequence); frame, scale, background (png); frame (svg); from, to, rate, bits (audio). from/to/frame are movie frames, null for the movie's ends}`
 - **Open Recent** `file.open_recent`
   Parameters: `{index? (in file.recent_list order, from 0) | path?, confirm? (needed over unsaved changes)}: opens it as file.open does; a file that is no longer there stays on the list, marked missing`
 - **Recent Files** `file.recent_list`
@@ -533,8 +533,14 @@ These commands have no menu item: the panels, the stage and the timeline use the
   Parameters: `{element?, pin, x?, y? (stage px: where the pin goes), dx?, dy? (stage px: by how much), frame?} → {element, pin, at}. Bends the artwork at the frame (keying it inside a tween); pins tween between keyframes`
 - **Remove Warp Pin** `warp.pin_remove` · changes the document
   Parameters: `{element?, pin} removes the pin from every keyframe that bends the same mesh; the artwork follows the pins that are left`
+- **Link Warp Bone** `warp.bone_add` · changes the document
+  Parameters: `{element?, from, to (pin ids), kind?: soft|hard (default hard), rigidity?: 0.1..2.0 (default 1.0)} links two warp pins with a Soft or Hard bone across every keyframe holding the mesh`
+- **Set Warp Bone** `warp.bone_set` · changes the document
+  Parameters: `{element?, bone, kind?: soft|hard, rigidity?: 0.1..2.0} sets a warp bone's Soft/Hard kind and rigidity across every keyframe holding the mesh`
+- **Remove Warp Bone** `warp.bone_remove` · changes the document
+  Parameters: `{element?, bone} removes the bone from every keyframe holding the mesh`
 - **Warp Mesh** `warp.info`
-  Parameters: `{element?, frame?} → the artwork's warp at the frame: resolution, the mesh's columns, rows, vertices and triangles, whether it is bent, and its pins (id, where they show in stage px, and where they were placed on the artwork as drawn, in its own space)`
+  Parameters: `{element?, frame?} → the artwork's warp at the frame: resolution, the mesh's columns, rows, vertices and triangles, whether it is bent, its pins, and its soft/hard bones`
 - **Property Keyframe** `motion.set_key` · changes the document
   Parameters: `{property: x|y|scale_x|scale_y|rotation|skew|alpha|brightness|tint (amount)|tint_red|tint_green|tint_blue (0..255)|red_multiplier|green_multiplier|blue_multiplier|alpha_multiplier (%)|red_offset|green_offset|blue_offset|alpha_offset (-255..255)|filter.<slot>.<blur_x|blur_y|strength (%)|angle|distance|brightness|contrast|saturation|hue> (a number of the object's filter at that place, 0 the first; ADR 0092)|filter.<slot>.<color|shadow_color|highlight_color|stop_<n>>_<red|green|blue (0..255)|alpha (%)> (a channel of one of the filter's colours, stop_0 the ramp's first stop)|filter.<slot>.<quality (1..3)|inner|knockout|hide_object (0 or 1)> (stepped: a key holds until the next one; ADR 0099), value (px, %, °), frame?, layer?} or {property: filter.<slot>.<color|shadow_color|highlight_color|stop_<n>>, color: "#rrggbb" or "#rrggbbaa"} to key a filter colour's four channels at once (colour properties of several styles compose into Advanced, ADR 0056)`
 - **Remove Property Keyframe** `motion.remove_key` · changes the document
@@ -878,11 +884,15 @@ These commands have no menu item: the panels, the stage and the timeline use the
 - **Text Type** `text.field` · changes the document
   Parameters: `{type?: static|dynamic|input, lines?: single|multiline|multiline_no_wrap|password (input only), width?, height? (the field's box, px), selectable?, border?, background?, border_color?, background_color?, max_chars? (input; 0: no limit), variable? (kept, not run), embed?: characters whose glyph outlines the HTML export carries for this field's font, so text a script sets is drawn in it where the font's licence allows ("": none; ADR 0107)} on the selected text; dynamic and input fields are named with instance.set_name and scripted in Test Movie and the HTML export (ADR 0066)`
 - **Width Profile** `stroke.set_profile` · changes the document
-  Parameters: `{profile: uniform|taper_both|taper_start|taper_end|bulge|pinch | [[t, left, right], ..], id? (default: the selected shapes)}`
+  Parameters: `{profile: uniform|taper_both|taper_start|taper_end|bulge|pinch | saved name | [[t, left, right], ..], id? (default: the selected shapes)}`
 - **Width** `stroke.set_width_point` · changes the document
   Parameters: `{id, index? (an existing point; else one is added), t? 0..1 | x, y (stage point on the stroke), left?, right?, width? (both sides; factors of the nominal width)}`
 - **Delete Width Point** `stroke.delete_width_point` · changes the document
   Parameters: `{id, index}`
+- **Save Width Profile** `stroke.save_width_profile` · changes the document
+  Parameters: `{name, points? ([[t, left, right], ..]; default: the selected shape's profile), id?}`
+- **Delete Width Profile** `stroke.delete_width_profile` · changes the document
+  Parameters: `{name}`
 - **Width at Point** `stroke.width_at`
   Parameters: `{x, y, id? (default: the topmost stroke there on the active layer), slop?}`
 - **Stroke Style** `stroke.set_style` · changes the document

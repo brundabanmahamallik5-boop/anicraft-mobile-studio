@@ -50,13 +50,13 @@ pub use hints::{HINT_TOLERANCE, HintSide, MAX_SHAPE_HINTS, ShapeHint, hint_index
 pub use library::{FolderId, LibraryEntry, LibraryFolder, LibraryItem, LibraryTree, NameError};
 pub use motion::{KeyRef, MotionTween, OnPath, PROPERTIES, Pin, PinError, Property, PropertyKey, Props, Track, filter_properties, motion_path, own_value};
 pub use sound::{EnvelopePoint, FrameSound, Sound, SoundEffect, SoundFormat, SoundId, SoundSync};
-pub use width::{MAX_WIDTH_FACTOR, MAX_WIDTH_POINTS, ProfilePreset, WidthPoint, WidthProfile};
+pub use width::{MAX_SAVED_WIDTH_PROFILES, MAX_WIDTH_FACTOR, MAX_WIDTH_POINTS, MAX_WIDTH_PROFILE_NAME, NamedWidthProfile, ProfilePreset, WidthPoint, WidthProfile};
 pub use stroke_style::{Cap, Dash, DashKind, Join, StrokeScale, StrokeStyle};
 pub use camera::{Camera, DepthKey};
 pub use data::{Binding, BoundProperty, DataColumn, DataId, DataSet, DataTable, Interp};
 pub use swatch::{MAX_SWATCHES, Swatch, SwatchPaint};
 pub use parenting::{MAX_RIG_DEPTH, RigError};
-pub use aids::{Aids, GUIDE_REACH, Grid, Guide, GuideAxis, MAX_GUIDES};
+pub use aids::{Aids, GUIDE_REACH, Grid, Guide, GuideAxis, MAX_GUIDES, RulerUnit};
 pub use nine_slice::symbol_box;
 pub use rich_text::{BaselineShift, CharStyle, MAX_TEXT_RUNS, MAX_URL, ParagraphStyle, StyleSummary, TextFill, TextRun, safe_url};
 pub use armature::{Armature, Bone, BoneId, JointAngle, Limits, Pose};
@@ -2165,17 +2165,24 @@ impl Linkage {
 }
 
 /// Stage settings.
+fn is_default_unit(u: &RulerUnit) -> bool {
+    *u == RulerUnit::Px
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Stage {
     pub width: u32,
     pub height: u32,
     pub fps: f32,
     pub background: Rgba,
+    /// Display units for rulers, Info panel, and Document Settings (`px`, `pt`, `in`, `cm`, `mm`).
+    #[serde(default, skip_serializing_if = "is_default_unit")]
+    pub unit: RulerUnit,
 }
 
 impl Default for Stage {
     fn default() -> Self {
-        Stage { width: 1280, height: 720, fps: 24.0, background: Rgba::WHITE }
+        Stage { width: 1280, height: 720, fps: 24.0, background: Rgba::WHITE, unit: RulerUnit::Px }
     }
 }
 
@@ -2259,6 +2266,9 @@ pub struct Document {
     /// Document metadata shown in File › File Info (Adobe Animate parity P-050).
     #[serde(default, skip_serializing_if = "meta_is_empty")]
     pub meta: Arc<Meta>,
+    /// Variable-width stroke profiles saved by name (P-032). Left out of a file that has none.
+    #[serde(default, skip_serializing_if = "width_profiles_is_empty")]
+    pub width_profiles: Arc<Vec<NamedWidthProfile>>,
     /// Next free id for layers, elements and symbols.
     pub next_id: u64,
 }
@@ -2321,6 +2331,8 @@ struct DocumentFile {
     data: Arc<DataSet>,
     #[serde(default)]
     meta: Arc<Meta>,
+    #[serde(default)]
+    width_profiles: Arc<Vec<NamedWidthProfile>>,
     #[serde(default = "first_id")]
     next_id: u64,
 }
@@ -2331,7 +2343,7 @@ impl From<DocumentFile> for Document {
         if let Some(tl) = f.timeline {
             scenes.insert(0, Arc::new(Scene { name: "Scene 1".into(), timeline: tl, guides: Vec::new() }));
         }
-        Document { stage: f.stage, scenes, library: f.library, bitmaps: f.bitmaps, sounds: f.sounds, library_tree: f.library_tree, document_class: f.document_class, publish: f.publish, aids: f.aids, swatches: f.swatches, eases: f.eases, data: f.data, meta: f.meta, next_id: f.next_id }
+        Document { stage: f.stage, scenes, library: f.library, bitmaps: f.bitmaps, sounds: f.sounds, library_tree: f.library_tree, document_class: f.document_class, publish: f.publish, aids: f.aids, swatches: f.swatches, eases: f.eases, data: f.data, meta: f.meta, width_profiles: f.width_profiles, next_id: f.next_id }
     }
 }
 
@@ -2349,6 +2361,10 @@ fn data_is_empty(d: &Arc<DataSet>) -> bool {
 
 fn meta_is_empty(m: &Arc<Meta>) -> bool {
     m.is_empty()
+}
+
+fn width_profiles_is_empty(w: &Arc<Vec<NamedWidthProfile>>) -> bool {
+    w.is_empty()
 }
 
 fn eases_is_empty(e: &Arc<Vec<SavedEase>>) -> bool {
@@ -2369,14 +2385,14 @@ static NO_TIMELINE: Timeline = Timeline { layers: Vec::new() };
 impl PartialEq for Document {
     fn eq(&self, o: &Document) -> bool {
         // Every field is named, so a new one cannot be left out (as in `Shape::eq`).
-        let Document { stage, scenes, library, bitmaps, sounds, library_tree, document_class, publish, swatches, aids, eases, data, meta, next_id } = self;
-        *stage == o.stage && *next_id == o.next_id && *document_class == o.document_class && arcs_eq(scenes, &o.scenes) && arcs_eq(library, &o.library) && arcs_eq(bitmaps, &o.bitmaps) && arcs_eq(sounds, &o.sounds) && arc_eq(library_tree, &o.library_tree) && arc_eq(publish, &o.publish) && arc_eq(aids, &o.aids) && arc_eq(swatches, &o.swatches) && arc_eq(eases, &o.eases) && arc_eq(data, &o.data) && arc_eq(meta, &o.meta)
+        let Document { stage, scenes, library, bitmaps, sounds, library_tree, document_class, publish, swatches, aids, eases, data, meta, width_profiles, next_id } = self;
+        *stage == o.stage && *next_id == o.next_id && *document_class == o.document_class && arcs_eq(scenes, &o.scenes) && arcs_eq(library, &o.library) && arcs_eq(bitmaps, &o.bitmaps) && arcs_eq(sounds, &o.sounds) && arc_eq(library_tree, &o.library_tree) && arc_eq(publish, &o.publish) && arc_eq(aids, &o.aids) && arc_eq(swatches, &o.swatches) && arc_eq(eases, &o.eases) && arc_eq(data, &o.data) && arc_eq(meta, &o.meta) && arc_eq(width_profiles, &o.width_profiles)
     }
 }
 
 impl Default for Document {
     fn default() -> Self {
-        let mut d = Document { stage: Stage::default(), scenes: vec![Arc::new(Scene::new("Scene 1"))], library: Vec::new(), bitmaps: Vec::new(), sounds: Vec::new(), library_tree: Arc::default(), document_class: String::new(), publish: Arc::default(), aids: Arc::default(), swatches: default_swatches(), eases: Arc::default(), data: Arc::default(), meta: Arc::default(), next_id: 1 };
+        let mut d = Document { stage: Stage::default(), scenes: vec![Arc::new(Scene::new("Scene 1"))], library: Vec::new(), bitmaps: Vec::new(), sounds: Vec::new(), library_tree: Arc::default(), document_class: String::new(), publish: Arc::default(), aids: Arc::default(), swatches: default_swatches(), eases: Arc::default(), data: Arc::default(), meta: Arc::default(), width_profiles: Arc::default(), next_id: 1 };
         let id = LayerId(d.alloc_id());
         d.timeline_mut(0).layers.push(Arc::new(Layer::new(id, "Layer 1")));
         d
@@ -2467,6 +2483,10 @@ impl Document {
         let eases = easing::sanitized_eases(&self.eases);
         if eases != *self.eases {
             self.eases = Arc::new(eases);
+        }
+        let width_profiles = width::sanitize_width_profiles((*self.width_profiles).clone());
+        if width_profiles != *self.width_profiles {
+            self.width_profiles = Arc::new(width_profiles);
         }
         let mut max_id = 0u64;
         let scan = |l: &Layer, max_id: &mut u64| {

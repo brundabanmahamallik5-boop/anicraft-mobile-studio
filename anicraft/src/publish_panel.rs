@@ -474,7 +474,30 @@ fn options(app: &mut App, ui: &mut egui::Ui, f: PublishFormat) {
                 }
             });
             check(app, ui, f, "sound", p.html.sound, tr!("Include sounds"), tr!("The movie's sounds play in the page"));
-            check(app, ui, f, "fit", p.html.fit, tr!("Scale to the browser window"), tr!("Off: the movie shows at its stage size"));
+            let scale_label = |m: anicraft_engine::doc::publish::HtmlScaleMode| match m {
+                anicraft_engine::doc::publish::HtmlScaleMode::None => tr_noop!("None (stage size)"),
+                anicraft_engine::doc::publish::HtmlScaleMode::Fit => tr_noop!("Fit window"),
+                anicraft_engine::doc::publish::HtmlScaleMode::Width => tr_noop!("Fit width"),
+                anicraft_engine::doc::publish::HtmlScaleMode::Height => tr_noop!("Fit height"),
+                anicraft_engine::doc::publish::HtmlScaleMode::Stretch => tr_noop!("Stretch to fill"),
+            };
+            let scale = p.html.scale;
+            form_row(ui, FORM_LABEL_DIALOG, tr!("Scaling"), |ui| {
+                egui::ComboBox::from_id_salt("pub_html_scale").selected_text(crate::i18n::t(scale_label(scale))).width(crate::theme::fit(ui, 180.0)).show_ui(ui, |ui| {
+                    for mode in anicraft_engine::doc::publish::HtmlScaleMode::ALL {
+                        let on = scale == mode;
+                        if ui.selectable_label(on, crate::i18n::t(scale_label(mode))).clicked() && !on {
+                            set(app, f, "scale", json!(mode.key()), false);
+                        }
+                    }
+                })
+                .response
+                .on_hover_text(tr!("How the movie fits inside the browser window"))
+                .set_name(tr!("HTML scaling"));
+            });
+            check(app, ui, f, "center", p.html.center, tr!("Center stage"), tr!("Center the stage horizontally and vertically inside the browser window"));
+            check(app, ui, f, "loop", p.html.looping, tr!("Loop movie"), tr!("Restart from the beginning when playback reaches the end (unless stopped by a script)"));
+            check(app, ui, f, "preloader", p.html.preloader, tr!("Include preloader"), tr!("Show a Loading indicator until embedded images decode and the movie starts"));
         }
         PublishFormat::Gif => {
             range_row(app, ui, f, p.gif.range);

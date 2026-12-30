@@ -1029,10 +1029,14 @@ pub(crate) fn properties(app: &mut App, ui: &mut egui::Ui) {
         }
     }
     // ---- Asset Warp (ADR 0079): the warped artwork picked with the tool, or selected ----
-    let warp_target = app.warp_pin.map(|(e, _)| e).or_else(|| match sel.as_slice() {
-        [e] if matches!(&e.kind, ElementKind::Shape(sh) if sh.live_warp().is_some()) => Some(e.id),
-        _ => None,
-    });
+    let warp_target = app
+        .warp_pin
+        .map(|(e, _)| e)
+        .or_else(|| app.warp_bone.map(|(e, _)| e))
+        .or_else(|| match sel.as_slice() {
+            [e] if matches!(&e.kind, ElementKind::Shape(sh) if sh.live_warp().is_some()) => Some(e.id),
+            _ => None,
+        });
     if app.tool == Tool::Warp || warp_target.is_some() {
         section(ui, "prop_warp", Section::Rule, tr!("Asset Warp"), None, |ui| warp_props(app, ui, warp_target));
     }
@@ -1768,10 +1772,25 @@ fn selection_props(app: &mut App, ui: &mut egui::Ui, e: &anicraft_engine::doc::E
                 mixed(ui, m.stroke);
             });
             if let Some(st) = &sh.stroke {
-                // The width profile, as Animate's Width menu: built-ins with a picture of each.
+                // The width profile, as Animate's Width menu: built-ins + saved custom presets.
                 let current = st.profile.clone();
-                if let Some(pick) = profile_picker(ui, ProfileRow::Selection, current.as_ref(), m.profile) {
-                    app.run("stroke.set_profile", json!({"profile": pick.key()}));
+                let saved = app.s.doc.width_profiles.clone();
+                if let Some(pick) = profile_picker(ui, ProfileRow::Selection, current.as_ref(), &saved, m.profile) {
+                    match pick {
+                        ProfilePick::BuiltIn(pr) => {
+                            app.run("stroke.set_profile", json!({"profile": pr.key()}));
+                        }
+                        ProfilePick::Custom(sp) => {
+                            app.run("stroke.set_profile", json!({"profile": sp.name}));
+                        }
+                        ProfilePick::SaveCurrent(name, prof) => {
+                            let pts: Vec<_> = prof.points().iter().map(|q| [q.t, q.left, q.right]).collect();
+                            app.run("stroke.save_width_profile", json!({"name": name, "points": pts}));
+                        }
+                        ProfilePick::DeleteSaved(name) => {
+                            app.run("stroke.delete_width_profile", json!({"name": name}));
+                        }
+                    }
                 }
                 // Style, caps and joins (ADR 0046).
                 if let Some(edit) = line_style_rows(ui, ProfileRow::Selection, &st.style, m.style) {
@@ -3063,10 +3082,70 @@ fn warp_props(app: &mut App, ui: &mut egui::Ui, target: Option<anicraft_engine::
         ui.label(text(Type::Data, format!("{cols} × {rows}")));
     });
     let pins = warp.pins.len();
+    let bones = warp.bones.len();
     row(ui, tr!("Pins"), |ui| {
-        ui.label(text(Type::Data, pins.to_string()));
+        ui.label(text(Type::Data, format!("{pins}")));
+        ui.add_space(6.0);
+        ui.label(text(Type::Caption, tr!("Bones")));
+        ui.label(text(Type::Data, format!("{bones}")));
     });
+    if pins >= 2 {
+        let kind_label = |k: anicraft_engine::doc::warp::WarpBoneKind| match k {
+            anicraft_engine::doc::warp::WarpBoneKind::Hard => tr!("Hard"),
+            anicraft_engine::doc::warp::WarpBoneKind::Soft => tr!("Soft"),
+        };
+        row(ui, tr!("Link bone"), |ui| {
+            crate::theme::checkbox(ui, &mut app.warp_link_mode, tr!("Link mode"))
+                .on_hover_text(tr!("Drag between two pins to link a bone (or hold Shift while dragging)"));
+            egui::ComboBox::from_id_salt("warp_new_bone_kind")
+                .selected_text(kind_label(app.warp_bone_kind))
+                .show_ui(ui, |ui| {
+                    for k in anicraft_engine::doc::warp::WarpBoneKind::ALL {
+                        ui.selectable_value(&mut app.warp_bone_kind, k, kind_label(k));
+                    }
+                })
+                .response
+                .set_name(tr!("New warp bone kind"));
+        });
+    }
+    if let Some((el, bone_id)) = app.warp_bone.filter(|(el, _)| *el == id)
+        && let Some(bone) = warp.bone(bone_id).copied()
+    {
+        let mut kind = bone.kind;
+        let mut rigidity = bone.rigidity;
+        let kind_label = |k: anicraft_engine::doc::warp::WarpBoneKind| match k {
+            anicraft_engine::doc::warp::WarpBoneKind::Hard => tr!("Hard"),
+            anicraft_engine::doc::warp::WarpBoneKind::Soft => tr!("Soft"),
+        };
+        row(ui, tr!("Bone"), |ui| {
+            egui::ComboBox::from_id_salt("warp_bone_kind")
+                .selected_text(kind_label(kind))
+                .show_ui(ui, |ui| {
+                    for k in anicraft_engine::doc::warp::WarpBoneKind::ALL {
+                        if ui.selectable_value(&mut kind, k, kind_label(k)).changed() {
+                            app.run("warp.bone_set", json!({"element": el.0, "bone": bone_id.0, "kind": kind.key()}));
+                        }
+                    }
+                })
+                .response
+                .set_name(tr!("Warp bone kind"));
+            if ui
+                .add(egui::DragValue::new(&mut rigidity).range(0.1..=2.0).speed(0.05).max_decimals(2))
+                .named(tr!("Bone rigidity"))
+                .on_hover_text(tr!("How strongly this bone keeps the mesh rigid around it"))
+                .changed()
+            {
+                live(app, tr_noop!("Set Warp Bone"), "warp.bone_set", json!({"element": el.0, "bone": bone_id.0, "rigidity": rigidity}));
+            }
+        });
+    }
     ui.horizontal_wrapped(|ui| {
+        if let Some((el, bone)) = app.warp_bone.filter(|(el, _)| *el == id)
+            && ui.button(tr!("Remove Bone")).named(tr!("Remove warp bone")).on_hover_text(tr!("Removes the selected bone across all keyframes (Delete)")).clicked()
+        {
+            app.run("warp.bone_remove", json!({"element": el.0, "bone": bone.0}));
+            app.warp_bone = None;
+        }
         if let Some((el, pin)) = app.warp_pin.filter(|(el, _)| *el == id)
             && ui.button(tr!("Remove Pin")).named(tr!("Remove warp pin")).on_hover_text(tr!("Removes the picked pin from every keyframe (Delete)")).clicked()
         {
@@ -3076,9 +3155,10 @@ fn warp_props(app: &mut App, ui: &mut egui::Ui, target: Option<anicraft_engine::
         if ui.button(tr!("Remove Warp")).named(tr!("Remove warp")).on_hover_text(tr!("Takes the mesh and its pins off the artwork on every keyframe: it shows as drawn again")).clicked() {
             app.run("warp.remove", json!({"element": id.0}));
             app.warp_pin = None;
+            app.warp_bone = None;
         }
     });
-    ui.label(text(Type::Caption, tr!("Drag pins with the Asset Warp tool to bend the artwork; a pin moved at another frame keys it, and pins tween.")));
+    ui.label(text(Type::Caption, tr!("Drag pins with Asset Warp to bend; Shift+drag between pins (or enable Link mode) to attach Soft or Hard bones.")));
 }
 
 fn bone_props(app: &mut App, ui: &mut egui::Ui, id: anicraft_engine::doc::BoneId) {
@@ -3281,6 +3361,26 @@ fn document_props(app: &mut App, ui: &mut egui::Ui) {
                 live(app, tr_noop!("Stage colour"), "doc.set_stage", json!({"background": hex(bg)}));
             }
             ui.label(text(Type::Data, trn!("{n} frame", "{n} frames", app.s.frame_count())).color(T.text_faint));
+        });
+        let mut unit = st.unit;
+        row_prose(ui, tr!("Units"), |ui| {
+            egui::ComboBox::from_id_salt("prop_doc_unit")
+                .selected_text(crate::i18n::t(crate::doc_settings::unit_label(unit)))
+                .width(crate::theme::fit(ui, 150.0))
+                .show_ui(ui, |ui| {
+                    for u in anicraft_engine::doc::RulerUnit::ALL {
+                        if ui.selectable_value(&mut unit, u, crate::i18n::t(crate::doc_settings::unit_label(u))).clicked() && u != st.unit {
+                            live(app, tr_noop!("Document units"), "doc.set_stage", json!({"unit": u.key()}));
+                        }
+                    }
+                })
+                .response
+                .on_hover_text(tr!("Units used for rulers and the Info panel"))
+                .set_name(tr!("Ruler units"));
+            if st.unit != anicraft_engine::doc::RulerUnit::Px {
+                // i18n-exempt: converted stage size readout
+                ui.label(text(Type::DataSmall, format!("{} × {}{}", st.unit.format_value(w as f32), st.unit.format_value(h as f32), st.unit.suffix())).color(T.text_dim));
+            }
         });
         // The document class, in documents that use scripts (kept, not run; ADR 0013).
         if crate::actions_panel::scripted(&app.s.doc) {
@@ -3825,8 +3925,23 @@ fn tool_props(app: &mut App, ui: &mut egui::Ui) {
     if !fills && !brush_line {
         // The width profile new strokes get.
         let current = st.profile();
-        if let Some(pick) = profile_picker(ui, ProfileRow::Tool, current.as_ref(), false) {
-            st.set_profile(pick);
+        let saved = app.s.doc.width_profiles.clone();
+        if let Some(pick) = profile_picker(ui, ProfileRow::Tool, current.as_ref(), &saved, false) {
+            match pick {
+                ProfilePick::BuiltIn(pr) => {
+                    st.set_profile(pr);
+                }
+                ProfilePick::Custom(sp) => {
+                    st.set_custom_profile(sp.profile());
+                }
+                ProfilePick::SaveCurrent(name, prof) => {
+                    let pts: Vec<_> = prof.points().iter().map(|q| [q.t, q.left, q.right]).collect();
+                    app.run("stroke.save_width_profile", json!({"name": name, "points": pts}));
+                }
+                ProfilePick::DeleteSaved(name) => {
+                    app.run("stroke.delete_width_profile", json!({"name": name}));
+                }
+            }
         }
         // And their style, caps and joins (with the params the commands take).
         if let Some(edit) = line_style_rows(ui, ProfileRow::Tool, &st.line, false)
@@ -4022,18 +4137,41 @@ enum ProfileRow {
     Tool,
 }
 
-/// The Width row: a profile menu with a picture of each built-in. Returns the one picked.
-fn profile_picker(ui: &mut egui::Ui, which: ProfileRow, current: Option<&anicraft_engine::doc::WidthProfile>, differs: bool) -> Option<anicraft_engine::doc::ProfilePreset> {
+enum ProfilePick {
+    BuiltIn(anicraft_engine::doc::ProfilePreset),
+    Custom(anicraft_engine::doc::NamedWidthProfile),
+    SaveCurrent(String, anicraft_engine::doc::WidthProfile),
+    DeleteSaved(String),
+}
+
+/// The Width row: built-ins, saved custom width profiles (with previews), and save/delete actions.
+fn profile_picker(
+    ui: &mut egui::Ui,
+    which: ProfileRow,
+    current: Option<&anicraft_engine::doc::WidthProfile>,
+    saved: &[anicraft_engine::doc::NamedWidthProfile],
+    differs: bool,
+) -> Option<ProfilePick> {
     use anicraft_engine::doc::ProfilePreset;
     let preset = match current {
         None => Some(ProfilePreset::Uniform),
         Some(p) => p.preset(),
     };
-    let label = preset.map_or_else(|| trn!("Custom ({n} point)", "Custom ({n} points)", current.map_or(0, |p| p.points().len())), |p| crate::i18n::t(p.label()).to_string());
+    let saved_match = if preset.is_none() {
+        current.and_then(|c| saved.iter().find(|s| s.profile().as_ref() == Some(c)))
+    } else {
+        None
+    };
+    let label = preset
+        .map(|p| crate::i18n::t(p.label()).to_string())
+        .or_else(|| saved_match.map(|s| s.name.clone()))
+        .unwrap_or_else(|| trn!("Custom ({n} point)", "Custom ({n} points)", current.map_or(0, |p| p.points().len())));
     let mut picked = None;
+    let menu = ui.scope_id().with(which);
+    let open_id = menu.with("save_open");
+    let name_id = menu.with("save_name");
     row_prose(ui, tr!("Width"), |ui| {
         profile_preview(ui, current, vec2(44.0, 12.0), T.text_dim, None);
-        let menu = ui.scope_id().with(which);
         egui::ComboBox::from_id_salt(menu).width(crate::theme::fit(ui, 150.0)).selected_text(label).show_ui(ui, |ui| {
             for pr in ProfilePreset::ALL {
                 let on = preset == Some(pr);
@@ -4044,15 +4182,64 @@ fn profile_picker(ui: &mut egui::Ui, which: ProfileRow, current: Option<&anicraf
                     pic.clicked() || lab.clicked()
                 });
                 if r.inner && (!on || differs) {
-                    picked = Some(pr);
+                    picked = Some(ProfilePick::BuiltIn(pr));
+                }
+            }
+            if !saved.is_empty() {
+                ui.separator();
+                for sp in saved {
+                    let on = saved_match.is_some_and(|m| m.name == sp.name);
+                    let prof = sp.profile();
+                    ui.horizontal(|ui| {
+                        let pic = profile_preview(ui, prof.as_ref(), vec2(44.0, 12.0), if on { T.text } else { T.text_dim }, Some(&sp.name));
+                        let lab = ui.selectable_label(on, &sp.name);
+                        if crate::timeline::icon_button(ui, &tr!("Delete {name}", name = sp.name), None, Icon::Trash).clicked() {
+                            picked = Some(ProfilePick::DeleteSaved(sp.name.clone()));
+                            ui.close();
+                        } else if (pic.clicked() || lab.clicked()) && (!on || differs) {
+                            picked = Some(ProfilePick::Custom(sp.clone()));
+                        }
+                    });
                 }
             }
         })
         .response
         .on_hover_text(tr!("How the stroke's width varies along it. Shape it by hand with the Width tool (U)."))
         .set_name(tr!("Stroke width profile"));
+        if current.is_some()
+            && preset.is_none()
+            && saved_match.is_none()
+            && !ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false))
+            && ui.small_button(tr!("Save…")).on_hover_text(tr!("Save this variable-width profile into the document")).clicked()
+        {
+            ui.data_mut(|d| {
+                d.insert_temp(open_id, true);
+                d.insert_temp(name_id, tr!("Profile {n}", n = saved.len() + 1).to_string());
+            });
+        }
         mixed(ui, differs);
     });
+    if let Some(cur) = current.filter(|_| preset.is_none() && saved_match.is_none())
+        && ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false))
+    {
+        let mut draft = ui.data(|d| d.get_temp::<String>(name_id).unwrap_or_default());
+        row_prose(ui, "", |ui| {
+            let ed = egui::TextEdit::singleline(&mut draft).desired_width(110.0).hint_text(tr!("Profile name"));
+            let r = ui.add(ed).named(tr!("Width profile name"));
+            let clean = draft.trim().to_string();
+            let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !clean.is_empty();
+            if (ui.add_enabled(!clean.is_empty(), egui::Button::new(tr!("Save")).small()).clicked() || enter) && !clean.is_empty() {
+                picked = Some(ProfilePick::SaveCurrent(clean, cur.clone()));
+                ui.data_mut(|d| d.insert_temp(open_id, false));
+            }
+            if ui.small_button(tr!("Cancel")).clicked() {
+                ui.data_mut(|d| d.insert_temp(open_id, false));
+            }
+        });
+        if ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false)) {
+            ui.data_mut(|d| d.insert_temp(name_id, draft));
+        }
+    }
     picked
 }
 

@@ -51,9 +51,10 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
             }
         });
 
+        let unit = app.s.doc.stage.unit;
         form_row(ui, FORM_LABEL_DOCK, tr!("Cursor"), |ui| {
             if let Some(pos) = cursor {
-                let coords = format!("X {:.1}   Y {:.1}", pos.x, pos.y); // i18n-exempt: numeric coordinate pair
+                let coords = format!("X {}   Y {} {}", unit.format_value(pos.x), unit.format_value(pos.y), unit.short()); // i18n-exempt: numeric coordinate pair
                 ui.label(text(Type::Data, coords));
             } else {
                 let empty = "X —   Y —"; // i18n-exempt: empty numeric coordinate pair
@@ -68,7 +69,7 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
         let sb = app.s.selection_bounds();
         form_row(ui, FORM_LABEL_DOCK, tr!("Selection"), |ui| {
             if !sb.is_empty() {
-                let dims = format!("W {:.1}   H {:.1}", sb.width(), sb.height()); // i18n-exempt: numeric box dimensions
+                let dims = format!("W {}   H {} {}", unit.format_value(sb.width()), unit.format_value(sb.height()), unit.short()); // i18n-exempt: numeric box dimensions
                 ui.label(text(Type::Data, dims));
             } else {
                 ui.label(text(Type::Caption, tr!("None")));
@@ -76,7 +77,7 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
         });
         if !sb.is_empty() {
             form_row(ui, FORM_LABEL_DOCK, tr!("Origin"), |ui| {
-                let orig = format!("X {:.1}   Y {:.1}", sb.min.x, sb.min.y); // i18n-exempt: numeric origin pair
+                let orig = format!("X {}   Y {} {}", unit.format_value(sb.min.x), unit.format_value(sb.min.y), unit.short()); // i18n-exempt: numeric origin pair
                 ui.label(text(Type::Data, orig));
             });
         }
@@ -85,10 +86,13 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
         let stage = &app.s.doc.stage;
         form_row(ui, FORM_LABEL_DOCK, tr!("Stage"), |ui| {
             let fps_s = format!("{:.0}", stage.fps);
-            ui.label(text(
-                Type::Data,
-                tr!("{w} × {h} · {fps} fps", w = stage.width, h = stage.height, fps = fps_s),
-            ));
+            if unit == anicraft_engine::doc::RulerUnit::Px {
+                ui.label(text(Type::Data, tr!("{w} × {h} · {fps} fps", w = stage.width, h = stage.height, fps = fps_s)));
+            } else {
+                let dims = format!("{} × {}{} · {fps_s} fps", unit.format_value(stage.width as f32), unit.format_value(stage.height as f32), unit.suffix());
+                // i18n-exempt: physical stage dimensions and fps readout
+                ui.label(text(Type::Data, dims));
+            }
         });
     });
 }

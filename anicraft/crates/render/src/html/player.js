@@ -398,8 +398,10 @@ var AniCraft = (function () {
         // Text in several colours with filters comes as one item of pieces (`pp`), so the
         // pieces share one filter group (ADR 0085, ADR 0099).
         const pieces = Array.isArray(e.pp) ? e.pp : [[e.p, e.f === undefined ? -1 : e.f]];
-        for (const pc of pieces) {
+        for (let i = 0; i < pieces.length; i++) {
+          const pc = pieces[i];
           const it = { p: pc[0], m: xf, f: pc[1], s: e.s || null, sp: e.sp !== undefined ? e.sp : -1, k: e.k || null, eo: !!e.eo, c: color, clip: clip, masks: masks, group: group };
+          if (i === 0 && Array.isArray(e.lks)) it.lks = e.lks;
           dl.items.push(it);
           if (v) v.item(it);
         }
@@ -468,7 +470,7 @@ var AniCraft = (function () {
     // `rich`: the styles changed text is drawn in when a script set them (`htmlText`).
     // `rich`: the styles changed text is drawn in when a script set them (`htmlText`); `mx`:
     // the most characters the viewer may type now.
-    if (v.field) v.field({ tf: tf, name: name, m: xf, c: color, clip: clip, group: group, key: key, text: text, rich: text !== null && fs && fs.rich !== null ? fs.rich : null, mx: fieldMax(fs, tf), focused: focused, items: items });
+    if (v.field) v.field({ tf: tf, name: name, m: xf, c: color, clip: clip, group: group, key: key, text: text, rich: text !== null && fs && fs.rich !== null ? fs.rich : null, mx: fieldMax(fs, tf), focused: focused, items: items, lks: text === null && Array.isArray(tf.lks) ? tf.lks : null });
     else for (const it of items) v.item(it);
   }
 
@@ -1426,9 +1428,13 @@ var AniCraft = (function () {
       else if (st.scene + 1 < this.M.scenes.length) {
         scene = st.scene + 1;
         frame = 0;
-      } else {
+      } else if (this.M.loop !== false) {
         scene = 0;
         frame = 0;
+      } else {
+        scene = st.scene;
+        frame = st.root.frame;
+        st.root.playing = false;
       }
       if (scene !== st.scene || frame !== st.root.frame) {
         st.scene = scene;
@@ -2914,5 +2920,5 @@ var AniCraft = (function () {
     return s.replace(/[A-Z]/g, (c) => c.toLowerCase());
   }
 
-  return { Player: Player, evaluate: evaluate, applyEffect: applyEffect, recolours: recolours, mul: mul, meanScale: meanScale, finite: finite, htmlText: { parse: parseHtml, write: writeHtml }, restrictAllows: restrictAllows, fieldStyles: fieldStyles, fieldLayout: fieldLayout, embeddedFace: embeddedFace };
+  return { Player: Player, evaluate: evaluate, applyEffect: applyEffect, recolours: recolours, mul: mul, meanScale: meanScale, finite: finite, safeUrl: safeUrl, htmlText: { parse: parseHtml, write: writeHtml }, restrictAllows: restrictAllows, fieldStyles: fieldStyles, fieldLayout: fieldLayout, embeddedFace: embeddedFace };
 })();

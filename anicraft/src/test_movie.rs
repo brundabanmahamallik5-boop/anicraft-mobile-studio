@@ -138,6 +138,16 @@ pub struct TestMovie {
     pub last_pos: Option<egui::Pos2>,
     /// Scene index when opened via Control › Test Scene (`None`: whole movie).
     pub scene: Option<usize>,
+    /// Stage zoom preset (Fit / 50% / 100% / 150% / 200%).
+    pub zoom: crate::prefs::TestMovieZoom,
+    /// Fullscreen preview mode (`F11`).
+    pub fullscreen: bool,
+    /// Last non-fullscreen inner size of the Test Movie window, in points.
+    pub last_size: Option<egui::Vec2>,
+    /// Clickable text links in the currently shown frame (stage bounds -> safe URL).
+    links: Vec<(anicraft_engine::geom::Rect, String)>,
+    /// Last link URL opened from clickable text (helps tests without launching a browser).
+    pub last_link: Option<String>,
     /// The input-method context: its generation, and the focused field and purpose it was made for.
     ime: Ime,
 }
@@ -214,11 +224,39 @@ fn open_at(app: &mut App, scene: Option<usize>) {
     let movie = Movie::start_seeded(&doc, if app.shot.is_some() { 0 } else { seed }, &mut runner);
     let name = app.s.path.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().into_owned());
     let skipped = anicraft_engine::player::kept_scripts(&doc).iter().filter(|k| !k.runs()).count();
-    // Show Hit Areas, and the window's size and place, stay as they were across a restart.
+    // Show Hit Areas, zoom, fullscreen, and the window's size and place stay across a restart.
     let old = app.test_movie.as_ref();
     let hit_areas = old.is_some_and(|t| t.hit_areas);
-    let (placement, last_pos) = (old.and_then(|t| t.placement), old.and_then(|t| t.last_pos));
-    let mut tm = TestMovie { doc, movie, paused: false, acc: 0.0, texture: None, shown: None, pointer: None, down: false, name, ms: 0.0, voices: Vec::new(), audio: false, skipped, focus: true, shift: false, hit_areas, placement, last_pos, scene, ime: Ime::default() };
+    let zoom = old.map_or(app.prefs.test_movie_zoom, |t| t.zoom);
+    let fullscreen = old.is_some_and(|t| t.fullscreen);
+    let (placement, last_pos, last_size) = (old.and_then(|t| t.placement), old.and_then(|t| t.last_pos), old.and_then(|t| t.last_size));
+    let mut tm = TestMovie {
+        doc,
+        movie,
+        paused: false,
+        acc: 0.0,
+        texture: None,
+        shown: None,
+        pointer: None,
+        down: false,
+        name,
+        ms: 0.0,
+        voices: Vec::new(),
+        audio: false,
+        skipped,
+        focus: true,
+        shift: false,
+        hit_areas,
+        placement,
+        last_pos,
+        scene,
+        zoom,
+        fullscreen,
+        last_size,
+        links: Vec::new(),
+        last_link: None,
+        ime: Ime::default(),
+    };
     // Sound only when there is some, and never in screenshot runs or tests.
     if sound::has_sounds(&tm.doc) && app.shot.is_none() {
         tm.resume(&mut app.sound);
@@ -271,6 +309,12 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         crate::platform::MovieHost::Window => own_window(app, ctx),
         crate::platform::MovieHost::Inside(why) => inside(app, ctx, why),
     };
+    if let Some(zoom) = app.test_movie.as_ref().map(|t| t.zoom)
+        && zoom != app.prefs.test_movie_zoom
+    {
+        app.prefs.test_movie_zoom = zoom;
+        app.save_prefs();
+    }
     if asked.close {
         close(app);
     } else if asked.restart {
@@ -338,16 +382,34 @@ pub fn output_panel(app: &mut App, ui: &mut egui::Ui) {
     });
 }
 
-/// Keeps where the window of its own is in the preferences, for next time (not in screenshot
-/// runs, and not where the system doesn't say where windows are).
+/// Keeps where the window of its own was (position & size) in the preferences, for next time (not
+/// in screenshot runs, and not where the system doesn't say where windows are).
 pub fn remember_place(app: &mut App) {
-    let Some(at) = app.test_movie.as_ref().and_then(|t| t.last_pos) else { return };
-    let at = [at.x.round(), at.y.round()];
-    if app.prefs.test_movie_pos == Some(at) || !crate::platform::window_positions() {
-        return;
+    let Some(tm) = app.test_movie.as_ref() else { return };
+    let mut changed = false;
+    if crate::platform::window_positions()
+        && let Some(at) = tm.last_pos
+    {
+        let at = [at.x.round(), at.y.round()];
+        if app.prefs.test_movie_pos != Some(at) {
+            app.prefs.test_movie_pos = Some(at);
+            changed = true;
+        }
     }
-    app.prefs.test_movie_pos = Some(at);
-    app.save_prefs();
+    if !tm.fullscreen
+        && let Some(sz) = tm.last_size
+        && sz.x >= 320.0
+        && sz.y >= 240.0
+    {
+        let sz = [sz.x.round(), sz.y.round()];
+        if app.prefs.test_movie_size != Some(sz) {
+            app.prefs.test_movie_size = Some(sz);
+            changed = true;
+        }
+    }
+    if changed {
+        app.save_prefs();
+    }
 }
 
 /// The id of the window of its own.
@@ -375,18 +437,27 @@ struct BodyAsked {
 fn own_window(app: &mut App, ctx: &egui::Context) -> Asked {
     let monitor = ctx.input(|i| i.viewport().monitor_size);
     let remembered = app.prefs.test_movie_pos.and_then(|p| crate::platform::usable_position(p, monitor));
+    let remembered_size = app.prefs.test_movie_size.map(|[w, h]| {
+        let mut sz = egui::vec2(w.max(MIN_SIZE[0]), h.max(MIN_SIZE[1]));
+        if let Some(m) = monitor.filter(|m| m.x > 0.0 && m.y > 0.0) {
+            sz.x = sz.x.min(m.x);
+            sz.y = sz.y.min(m.y);
+        }
+        sz
+    });
     let plugins = &app.s.plugins;
     let out = &mut app.sound;
     let shortcuts = &app.shortcuts;
     let Some(tm) = app.test_movie.as_mut() else { return Asked::default() };
     let stage = egui::vec2(tm.doc.stage.width as f32, tm.doc.stage.height as f32);
     // Worked out once the screen's size is known (not always on the very first frame).
+    let default_size = |mon| remembered_size.unwrap_or_else(|| window_size(stage, mon));
     let place = match (tm.placement, monitor) {
         (Some(p), _) => p,
-        (None, Some(_)) => *tm.placement.insert(Placement { size: window_size(stage, monitor), at: remembered }),
-        (None, None) => Placement { size: window_size(stage, None), at: remembered },
+        (None, Some(_)) => *tm.placement.insert(Placement { size: default_size(monitor), at: remembered }),
+        (None, None) => Placement { size: default_size(None), at: remembered },
     };
-    let mut builder = egui::ViewportBuilder::default().with_title(title(tm)).with_inner_size(place.size).with_min_inner_size(MIN_SIZE);
+    let mut builder = egui::ViewportBuilder::default().with_title(title(tm)).with_inner_size(place.size).with_min_inner_size(MIN_SIZE).with_fullscreen(tm.fullscreen);
     if let Some(at) = place.at.filter(|_| crate::platform::window_positions()) {
         builder = builder.with_position(at);
     }
@@ -399,10 +470,18 @@ fn own_window(app: &mut App, ctx: &egui::Context) -> Asked {
         if let Some(r) = outer {
             tm.last_pos = Some(r.min);
         }
+        if !tm.fullscreen {
+            let cr = ui.ctx().content_rect();
+            let sz = egui::vec2(cr.width(), cr.height());
+            if sz.x >= MIN_SIZE[0] && sz.y >= MIN_SIZE[1] {
+                tm.last_size = Some(sz);
+            }
+        }
         // Opened or restarted: the window comes to the front, with the keyboard.
         if tm.focus {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
         }
+        let was_fs = tm.fullscreen;
         let body_asked = if class == egui::ViewportClass::EmbeddedWindow {
             // egui's own stand-in, with no window system under it (tests): already in a window.
             crate::a11y::name_own_title_bar(ui, &title(tm));
@@ -411,6 +490,9 @@ fn own_window(app: &mut App, ctx: &egui::Context) -> Asked {
             let frame = egui::Frame::NONE.fill(T.panel).inner_margin(egui::Margin::same(10));
             egui::CentralPanel::default().frame(frame).show(ui, |ui| body(tm, plugins, out, ui, None)).inner
         };
+        if tm.fullscreen != was_fs {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(tm.fullscreen));
+        }
         asked.restart = body_asked.restart;
         asked.browser = body_asked.browser;
         // Its keys: Esc and Ctrl+W (⌘W) close it, Ctrl+Q (⌘Q) quits, and the app's shortcuts
@@ -432,23 +514,39 @@ fn own_window(app: &mut App, ctx: &egui::Context) -> Asked {
 fn inside(app: &mut App, ctx: &egui::Context, why: crate::platform::Inside) -> Asked {
     let plugins = &app.s.plugins;
     let out = &mut app.sound;
+    let saved_size = app.prefs.test_movie_size;
     let Some(tm) = app.test_movie.as_mut() else { return Asked::default() };
     let mut shown = true;
     let mut body_asked = BodyAsked::default();
     let (sw, sh) = (tm.doc.stage.width as f32, tm.doc.stage.height as f32);
     let default_w = 760.0f32;
     let default_h = default_w * sh / sw.max(1.0) + 190.0;
+    let init_size = saved_size.unwrap_or([default_w, default_h]);
     let title = title(tm);
     let note = why.note().map(crate::i18n::t);
-    let win = crate::windows::new(ctx, title.clone())
+    let mut win_builder = crate::windows::new(ctx, title.clone())
         .id(egui::Id::unique("test_movie"))
         .open(&mut shown)
         .collapsible(false)
-        .resizable(true)
-        .default_size([default_w, default_h])
-        .default_pos(ctx.content_rect().center() - egui::vec2(default_w * 0.5 + 120.0, default_h * 0.5))
-        .min_size([320.0, 260.0])
-        .show(ctx, |ui| body_asked = body(tm, plugins, out, ui, note));
+        .min_size([320.0, 260.0]);
+    if tm.fullscreen {
+        let cr = ctx.content_rect();
+        win_builder = win_builder.resizable(false).fixed_pos(cr.min).fixed_size(egui::vec2(cr.width(), cr.height()));
+    } else {
+        win_builder = win_builder
+            .resizable(true)
+            .default_size(init_size)
+            .default_pos(ctx.content_rect().center() - egui::vec2(init_size[0] * 0.5 + 120.0, init_size[1] * 0.5));
+    }
+    let win = win_builder.show(ctx, |ui| body_asked = body(tm, plugins, out, ui, note));
+    if !tm.fullscreen
+        && let Some(r) = &win
+    {
+        let sz = egui::vec2(r.response.rect.width(), r.response.rect.height());
+        if sz.x >= 320.0 && sz.y >= 260.0 {
+            tm.last_size = Some(sz);
+        }
+    }
     crate::a11y::name_title_bar(&win, &title);
     // Esc closes it from anywhere in the editor, as it always has; Ctrl+W (⌘W) while the movie
     // has the keyboard.
@@ -458,10 +556,17 @@ fn inside(app: &mut App, ctx: &egui::Context, why: crate::platform::Inside) -> A
 
 /// The window's contents, wherever it is: the controls, the movie under the pointer and the
 /// keyboard, and the Output. Returns requested actions (Restart / Test in Browser).
+fn link_at(tm: &TestMovie, p: Vec2) -> Option<String> {
+    tm.links.iter().rev().find(|(r, _)| r.inflate(2.0).contains(p)).map(|(_, u)| u.clone())
+}
+
 fn body(tm: &mut TestMovie, plugins: &anicraft_engine::plugins::Registry, out: &mut crate::sound::SoundOut, ui: &mut egui::Ui, note: Option<&str>) -> BodyAsked {
     let ctx = ui.ctx().clone();
     let mut restart = false;
     let mut browser = false;
+    if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F11)) {
+        tm.fullscreen = !tm.fullscreen;
+    }
     let (sw, sh) = (tm.doc.stage.width as f32, tm.doc.stage.height as f32);
     // ---- controls ----
     ui.horizontal(|ui| {
@@ -499,6 +604,17 @@ fn body(tm: &mut TestMovie, plugins: &anicraft_engine::plugins::Registry, out: &
         ui.add_space(8.0);
         ui.checkbox(&mut tm.hit_areas, tr!("Show hit areas")).on_hover_text(tr!("Draw where each button answers the pointer (its Hit frame) over the movie"));
         ui.add_space(6.0);
+        egui::ComboBox::from_id_salt("test_movie_zoom").selected_text(tm.zoom.label()).width(crate::theme::fit(ui, 72.0)).show_ui(ui, |ui| {
+            for z in crate::prefs::TestMovieZoom::ALL {
+                ui.selectable_value(&mut tm.zoom, z, z.label());
+            }
+        })
+        .response
+        .on_hover_text(tr!("Preview zoom level"));
+        let fs_label = if tm.fullscreen { tr!("Exit fullscreen") } else { tr!("Fullscreen") };
+        if ui.selectable_label(tm.fullscreen, fs_label).on_hover_text(tr!("Fill the screen with this preview (F11)")).clicked() {
+            tm.fullscreen = !tm.fullscreen;
+        }
         if ui.button(tr!("Test in Browser")).on_hover_text(tr!("Open this preview in a browser tab (HTML5 Canvas)")).clicked() {
             browser = true;
         }
@@ -512,12 +628,58 @@ fn body(tm: &mut TestMovie, plugins: &anicraft_engine::plugins::Registry, out: &
         ui.label(text(Type::Caption, note).color(T.text_dim));
     }
     ui.add_space(4.0);
-    // ---- the movie, fitted to the window, with the pointer ----
+    // ---- the movie, at the chosen zoom, with the pointer ----
     let output_h = 120.0f32.min(ui.available_height() * 0.4);
     let avail = egui::vec2(ui.available_width(), (ui.available_height() - output_h - 40.0).max(60.0));
-    let k = (avail.x / sw.max(1.0)).min(avail.y / sh.max(1.0)).max(0.01);
+    let fit_k = (avail.x / sw.max(1.0)).min(avail.y / sh.max(1.0)).max(0.01);
+    let k = tm.zoom.factor().unwrap_or(fit_k).max(0.01);
     let size = egui::vec2(sw * k, sh * k);
-    let (outer, _) = ui.allocate_exact_size(egui::vec2(avail.x, size.y), egui::Sense::hover());
+    if tm.zoom == crate::prefs::TestMovieZoom::Fit {
+        let (outer, _) = ui.allocate_exact_size(egui::vec2(avail.x, size.y), egui::Sense::hover());
+        stage_surface(tm, plugins, out, ui, &ctx, outer, size, k, sw, sh);
+    } else {
+        egui::ScrollArea::both().id_salt("test_movie_stage").max_width(avail.x).max_height(avail.y).auto_shrink([false, false]).show(ui, |ui| {
+            let (outer, _) = ui.allocate_exact_size(egui::vec2(avail.x.max(size.x), avail.y.max(size.y)), egui::Sense::hover());
+            stage_surface(tm, plugins, out, ui, &ctx, outer, size, k, sw, sh);
+        });
+    }
+    // ---- output ----
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.label(text(Type::Heading, tr!("Output")));
+        let n = tm.movie.output.len();
+        ui.label(text(Type::Data, format!("{n}")).color(T.text_faint)).on_hover_text(tr!("Lines written"));
+        // Kept scripts that don't run (ADR 0013) are counted once here, not every
+        // time they pass; the Output's first lines say which and why.
+        if tm.skipped > 0 {
+            let what = trn!("{n} frame script doesn't run", "{n} frame scripts don't run", tm.skipped);
+            ui.label(text(Type::Caption, what).color(T.error)).on_hover_text(tr!("Kept with the document, but outside the ActionScript 3.0 subset AniCraft runs (or on a timeline that doesn't run scripts). The first Output lines say why; the Actions panel shows each problem in place."));
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.add_enabled(n > 0, egui::Button::new(tr!("Clear"))).clicked() {
+                tm.movie.output.clear();
+            }
+        });
+    });
+    egui::Frame::NONE.fill(T.field).inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("test_movie_output").max_height(output_h).auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            if tm.movie.output.is_empty() {
+                ui.label(text(Type::Caption, tr!("Trace actions, frame-script logs and anything that couldn't run appear here.")));
+            }
+            for (tick, line) in &tm.movie.output {
+                ui.horizontal(|ui| {
+                    ui.label(text(Type::DataSmall, format!("{tick:>5}")).color(T.text_faint));
+                    ui.label(text(Type::Data, line.as_str()));
+                });
+            }
+        });
+    });
+    BodyAsked { restart, browser }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn stage_surface(tm: &mut TestMovie, plugins: &anicraft_engine::plugins::Registry, out: &mut crate::sound::SoundOut, ui: &mut egui::Ui, ctx: &egui::Context, outer: egui::Rect, size: egui::Vec2, k: f32, sw: f32, sh: f32) {
     let rect = egui::Rect::from_center_size(outer.center(), size);
     // The text fields, for screen readers: made before the movie surface so the surface keeps
     // the pointer (ADR 0066).
@@ -538,6 +700,7 @@ fn body(tm: &mut TestMovie, plugins: &anicraft_engine::plugins::Registry, out: &
     let latest = ui.input(|i| i.pointer.latest_pos());
     let inside = resp.hover_pos().is_some_and(|p| rect.contains(p));
     let down = resp.is_pointer_button_down_on();
+    let mut clicked_stage: Option<Vec2> = None;
     if let Some(p) = latest.map(to_stage) {
         if inside && tm.pointer != Some(p) {
             events.push(Event::Move(p));
@@ -551,6 +714,9 @@ fn body(tm: &mut TestMovie, plugins: &anicraft_engine::plugins::Registry, out: &
         // Released off the movie: an Up out there, which clicks nothing.
         if !down && tm.down {
             events.push(Event::Up(p));
+            if inside {
+                clicked_stage = Some(p);
+            }
         }
         tm.pointer = inside.then_some(p);
     }
@@ -599,9 +765,18 @@ fn body(tm: &mut TestMovie, plugins: &anicraft_engine::plugins::Registry, out: &
     let focus_moves = events.iter().filter(|e| matches!(e, Event::Down(_) | Event::KeyDown(9))).count();
     tm.movie.input(&tm.doc, &events, &mut runner);
     tm.feed(out);
-    if inside && tm.movie.state.hover.is_some() {
+    if let Some(p) = clicked_stage
+        && tm.movie.state.hover.is_none()
+        && let Some(url) = link_at(tm, p)
+        && let Some(safe) = anicraft_engine::doc::safe_url(&url).filter(|s| !s.is_empty())
+    {
+        tm.last_link = Some(safe.clone());
+        ctx.open_url(egui::OpenUrl::new_tab(safe));
+    }
+    if inside && (tm.movie.state.hover.is_some() || tm.pointer.is_some_and(|p| link_at(tm, p).is_some())) {
         ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-    } else if inside && let Some(p) = tm.pointer
+    } else if inside
+        && let Some(p) = tm.pointer
         && anicraft_engine::doc::player::field_at(&tm.doc, &tm.movie.state, p).is_some()
     {
         ctx.set_cursor_icon(egui::CursorIcon::Text);
@@ -617,6 +792,7 @@ fn body(tm: &mut TestMovie, plugins: &anicraft_engine::plugins::Registry, out: &
         ctx.output_mut(|o| o.ime = Some(ime));
     }
     // ---- time: the document's frame rate, kept by the sound while it plays ----
+    let mut runner = ScriptRunner::new(plugins);
     if !tm.paused {
         let fps = f64::from(tm.doc.stage.fps.max(1.0));
         let rate = f64::from(out.rate().max(1));
@@ -650,6 +826,15 @@ fn body(tm: &mut TestMovie, plugins: &anicraft_engine::plugins::Registry, out: &
     if stale {
         let t0 = web_time::Instant::now();
         let mut dl = evaluate_player(&tm.doc, &tm.movie.state);
+        tm.links = dl
+            .links
+            .iter()
+            .filter_map(|(ix, url)| {
+                let item = dl.items.get(*ix as usize)?;
+                let safe = anicraft_engine::doc::safe_url(url).filter(|s| !s.is_empty())?;
+                Some((item.path.bounds().transformed(&item.transform), safe))
+            })
+            .collect();
         if tm.hit_areas {
             let (tint, alpha) = crate::theme::hit_area();
             dl.append(anicraft_engine::doc::player::hit_overlay(&tm.doc, &tm.movie.state, tint, alpha));
@@ -669,39 +854,6 @@ fn body(tm: &mut TestMovie, plugins: &anicraft_engine::plugins::Registry, out: &
     if let Some(t) = &tm.texture {
         ui.painter().image(t.id(), rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
     }
-    // ---- output ----
-    ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        ui.label(text(Type::Heading, tr!("Output")));
-        let n = tm.movie.output.len();
-        ui.label(text(Type::Data, format!("{n}")).color(T.text_faint)).on_hover_text(tr!("Lines written"));
-        // Kept scripts that don't run (ADR 0013) are counted once here, not every
-        // time they pass; the Output's first lines say which and why.
-        if tm.skipped > 0 {
-            let what = trn!("{n} frame script doesn't run", "{n} frame scripts don't run", tm.skipped);
-            ui.label(text(Type::Caption, what).color(T.error)).on_hover_text(tr!("Kept with the document, but outside the ActionScript 3.0 subset AniCraft runs (or on a timeline that doesn't run scripts). The first Output lines say why; the Actions panel shows each problem in place."));
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.add_enabled(n > 0, egui::Button::new(tr!("Clear"))).clicked() {
-                tm.movie.output.clear();
-            }
-        });
-    });
-    egui::Frame::NONE.fill(T.field).inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
-        egui::ScrollArea::vertical().id_salt("test_movie_output").max_height(output_h).auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            if tm.movie.output.is_empty() {
-                ui.label(text(Type::Caption, tr!("Trace actions, frame-script logs and anything that couldn't run appear here.")));
-            }
-            for (tick, line) in &tm.movie.output {
-                ui.horizontal(|ui| {
-                    ui.label(text(Type::DataSmall, format!("{tick:>5}")).color(T.text_faint));
-                    ui.label(text(Type::Data, line.as_str()));
-                });
-            }
-        });
-    });
-    BodyAsked { restart, browser }
 }
 
 /// `--open testtext` (screenshots): a name typed into the name field and Enter pressed (the
@@ -977,5 +1129,36 @@ mod tests {
         }
         assert_eq!(anicraft_engine::doc::actions::as3::ir::key_code("LEFT"), key_code(K::ArrowLeft));
         assert_eq!(anicraft_engine::doc::actions::as3::ir::key_code("NUMBER_7"), key_code(K::Num7));
+    }
+
+    #[test]
+    fn zoom_fullscreen_size_memory_and_clickable_text_links() {
+        let ctx = egui::Context::default();
+        ctx.set_embed_viewports(false);
+        let mut s = anicraft_engine::Session::default();
+        // Add static text with a clickable HTTPS link in the center of the stage.
+        let v = s.execute("text.create", &json!({"x": 100, "y": 100, "text": "Open link", "size": 48, "url": "https://example.org/docs"})).unwrap();
+        assert!(v["element"].is_u64());
+        let mut app = App::with_context(&ctx, s, Some(std::path::PathBuf::from("unused.png")));
+        app.prefs.test_movie_window = false;
+        app.prefs.test_movie_zoom = crate::prefs::TestMovieZoom::Pct150;
+        open(&mut app);
+        frame(&ctx, &mut app, vec![]);
+        let tm = app.test_movie.as_ref().unwrap();
+        assert_eq!(tm.zoom, crate::prefs::TestMovieZoom::Pct150);
+        assert!(!tm.links.is_empty(), "text link extracted from DisplayList");
+        let (r, url) = &tm.links[0];
+        assert_eq!(url, "https://example.org/docs");
+        let mid = r.center();
+        assert_eq!(link_at(tm, mid).as_deref(), Some("https://example.org/docs"));
+        // Pressing F11 toggles fullscreen in Test Movie.
+        frame(&ctx, &mut app, vec![key(egui::Key::F11, true)]);
+        assert!(app.test_movie.as_ref().unwrap().fullscreen);
+        frame(&ctx, &mut app, vec![key(egui::Key::F11, true)]);
+        assert!(!app.test_movie.as_ref().unwrap().fullscreen);
+        // Remembered non-fullscreen size persists on close.
+        app.test_movie.as_mut().unwrap().last_size = Some(egui::vec2(820.0, 560.0));
+        close(&mut app);
+        assert_eq!(app.prefs.test_movie_size, Some([820.0, 560.0]));
     }
 }

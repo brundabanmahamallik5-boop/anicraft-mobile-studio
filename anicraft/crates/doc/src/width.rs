@@ -269,6 +269,46 @@ impl ProfilePreset {
     }
 }
 
+/// Longest saved width profile name.
+pub const MAX_WIDTH_PROFILE_NAME: usize = 64;
+/// Most saved custom width profiles kept in one document.
+pub const MAX_SAVED_WIDTH_PROFILES: usize = 64;
+
+/// A custom variable-width stroke profile saved by name inside the document (P-032).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NamedWidthProfile {
+    pub name: String,
+    pub points: Vec<WidthPoint>,
+}
+
+impl NamedWidthProfile {
+    pub fn sanitized(name: &str, points: Vec<WidthPoint>) -> Option<NamedWidthProfile> {
+        let clean: String = name.trim().chars().take(MAX_WIDTH_PROFILE_NAME).collect();
+        if clean.is_empty() {
+            return None;
+        }
+        let prof = WidthProfile::new(points)?;
+        Some(NamedWidthProfile { name: clean, points: prof.points().to_vec() })
+    }
+
+    pub fn profile(&self) -> Option<WidthProfile> {
+        WidthProfile::new(self.points.clone())
+    }
+}
+
+pub fn sanitize_width_profiles(list: Vec<NamedWidthProfile>) -> Vec<NamedWidthProfile> {
+    let mut out: Vec<NamedWidthProfile> = Vec::new();
+    for item in list.into_iter().take(MAX_SAVED_WIDTH_PROFILES * 2) {
+        let Some(clean) = NamedWidthProfile::sanitized(&item.name, item.points) else { continue };
+        if let Some(slot) = out.iter_mut().find(|p| p.name.eq_ignore_ascii_case(&clean.name)) {
+            *slot = clean;
+        } else if out.len() < MAX_SAVED_WIDTH_PROFILES {
+            out.push(clean);
+        }
+    }
+    out
+}
+
 impl WidthProfile {
     /// This profile carried onto a piece of its stroke (ADR 0093): the piece runs along the
     /// stretches `spans` of `path` (the stroke's path, in path positions: `k + t` is parameter

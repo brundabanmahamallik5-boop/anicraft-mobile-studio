@@ -304,14 +304,39 @@ fn major_step(zoom: f32) -> f32 {
     STEPS.into_iter().find(|s| s * zoom >= 56.0).unwrap_or(50_000.0)
 }
 
+/// Step between labelled ticks in display units (allows fractional unit steps like `0.25 in`).
+fn major_step_unit(unit: anicraft_engine::doc::RulerUnit, zoom: f32) -> f32 {
+    if matches!(unit, anicraft_engine::doc::RulerUnit::Px | anicraft_engine::doc::RulerUnit::Pt) {
+        return major_step(zoom);
+    }
+    const FRAC_STEPS: [f32; 21] = [0.1, 0.2, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 25.0, 50.0, 100.0, 200.0, 250.0, 500.0, 1_000.0, 2_000.0, 2_500.0, 5_000.0, 10_000.0, 20_000.0];
+    let unit_zoom = zoom * unit.px_per_unit();
+    FRAC_STEPS.into_iter().find(|s| s * unit_zoom >= 56.0).unwrap_or(50_000.0)
+}
+
 /// Ticks between labelled ones, as many as stay at least 5 screen points apart.
 fn minor_count(major: f32, zoom: f32) -> f32 {
     [10.0, 5.0, 2.0].into_iter().find(|n| major / n * zoom >= 5.0 && (major / n).fract() == 0.0).unwrap_or(1.0)
 }
 
+fn minor_count_unit(unit: anicraft_engine::doc::RulerUnit, major: f32, zoom: f32) -> f32 {
+    if matches!(unit, anicraft_engine::doc::RulerUnit::Px | anicraft_engine::doc::RulerUnit::Pt) {
+        return minor_count(major, zoom);
+    }
+    let unit_zoom = zoom * unit.px_per_unit();
+    [10.0, 5.0, 4.0, 2.0].into_iter().find(|n| major / n * unit_zoom >= 5.0).unwrap_or(1.0)
+}
+
+fn format_unit_tick(v: f32) -> String {
+    let v = if v.abs() < 1e-4 { 0.0 } else { v };
+    if (v - v.round()).abs() < 1e-3 { format!("{}", v.round() as i64) } else if (v * 10.0 - (v * 10.0).round()).abs() < 1e-3 { format!("{v:.1}") } else { format!("{v:.2}") }
+}
+
 /// Both rulers, the corner where they meet, and the pointer's place on each.
 pub fn paint(app: &App, ui: &egui::Ui, bars: &Bars, geo: Geo, pointer: Option<Pos2>) {
     let painter = ui.painter();
+    let unit = app.s.doc.stage.unit;
+    let px_per_unit = unit.px_per_unit();
     let origin = app.ruler_origin_drag.unwrap_or(app.s.aids.ruler_origin);
     if let Some(c) = bars.corner {
         painter.rect_filled(c, 0.0, T.panel_alt);
@@ -331,7 +356,7 @@ pub fn paint(app: &App, ui: &egui::Ui, bars: &Bars, geo: Geo, pointer: Option<Po
         cp.line_segment([pos2(sx, geo.canvas.min.y), pos2(sx, geo.canvas.max.y)], s);
         cp.line_segment([pos2(geo.canvas.min.x, sy), pos2(geo.canvas.max.x, sy)], s);
         // i18n-exempt: numeric stage coordinates while dragging ruler origin
-        let tip = format!("{:.0}, {:.0}", ox, oy);
+        let tip = format!("{}, {}{}", unit.format_value(ox), unit.format_value(oy), unit.suffix());
         cp.text(pos2(sx + 6.0, sy + 6.0), Align2::LEFT_TOP, tip, font(Type::DataSmall), T.accent_text);
     }
     for (rect, horizontal) in [(bars.top, true), (bars.left, false)] {
@@ -339,22 +364,25 @@ pub fn paint(app: &App, ui: &egui::Ui, bars: &Bars, geo: Geo, pointer: Option<Po
         let p = painter.with_clip_rect(rect);
         p.rect_filled(rect, 0.0, T.panel_alt);
         let (lo, hi, o) = if horizontal { (rect.min.x, rect.max.x, geo.origin.x + origin[0] * geo.zoom) } else { (rect.min.y, rect.max.y, geo.origin.y + origin[1] * geo.zoom) };
-        let major = major_step(geo.zoom);
-        let n = minor_count(major, geo.zoom);
+        let major = major_step_unit(unit, geo.zoom);
+        let n = minor_count_unit(unit, major, geo.zoom);
         let minor = major / n;
-        let (first, last) = (((lo - o) / geo.zoom / minor).floor(), ((hi - o) / geo.zoom / minor).ceil());
+        let unit_zoom = geo.zoom * px_per_unit;
+        let (first, last) = (((lo - o) / unit_zoom / minor).floor(), ((hi - o) / unit_zoom / minor).ceil());
         if first.is_finite() && last.is_finite() && last - first <= MAX_LINES as f32 {
             let mut k = first;
             while k <= last {
                 let v = k * minor;
-                let s = o + v * geo.zoom;
-                let at_major = (k / n).fract() == 0.0;
-                let half = n >= 2.0 && ((k * 2.0) / n).fract() == 0.0;
+                let s = o + v * unit_zoom;
+                let rem = (k / n).fract().abs();
+                let at_major = rem < 1e-4 || (1.0 - rem) < 1e-4;
+                let half_rem = ((k * 2.0) / n).fract().abs();
+                let half = n >= 2.0 && (half_rem < 1e-4 || (1.0 - half_rem) < 1e-4);
                 let len = if at_major { RULER * 0.7 } else if half { RULER * 0.4 } else { RULER * 0.22 };
                 let (a, b) = if horizontal { (pos2(s, rect.max.y - len), pos2(s, rect.max.y)) } else { (pos2(rect.max.x - len, s), pos2(rect.max.x, s)) };
                 p.line_segment([a, b], Stroke::new(1.0, T.text_faint));
                 if at_major {
-                    let label = format!("{}", v.round() as i64);
+                    let label = format_unit_tick(v);
                     if horizontal {
                         p.text(pos2(s + 3.0, rect.min.y + 1.0), Align2::LEFT_TOP, label, font(Type::DataSmall), T.text_dim);
                     } else {
@@ -458,5 +486,22 @@ mod tests {
             let minor = major / minor_count(major, zoom);
             assert!(minor * zoom >= 5.0 || minor == major, "zoom {zoom}: minor {minor}");
         }
+    }
+
+    #[test]
+    fn ruler_ticks_adapt_to_inches_and_centimeters() {
+        use anicraft_engine::doc::RulerUnit;
+        for unit in RulerUnit::ALL {
+            for zoom in [0.25f32, 1.0, 4.0] {
+                let major = major_step_unit(unit, zoom);
+                let step_px = major * unit.px_per_unit();
+                assert!(step_px * zoom >= 56.0 || major == 50_000.0, "{unit:?} @ {zoom}");
+                let n = minor_count_unit(unit, major, zoom);
+                let minor_px = step_px / n;
+                assert!(minor_px * zoom >= 5.0 || n == 1.0, "{unit:?} minor @ {zoom}");
+            }
+        }
+        assert_eq!(format_unit_tick(1.5), "1.5");
+        assert_eq!(format_unit_tick(-0.00001), "0");
     }
 }

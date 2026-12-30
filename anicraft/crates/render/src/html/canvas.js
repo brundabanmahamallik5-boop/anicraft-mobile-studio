@@ -16,6 +16,8 @@
   if (!data || !canvas || !canvas.getContext) return;
   const movie = JSON.parse(data.textContent);
   const W = movie.stage.w, H = movie.stage.h, fit = movie.fit !== false;
+  const scaleMode = movie.scale || (fit ? "fit" : "none");
+  let linkRects = [];
   const ctx = canvas.getContext("2d");
   const paths = movie.paths.map((d) => new Path2D(d));
   const images = movie.images.map((src) => {
@@ -63,17 +65,38 @@
   let scale = 1;
   function resize() {
     const dpr = window.devicePixelRatio || 1;
+    const aw = Math.max(window.innerWidth, 1), ah = Math.max(window.innerHeight, 1);
     let w = W, h = H;
-    if (fit) {
-      const k = Math.min(window.innerWidth / W, window.innerHeight / H);
+    let ks = 1;
+    if (scaleMode === "fit") {
+      const k = Math.min(aw / W, ah / H);
       if (k > 0 && Number.isFinite(k)) {
+        ks = k;
         w = W * k;
         h = H * k;
       }
+    } else if (scaleMode === "width") {
+      const k = aw / W;
+      if (k > 0 && Number.isFinite(k)) {
+        ks = k;
+        w = W * k;
+        h = H * k;
+      }
+    } else if (scaleMode === "height") {
+      const k = ah / H;
+      if (k > 0 && Number.isFinite(k)) {
+        ks = k;
+        w = W * k;
+        h = H * k;
+      }
+    } else if (scaleMode === "stretch") {
+      ks = Math.max(aw / W, ah / H);
+      w = aw;
+      h = ah;
     }
     canvas.style.width = w + "px";
     canvas.style.height = h + "px";
-    const bw = Math.max(1, Math.round(w * dpr)), bh = Math.max(1, Math.round(h * dpr));
+    const bw = Math.max(1, Math.round(W * ks * dpr)), bh = Math.max(1, Math.round(H * ks * dpr));
     if (canvas.width !== bw || canvas.height !== bh) {
       canvas.width = bw;
       canvas.height = bh;
@@ -590,7 +613,26 @@
     else if (!want && ours(active)) active.blur();
   }
 
+  function pushLinks(lks, m) {
+    for (const lk of lks) {
+      const u = AniCraft.safeUrl(lk[4]);
+      if (!u) continue;
+      const pts = [ptXf(m, lk[0], lk[1]), ptXf(m, lk[2], lk[1]), ptXf(m, lk[2], lk[3]), ptXf(m, lk[0], lk[3])];
+      const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+      linkRects.push([Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys), u]);
+    }
+  }
+
+  function linkAt(p) {
+    for (let i = linkRects.length - 1; i >= 0; i--) {
+      const r = linkRects[i];
+      if (p.x >= r[0] - 2 && p.x <= r[2] + 2 && p.y >= r[1] - 2 && p.y <= r[3] + 2) return r[4];
+    }
+    return null;
+  }
+
   function draw() {
+    linkRects = [];
     const stack = [{ ctx: ctx, canvas: canvas, x0: 0, y0: 0, w: canvas.width, h: canvas.height }];
     const seen = new Map();
     const masks = new Map();
@@ -610,6 +652,7 @@
       item: function (it) {
         const path = paths[it.p];
         if (!path || !AniCraft.finite(it.m)) return;
+        if (Array.isArray(it.lks) && it.masks === null) pushLinks(it.lks, it.m);
         if (filtering) trail.push("i" + it.p + "," + it.m.join(",") + "," + it.f + "," + (it.s ? it.s.join(",") : "") + "," + it.c.join(",") + "," + (it.k ? JSON.stringify(it.k) : "") + "," + it.eo + "," + it.masks);
         let L = top();
         if (it.masks !== null) {
@@ -680,6 +723,7 @@
         }
       },
       field: function (f) {
+        if (Array.isArray(f.lks)) pushLinks(f.lks, f.m);
         if (filtering) trail.push("t" + f.tf.p + "," + f.tf.r + "," + f.m.join(",") + "," + f.c.join(",") + "," + f.key + "," + JSON.stringify(f.text));
         drawField(top(), f, set, seen);
       },
@@ -856,7 +900,11 @@
   function pointer(type, e) {
     const p = stagePoint(e);
     report(player.input([{ type: type, x: p.x, y: p.y }]));
-    canvas.style.cursor = player.st.hover ? "pointer" : "default";
+    const link = linkAt(p);
+    canvas.style.cursor = player.st.hover || link ? "pointer" : "default";
+    if (type === "up" && !player.st.hover && link) {
+      window.open(link, "_blank", "noopener,noreferrer");
+    }
     draw();
   }
   canvas.addEventListener("pointermove", (e) => pointer("move", e));
@@ -914,6 +962,8 @@
   // Images first, so the first frame shows them.
   Promise.all(images.map((im) => (im.decode ? im.decode().catch(() => {}) : Promise.resolve()))).then(() => {
     report(player.start());
+    const pre = document.getElementById("anicraft-preloader");
+    if (pre) pre.style.display = "none";
     resize();
     requestAnimationFrame(tick);
   }).catch((e) => console.error("AniCraft: the movie couldn't start", e));

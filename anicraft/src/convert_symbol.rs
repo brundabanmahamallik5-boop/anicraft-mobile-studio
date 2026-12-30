@@ -202,7 +202,7 @@ fn registration_row(ui: &mut egui::Ui, reg: &mut Registration) {
                         ui.painter().rect_filled(rect.shrink(4.0), crate::theme::SQUARE, T.on_fill);
                     }
                     let label = crate::i18n::t(point.label());
-                    crate::a11y::control(ui, &resp, egui::accesskit::Role::RadioButton, &label, Some(active));
+                    crate::a11y::control(ui, &resp, egui::accesskit::Role::RadioButton, label, Some(active));
                     if resp.on_hover_text(label).clicked() {
                         *reg = point;
                     }

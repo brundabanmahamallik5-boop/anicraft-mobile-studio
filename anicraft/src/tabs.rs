@@ -80,6 +80,7 @@ doc_view! { app;
     width_sel: Option<(ElementId, usize)> = None,
     bone_sel: Option<anicraft_engine::doc::BoneId> = None,
     warp_pin: Option<(ElementId, anicraft_engine::doc::warp::PinId)> = None,
+    warp_bone: Option<(ElementId, anicraft_engine::doc::warp::WarpBoneId)> = None,
     motion_anchors: Vec<usize> = Vec::new(),
     xf: crate::xform::State = Default::default(),
     envelope_open: bool = false,

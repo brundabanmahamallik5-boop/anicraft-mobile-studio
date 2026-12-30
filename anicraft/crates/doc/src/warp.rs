@@ -43,6 +43,8 @@ pub const MAX_RESOLUTION: u32 = 48;
 pub const DEFAULT_RESOLUTION: u32 = 12;
 /// Most pins on one warp.
 pub const MAX_PINS: usize = 128;
+/// Most bones linking pins on one warp.
+pub const MAX_WARP_BONES: usize = 128;
 /// Most anchors a warped outline may have (Optimize first beyond it).
 pub const MAX_WARP_POINTS: usize = 20_000;
 /// Most commands a bent outline may have; past it curves and lines are not split.
@@ -57,6 +59,54 @@ pub const PIN_SPACING: f32 = 0.5;
 /// Unique id of a pin within a document (from the document's id counter).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct PinId(pub u64);
+
+/// Unique id of a bone linking two pins on a warp mesh.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct WarpBoneId(pub u64);
+
+/// How rigidly a warp bone preserves shape along its segment (P-042).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WarpBoneKind {
+    /// Smooth bendy influence along the segment (sleeves, cloth, organic limbs).
+    Soft,
+    /// Rigid segment length and high stiffness along the bone (arms, legs, mechanical parts).
+    #[default]
+    Hard,
+}
+
+impl WarpBoneKind {
+    pub const ALL: [WarpBoneKind; 2] = [WarpBoneKind::Hard, WarpBoneKind::Soft];
+    pub fn key(self) -> &'static str {
+        match self {
+            WarpBoneKind::Soft => "soft",
+            WarpBoneKind::Hard => "hard",
+        }
+    }
+    pub fn from_key(s: &str) -> Option<WarpBoneKind> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "soft" => Some(WarpBoneKind::Soft),
+            "hard" => Some(WarpBoneKind::Hard),
+            _ => None,
+        }
+    }
+}
+
+fn default_rigidity() -> f32 {
+    1.0
+}
+
+/// A bone linking two warp pins on the mesh.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WarpBone {
+    pub id: WarpBoneId,
+    pub from: PinId,
+    pub to: PinId,
+    #[serde(default)]
+    pub kind: WarpBoneKind,
+    #[serde(default = "default_rigidity")]
+    pub rigidity: f32,
+}
 
 /// A pin: a point of the artwork as drawn, and where it is now (the shape's space).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -81,6 +131,9 @@ pub struct Warp {
     pub resolution: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pins: Vec<Pin>,
+    /// Bones linking pins on this mesh (Soft or Hard, P-042).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bones: Vec<WarpBone>,
     /// Fingerprint of the outline the warp gave the shape ([`fingerprint`]).
     #[serde(default)]
     pub shown: u64,
@@ -89,8 +142,8 @@ pub struct Warp {
 impl PartialEq for Warp {
     fn eq(&self, o: &Warp) -> bool {
         // Every field is named, so a new one cannot be left out of the comparison.
-        let Warp { rest, resolution, pins, shown } = self;
-        crate::arc_eq(rest, &o.rest) && *resolution == o.resolution && *pins == o.pins && *shown == o.shown
+        let Warp { rest, resolution, pins, bones, shown } = self;
+        crate::arc_eq(rest, &o.rest) && *resolution == o.resolution && *pins == o.pins && *bones == o.bones && *shown == o.shown
     }
 }
 
@@ -306,6 +359,53 @@ pub fn mls_rigid(pins: &[(Vec2, Vec2)], v: Vec2) -> Vec2 {
     if out.is_finite() { out } else { v }
 }
 
+/// Rigid MLS deformation combining unit-weight pins (exact interpolation at pins) with
+/// weighted bone handles along soft/hard bones.
+pub fn mls_rigid_weighted(pins: &[(Vec2, Vec2)], handles: &[(Vec2, Vec2, f64)], v: Vec2) -> Vec2 {
+    if pins.is_empty() && handles.is_empty() {
+        return v;
+    }
+    let (vx, vy) = (f64::from(v.x), f64::from(v.y));
+    let mut terms: Vec<(Vec2, Vec2, f64)> = Vec::with_capacity(pins.len() + handles.len());
+    for &(p, q) in pins {
+        let (dx, dy) = (f64::from(p.x) - vx, f64::from(p.y) - vy);
+        let d2 = dx * dx + dy * dy;
+        if d2 < 1e-12 {
+            return q;
+        }
+        terms.push((p, q, 1.0 / d2));
+    }
+    for &(p, q, mul) in handles {
+        let (dx, dy) = (f64::from(p.x) - vx, f64::from(p.y) - vy);
+        let d2 = (dx * dx + dy * dy).max(1e-4);
+        terms.push((p, q, mul / d2));
+    }
+    let (mut sw, mut px, mut py, mut qx, mut qy) = (0.0f64, 0.0, 0.0, 0.0, 0.0);
+    for &(p, q, w) in &terms {
+        sw += w;
+        px += w * f64::from(p.x);
+        py += w * f64::from(p.y);
+        qx += w * f64::from(q.x);
+        qy += w * f64::from(q.y);
+    }
+    if !(sw > 0.0 && sw.is_finite()) {
+        return v;
+    }
+    let (px, py, qx, qy) = (px / sw, py / sw, qx / sw, qy / sw);
+    let (mut dot, mut cross) = (0.0f64, 0.0f64);
+    for &(p, q, w) in &terms {
+        let (ax, ay) = (f64::from(p.x) - px, f64::from(p.y) - py);
+        let (bx, by) = (f64::from(q.x) - qx, f64::from(q.y) - qy);
+        dot += w * (ax * bx + ay * by);
+        cross += w * (ax * by - ay * bx);
+    }
+    let r = dot.hypot(cross);
+    let (c, s) = if r > 1e-18 && r.is_finite() { (dot / r, cross / r) } else { (1.0, 0.0) };
+    let (dx, dy) = (vx - px, vy - py);
+    let out = Vec2::new((qx + c * dx - s * dy) as f32, (qy + s * dx + c * dy) as f32);
+    if out.is_finite() { out } else { v }
+}
+
 /// A fingerprint of `path`'s commands and coordinates (FNV-1a over their bits): how a warp
 /// knows the outline is still the one it gave the shape.
 pub fn fingerprint(path: &Path) -> u64 {
@@ -371,10 +471,10 @@ impl Bent {
 }
 
 impl Warp {
-    /// A warp of the outline `rest` with no pins.
+    /// A warp of the outline `rest` with no pins or bones.
     pub fn new(rest: Arc<Path>, resolution: u32) -> Warp {
         let shown = fingerprint(&rest);
-        Warp { rest, resolution: resolution.clamp(MIN_RESOLUTION, MAX_RESOLUTION), pins: Vec::new(), shown }
+        Warp { rest, resolution: resolution.clamp(MIN_RESOLUTION, MAX_RESOLUTION), pins: Vec::new(), bones: Vec::new(), shown }
     }
 
     /// Every pin where it was placed: the artwork shows as drawn.
@@ -386,6 +486,10 @@ impl Warp {
         self.pins.iter().find(|p| p.id == id)
     }
 
+    pub fn bone(&self, id: WarpBoneId) -> Option<&WarpBone> {
+        self.bones.iter().find(|b| b.id == id)
+    }
+
     pub fn grid(&self) -> Option<Grid> {
         Grid::of(&self.rest, self.resolution)
     }
@@ -394,8 +498,52 @@ impl Warp {
         let grid = self.grid()?;
         let rest = grid.vertices();
         let pins: Vec<(Vec2, Vec2)> = self.pins.iter().map(|p| (p.rest, p.at)).collect();
-        let shown = if self.at_rest() { rest.clone() } else { rest.iter().map(|&v| mls_rigid(&pins, v)).collect() };
+        let shown = if self.at_rest() {
+            rest.clone()
+        } else if self.bones.is_empty() {
+            rest.iter().map(|&v| mls_rigid(&pins, v)).collect()
+        } else {
+            let handles = self.bone_handles();
+            rest.iter().map(|&v| mls_rigid_weighted(&pins, &handles, v)).collect()
+        };
         Some(Bent { grid, rest, shown })
+    }
+
+    fn bone_handles(&self) -> Vec<(Vec2, Vec2, f64)> {
+        let mut out = Vec::with_capacity(self.bones.len() * 6);
+        for bone in &self.bones {
+            let (Some(a), Some(b)) = (self.pin(bone.from), self.pin(bone.to)) else { continue };
+            let r_vec = b.rest - a.rest;
+            let a_vec = b.at - a.at;
+            let r_len = r_vec.length();
+            let a_len = a_vec.length();
+            if r_len <= 1e-4 || a_len <= 1e-4 {
+                continue;
+            }
+            let rig = f64::from(bone.rigidity.clamp(0.1, 2.0));
+            let base_w = match bone.kind {
+                WarpBoneKind::Hard => 4.5 * rig,
+                WarpBoneKind::Soft => 1.3 * rig,
+            };
+            for t in [0.2f32, 0.5, 0.8] {
+                let p = a.rest + r_vec * t;
+                let q = match bone.kind {
+                    WarpBoneKind::Hard => a.at + a_vec.normalized() * (r_len * t),
+                    WarpBoneKind::Soft => a.at + a_vec * t,
+                };
+                out.push((p, q, base_w));
+            }
+            if bone.kind == WarpBoneKind::Hard {
+                // Orthogonal normal handle points keep the surrounding mesh strictly rigid along the bone axis.
+                let rn = Vec2::new(-r_vec.y, r_vec.x).normalized() * (r_len * 0.15).max(2.0);
+                let an = Vec2::new(-a_vec.y, a_vec.x).normalized() * (r_len * 0.15).max(2.0);
+                let mid_r = a.rest.lerp(b.rest, 0.5);
+                let mid_a = a.at + a_vec.normalized() * (r_len * 0.5);
+                out.push((mid_r + rn, mid_a + an, base_w * 0.6));
+                out.push((mid_r - rn, mid_a - an, base_w * 0.6));
+            }
+        }
+        out
     }
 
     /// The mesh as it shows (`None` for an outline with no extent).
@@ -453,7 +601,59 @@ impl Warp {
     pub fn rebased(&self, path: Arc<Path>) -> Warp {
         let mut w = Warp::new(path, self.resolution);
         w.pins = self.pins.iter().map(|p| Pin { id: p.id, rest: p.at, at: p.at }).collect();
+        w.bones = self.bones.clone();
         w
+    }
+
+    /// Enforces exact rest length along `Hard` bones connected to `moved`, carrying downstream
+    /// hard-bone children when a parent pin moves and keeping the parent fixed when a child pin moves.
+    pub fn enforce_hard_bones(&mut self, moved: PinId) {
+        if !self.bones.iter().any(|b| b.kind == WarpBoneKind::Hard) {
+            return;
+        }
+        let mut visited = vec![moved];
+        let mut queue = std::collections::VecDeque::new();
+        // If `moved` is the child end of a Hard bone whose parent wasn't just moved,
+        // keep that parent stationary and swing `moved` around it at exact rest distance.
+        if let Some(parent_bone) = self.bones.iter().find(|b| b.kind == WarpBoneKind::Hard && b.to == moved && b.from != moved)
+            && let (Some(pf), Some(pt)) = (self.pin(parent_bone.from).copied(), self.pin(moved).copied())
+        {
+            let rest_len = pf.rest.distance(pt.rest);
+            if rest_len > 1e-4 {
+                let d = pt.at - pf.at;
+                let dir = if d.length() > 1e-4 { d.normalized() } else { (pt.rest - pf.rest).normalized() };
+                if let Some(pm) = self.pins.iter_mut().find(|p| p.id == moved) {
+                    pm.at = pf.at + dir * rest_len;
+                }
+            }
+            visited.push(pf.id);
+        }
+        queue.push_back(moved);
+        // Propagate rigidly down child Hard bones (`b.from == cur -> b.to`).
+        while let Some(cur) = queue.pop_front() {
+            let children: Vec<(PinId, f32)> = self
+                .bones
+                .iter()
+                .filter(|b| b.kind == WarpBoneKind::Hard && b.from == cur && !visited.contains(&b.to))
+                .filter_map(|b| {
+                    let pf = self.pin(b.from)?;
+                    let pt = self.pin(b.to)?;
+                    Some((b.to, pf.rest.distance(pt.rest)))
+                })
+                .collect();
+            let Some(p_cur) = self.pin(cur).copied() else { continue };
+            for (child_id, rest_len) in children {
+                visited.push(child_id);
+                if rest_len > 1e-4
+                    && let Some(p_child) = self.pins.iter_mut().find(|p| p.id == child_id)
+                {
+                    let d = p_child.at - p_cur.at;
+                    let dir = if d.length() > 1e-4 { d.normalized() } else { (p_child.rest - p_cur.rest).normalized() };
+                    p_child.at = p_cur.at + dir * rest_len;
+                }
+                queue.push_back(child_id);
+            }
+        }
     }
 
     /// This warp's pins blended `t` of the way to `o`'s (pins pair by id; one without a partner
@@ -468,12 +668,33 @@ impl Warp {
                 p.at = p.at.lerp(q.at, t);
             }
         }
+        let hard_children: Vec<(PinId, PinId, f32)> = w
+            .bones
+            .iter()
+            .filter(|b| b.kind == WarpBoneKind::Hard)
+            .filter_map(|b| {
+                let pf = w.pin(b.from)?;
+                let pt = w.pin(b.to)?;
+                Some((b.from, b.to, pf.rest.distance(pt.rest)))
+            })
+            .collect();
+        for (from, to, rest_len) in hard_children {
+            if rest_len > 1e-4
+                && let (Some(pf), Some(pt)) = (w.pin(from).copied(), w.pin(to).copied())
+            {
+                let d = pt.at - pf.at;
+                let dir = if d.length() > 1e-4 { d.normalized() } else { (pt.rest - pf.rest).normalized() };
+                if let Some(pm) = w.pins.iter_mut().find(|p| p.id == to) {
+                    pm.at = pf.at + dir * rest_len;
+                }
+            }
+        }
         Some(w)
     }
 
     /// Repairs a loaded warp: the resolution in range, finite pins (one per id, at most
-    /// [`MAX_PINS`]). `false` when nothing usable is left (no extent, too many points): the
-    /// shape keeps the outline it shows.
+    /// [`MAX_PINS`]), and valid bones. `false` when nothing usable is left (no extent, too many points):
+    /// the shape keeps the outline it shows.
     pub fn sanitize(&mut self) -> bool {
         if self.grid().is_none() || anchor_count(&self.rest) > MAX_WARP_POINTS {
             return false;
@@ -487,6 +708,17 @@ impl Warp {
             keep
         });
         self.pins.truncate(MAX_PINS);
+        let mut seen_bones = Vec::with_capacity(self.bones.len());
+        let has_pin = |id: PinId| seen.contains(&id);
+        self.bones.retain_mut(|b| {
+            b.rigidity = if b.rigidity.is_finite() { b.rigidity.clamp(0.1, 2.0) } else { default_rigidity() };
+            let keep = b.from != b.to && has_pin(b.from) && has_pin(b.to) && !seen_bones.contains(&b.id);
+            if keep {
+                seen_bones.push(b.id);
+            }
+            keep
+        });
+        self.bones.truncate(MAX_WARP_BONES);
         true
     }
 }

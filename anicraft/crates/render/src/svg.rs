@@ -610,7 +610,7 @@ mod tests {
     }
 
     fn stage() -> Stage {
-        Stage { width: 100, height: 50, fps: 24.0, background: Rgba::WHITE }
+        Stage { width: 100, height: 50, fps: 24.0, background: Rgba::WHITE, ..Stage::default() }
     }
 
     #[test]
@@ -799,7 +799,7 @@ mod group_tests {
             warp: None,
         };
         let dl = DisplayList { left_out: false, links: Vec::new(), clip_modes: Vec::new(), items: vec![it(None), it(Some(0)), it(Some(1)), it(Some(0)), it(None)], clip_parents: vec![], groups: vec![Group { parent: None, alpha: 0.5, blend: Default::default(), filters: Default::default(), clip: None }, Group { parent: Some(0), alpha: 0.25, blend: Default::default(), filters: Default::default(), clip: None }] };
-        let svg = to_svg(&dl, &Stage { width: 4, height: 4, fps: 24.0, background: Rgba::WHITE });
+        let svg = to_svg(&dl, &Stage { width: 4, height: 4, fps: 24.0, background: Rgba::WHITE, ..Stage::default() });
         assert!(svg.contains("<g opacity=\"0.5\">") && svg.contains("<g opacity=\"0.25\">"), "{svg}");
         assert_eq!(svg.matches("<g ").count(), svg.matches("</g>").count(), "balanced");
         // path, open 0.5, path, open 0.25, path, close, path, close, path
@@ -829,7 +829,7 @@ mod group_tests {
             smooth: true,
             warp: None,
         };
-        let stage = Stage { width: 20, height: 20, fps: 24.0, background: Rgba::WHITE };
+        let stage = Stage { width: 20, height: 20, fps: 24.0, background: Rgba::WHITE, ..Stage::default() };
         let allowed = to_svg(
             &DisplayList {
                 links: vec![(0, " \thttps://example.org/?a=1&b=\"<>'\r\n\u{7f}ok ".into())],
@@ -891,7 +891,7 @@ mod group_tests {
                 .with_paint(Paint::linear(anicraft_geom::Vec2::new(0.0, 0.0), anicraft_geom::Vec2::new(10.0, 0.0), stops)),
             None,
         );
-        let svg = to_svg(&DisplayList { items: vec![grad, pat, hairline, tapered], ..Default::default() }, &Stage { width: 20, height: 20, fps: 24.0, background: Rgba::WHITE });
+        let svg = to_svg(&DisplayList { items: vec![grad, pat, hairline, tapered], ..Default::default() }, &Stage { width: 20, height: 20, fps: 24.0, background: Rgba::WHITE, ..Stage::default() });
         assert!(svg.contains("<linearGradient"), "{svg}");
         assert!(svg.contains("<pattern"), "{svg}");
         assert!(svg.contains("fill=\"url(#"), "{svg}");
