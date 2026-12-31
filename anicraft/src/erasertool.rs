@@ -24,11 +24,13 @@ pub struct EraserOptions {
     pub faucet: bool,
     /// Use the Brush tool's tip (size, shape, angle and roundness) instead of the eraser's own.
     pub match_brush: bool,
+    /// Size follows pen or touch pressure when available.
+    pub pressure_size: bool,
 }
 
 impl Default for EraserOptions {
     fn default() -> Self {
-        EraserOptions { size: 16.0, shape: TipShape::Round, mode: EraseMode::Normal, faucet: false, match_brush: false }
+        EraserOptions { size: 16.0, shape: TipShape::Round, mode: EraseMode::Normal, faucet: false, match_brush: false, pressure_size: false }
     }
 }
 
@@ -36,17 +38,18 @@ impl EraserOptions {
     /// The effective tip as the Brush draws it (for `draw.erase` and the shared previews).
     pub(crate) fn tip(&self, brush: &BrushOptions) -> BrushOptions {
         if self.match_brush {
-            BrushOptions { size: brush.size, shape: brush.shape, angle: brush.angle, roundness: brush.roundness, pressure_size: false, ..BrushOptions::default() }
+            BrushOptions { size: brush.size, shape: brush.shape, angle: brush.angle, roundness: brush.roundness, pressure_size: self.pressure_size, ..BrushOptions::default() }
         } else {
-            BrushOptions { size: self.size, shape: self.shape, pressure_size: false, ..BrushOptions::default() }
+            BrushOptions { size: self.size, shape: self.shape, pressure_size: self.pressure_size, ..BrushOptions::default() }
         }
     }
 }
 
-/// Starts an eraser stroke at stage point `p` (the eraser ignores pen pressure).
-pub fn start(app: &mut App, p: Vec2) -> Drag {
-    app.pen_pressure = None;
-    app.brush_samples = vec![(p, None)];
+/// Starts an eraser stroke at stage point `p`, keeping pressure when `pressure_size` is on.
+pub fn start(app: &mut App, p: Vec2, pressure: Option<f32>) -> Drag {
+    let pr = if app.eraser.pressure_size { pressure } else { None };
+    app.pen_pressure = pr;
+    app.brush_samples = vec![(p, pr)];
     Drag::Eraser
 }
 
@@ -221,7 +224,7 @@ mod tests {
         app.tool = Tool::Eraser;
         configure(&mut app);
         let xf = Xf { origin: Pos2::ZERO, zoom: 1.0 };
-        start(&mut app, Vec2::new(250.0, 50.0));
+        start(&mut app, Vec2::new(250.0, 50.0), None);
         app.brush_samples.push((Vec2::new(250.0, 350.0), None));
         commit(&mut app, xf);
         let mut boxes: Vec<_> = app
@@ -334,6 +337,19 @@ mod tests {
         crate::brushtool::resize(&mut app, true);
         assert!(app.brush.size > brush_before);
         assert_eq!(app.eraser.size, eraser_before);
+    }
+
+    #[test]
+    fn eraser_pressure_size_tracks_pen_pressure() {
+        let ctx = egui::Context::default();
+        let mut app = App::with_context(&ctx, anicraft_engine::Session::default(), Some(std::path::PathBuf::from("unused.png")));
+        app.eraser.pressure_size = false;
+        crate::erasertool::start(&mut app, Vec2::new(10.0, 20.0), Some(0.25));
+        assert_eq!(app.brush_samples[0].1, None, "pressure ignored when pressure_size is off");
+        app.eraser.pressure_size = true;
+        crate::erasertool::start(&mut app, Vec2::new(10.0, 20.0), Some(0.25));
+        assert_eq!(app.brush_samples[0].1, Some(0.25), "pressure kept when pressure_size is on");
+        assert!(app.eraser.tip(&app.brush).pressure_size);
     }
 }
 

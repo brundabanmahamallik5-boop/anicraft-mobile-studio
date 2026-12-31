@@ -962,3 +962,24 @@ fn a_step_over_a_movie_too_large_to_look_at_stops_and_says_so() {
     let s = run(&small, 3);
     assert!(!s.output.iter().any(|l| l.contains("left out")) && !evaluate_player(&small, &s.state).left_out);
 }
+
+#[test]
+fn stop_all_sounds_clears_step_sounds_and_sets_flag() {
+    let mut d = Document::default();
+    let wav = crate::audio::wav::encode(8000, 1, &[0.0; 80], crate::audio::wav::Bits::Int16);
+    let s = Arc::new(crate::Sound::from_data(crate::SoundId(1), "bing", wav).unwrap());
+    d.sounds.push(s);
+    let mut layer = Layer::new(LayerId(1), "main");
+    let mut k1 = kf(0, 1, vec![], vec![], "");
+    Arc::make_mut(&mut k1).sound = Some(crate::FrameSound::new(crate::SoundId(1)));
+    let mut k2 = kf(1, 1, vec![], vec![Action::StopAllSounds], "");
+    Arc::make_mut(&mut k2).sound = Some(crate::FrameSound::new(crate::SoundId(1)));
+    layer.keyframes = vec![k1, k2];
+    d.timeline_mut(0).layers = vec![Arc::new(layer)];
+    let st0 = start(&d, &mut NoScripts);
+    assert!(!st0.stop_sounds && st0.sounds.len() == 1);
+    let st1 = step(&d, &st0.state, &[], &mut NoScripts);
+    assert!(st1.stop_sounds, "Action::StopAllSounds flags stop_sounds");
+    assert!(st1.sounds.is_empty(), "StopAllSounds clears sounds started on the same frame before it ran");
+}
+

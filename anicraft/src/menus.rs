@@ -725,6 +725,13 @@ fn registry_items(app: &mut App, ui: &mut egui::Ui, top: &str, cmds: &[CommandSp
             // View › Snapping also has Snap to Grid and Snap to Guides, where Animate users
             // look for them (ADR 0076); they live in View › Grid and View › Guides too.
             // Exporter plug-ins' formats, below the built-in ones (ADR 0088).
+            if path == "File/Import" {
+                ui.separator();
+                if check_item(ui, tr!("Match Stage Size on SVG Import"), app.prefs.svg_match_stage, true) {
+                    app.prefs.svg_match_stage = !app.prefs.svg_match_stage;
+                    app.save_prefs();
+                }
+            }
             if path == "File/Export" {
                 crate::plugin_export_ui::menu_items(app, ui);
             }

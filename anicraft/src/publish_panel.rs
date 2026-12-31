@@ -21,6 +21,14 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 /// The Publish Settings window and the publish running or last run (view state).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PreviewKey {
+    state: u64,
+    format: PublishFormat,
+    frame: u32,
+    background: bool,
+}
+
 pub struct PublishState {
     pub open: bool,
     /// The format whose options show.
@@ -35,11 +43,13 @@ pub struct PublishState {
     job: Option<Job>,
     /// The last publish's report, while its window is open.
     pub report: Option<Report>,
+    /// Cached thumbnail for the active format's sample frame.
+    preview: Option<(PreviewKey, Option<egui::TextureHandle>)>,
 }
 
 impl Default for PublishState {
     fn default() -> Self {
-        PublishState { open: false, selected: PublishFormat::Html, output_edit: None, preset: None, preset_name: String::new(), confirm_delete: false, job: None, report: None }
+        PublishState { open: false, selected: PublishFormat::Html, output_edit: None, preset: None, preset_name: String::new(), confirm_delete: false, job: None, report: None, preview: None }
     }
 }
 
@@ -458,12 +468,140 @@ fn frame_row(app: &mut App, ui: &mut egui::Ui, f: PublishFormat, frame: u32) {
     });
 }
 
+fn range_count(r: &anicraft_engine::doc::publish::FrameRange, total: u32) -> (u32, u32) {
+    let last = total.saturating_sub(1);
+    let from = r.from.unwrap_or(0).min(last);
+    let to = r.to.unwrap_or(last).min(last).max(from);
+    (from, to - from + 1)
+}
+
+pub(crate) fn sprite_sheet_grid(frames: u32, fw: u32, fh: u32, columns: u32, padding: u32) -> (u32, u32, u32, u32) {
+    let n = frames.max(1);
+    let cols = if columns == 0 { (n as f64).sqrt().ceil() as u32 } else { columns.clamp(1, n) };
+    let rows = n.div_ceil(cols).max(1);
+    let sw = cols.saturating_mul(fw).saturating_add(cols.saturating_sub(1).saturating_mul(padding));
+    let sh = rows.saturating_mul(fh).saturating_add(rows.saturating_sub(1).saturating_mul(padding));
+    (cols, rows, sw, sh)
+}
+
+fn preview_meta(doc: &anicraft_engine::doc::Document, cur_frame: u32, f: PublishFormat, p: &PublishProfile) -> (u32, bool, u32, u32, u32) {
+    let total = doc.frame_count().max(1);
+    let (sample, bg, count, scale) = match f {
+        PublishFormat::Html => (cur_frame.min(total - 1), true, total, 1.0),
+        PublishFormat::Gif => {
+            let (from, n) = range_count(&p.gif.range, total);
+            (from, true, n, p.gif.scale)
+        }
+        PublishFormat::Apng => {
+            let (from, n) = range_count(&p.apng.range, total);
+            (from, p.apng.background, n, p.apng.scale)
+        }
+        PublishFormat::Webp => {
+            let (from, n) = range_count(&p.webp.range, total);
+            (from, p.webp.background, n, p.webp.scale)
+        }
+        PublishFormat::Video => {
+            let (from, n) = range_count(&p.video.range, total);
+            (from, true, n, p.video.scale)
+        }
+        PublishFormat::Lottie => {
+            let (from, n) = range_count(&p.lottie.range, total);
+            (from, p.lottie.background, n, 1.0)
+        }
+        PublishFormat::SpriteSheet => {
+            let (from, n) = range_count(&p.sprite_sheet.range, total);
+            (from, p.sprite_sheet.background, n, p.sprite_sheet.scale)
+        }
+        PublishFormat::PngSequence => {
+            let (from, n) = range_count(&p.png_sequence.range, total);
+            (from, p.png_sequence.background, n, p.png_sequence.scale)
+        }
+        PublishFormat::Png => (p.png.frame.min(total - 1), p.png.background, 1, p.png.scale),
+        PublishFormat::Svg => (p.svg.frame.min(total - 1), true, 1, 1.0),
+        PublishFormat::Audio => {
+            let (from, n) = range_count(&p.audio.range, total);
+            (from, true, n, 1.0)
+        }
+    };
+    let s = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+    let fw = ((doc.stage.width as f32 * s).round() as u32).max(1);
+    let fh = ((doc.stage.height as f32 * s).round() as u32).max(1);
+    (sample, bg, count, fw, fh)
+}
+
+fn preview_texture(ctx: &egui::Context, doc: &anicraft_engine::doc::Document, frame: u32, bg: bool) -> Option<egui::TextureHandle> {
+    let dl = anicraft_engine::doc::evaluate(doc, frame);
+    let ppp = ctx.pixels_per_point().clamp(0.5, 4.0);
+    let max_w = (96.0 * ppp).round().max(1.0);
+    let max_h = (56.0 * ppp).round().max(1.0);
+    let sw = doc.stage.width.max(1) as f32;
+    let sh = doc.stage.height.max(1) as f32;
+    let s = (max_w / sw).min(max_h / sh).clamp(0.01, 4.0);
+    let w = ((sw * s).round() as u32).max(1);
+    let h = ((sh * s).round() as u32).max(1);
+    let view = anicraft_engine::render::View {
+        transform: anicraft_engine::geom::Affine::scale(s, s),
+        width: w,
+        height: h,
+        background: if bg { Some(doc.stage.background) } else { None },
+    };
+    let (px, _) = anicraft_engine::render::render(&dl, &view).ok()?;
+    let img = egui::ColorImage::from_rgba_premultiplied([w as usize, h as usize], &px.to_premul_rgba8());
+    Some(ctx.load_texture("publish-export-preview", img, egui::TextureOptions::LINEAR))
+}
+
+fn export_preview_strip(app: &mut App, ui: &mut egui::Ui, f: PublishFormat, p: &PublishProfile) {
+    let (sample, bg, count, fw, fh) = preview_meta(&app.s.doc, app.s.frame, f, p);
+    egui::Frame::NONE.fill(T.field).stroke(egui::Stroke::new(1.0, T.border)).corner_radius(T.rc()).inner_margin(6.0).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            if f != PublishFormat::Audio {
+                let key = PreviewKey { state: app.s.state, format: f, frame: sample, background: bg };
+                if app.publish.preview.as_ref().is_none_or(|(k, _)| *k != key) {
+                    let tex = preview_texture(ui.ctx(), &app.s.doc, sample, bg);
+                    app.publish.preview = Some((key, tex));
+                }
+                let (box_r, _) = ui.allocate_exact_size(egui::vec2(88.0, 52.0), egui::Sense::hover());
+                ui.painter().rect_filled(box_r, T.rc(), T.panel);
+                ui.painter().rect_stroke(box_r, T.rc(), egui::Stroke::new(1.0, T.border), egui::StrokeKind::Inside);
+                if let Some(tex) = app.publish.preview.as_ref().and_then(|(_, t)| t.as_ref()) {
+                    let sz = tex.size_vec2() / ui.ctx().pixels_per_point();
+                    let inner = box_r.shrink(3.0);
+                    let k = (inner.width() / sz.x.max(1.0)).min(inner.height() / sz.y.max(1.0)).min(1.0);
+                    let at = egui::Rect::from_center_size(inner.center(), sz * k);
+                    ui.painter().image(tex.id(), at, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+                }
+            }
+            ui.vertical(|ui| {
+                if f == PublishFormat::Audio {
+                    ui.label(text(Type::DataSmall, tr!("{rate} Hz · {bits}-bit WAV", rate = p.audio.rate, bits = p.audio.bits)));
+                    ui.label(text(Type::Caption, trn!("{n} frame in range", "{n} frames in range", count)));
+                } else if f == PublishFormat::SpriteSheet {
+                    let (cols, rows, sw, sh_px) = sprite_sheet_grid(count, fw, fh, p.sprite_sheet.columns, p.sprite_sheet.padding);
+                    ui.label(text(Type::DataSmall, tr!("{w}×{h} px/cell · {n} frames", w = fw, h = fh, n = count)));
+                    ui.label(text(Type::Caption, tr!("Sheet {sw}×{sh} px ({cols}×{rows} grid)", sw = sw, sh = sh_px, cols = cols, rows = rows)));
+                } else {
+                    let bg_txt = if bg { tr!("Stage fill") } else { tr!("Transparent") };
+                    ui.label(text(Type::DataSmall, tr!("{w}×{h} px · {bg}", w = fw, h = fh, bg = bg_txt)));
+                    let f_num = sample + 1;
+                    if count == 1 {
+                        ui.label(text(Type::Caption, tr!("Previewing frame {f}", f = f_num)));
+                    } else {
+                        ui.label(text(Type::Caption, tr!("Frame {f} of {n} exported", f = f_num, n = count)));
+                    }
+                }
+            });
+        });
+    });
+    ui.add_space(6.0);
+}
+
 fn options(app: &mut App, ui: &mut egui::Ui, f: PublishFormat) {
     ui.label(text(Type::Heading, label(f)));
     ui.label(text(Type::Caption, about(f)));
     ui.add_space(4.0);
-    output_row(app, ui, f);
     let p: PublishProfile = (*app.s.doc.publish).clone();
+    export_preview_strip(app, ui, f, &p);
+    output_row(app, ui, f);
     match f {
         PublishFormat::Html => {
             let mut title = p.html.title.clone();
@@ -549,6 +687,22 @@ fn options(app: &mut App, ui: &mut egui::Ui, f: PublishFormat) {
                     for fmt in SpriteSheetFormat::ALL {
                         if ui.selectable_label(sh.format == fmt, fmt_label(fmt)).clicked() {
                             set(app, f, "sheet_format", json!(fmt.key()), false);
+                        }
+                    }
+                });
+            });
+            form_row(ui, FORM_LABEL_DIALOG, tr!("Atlas preset"), |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    // i18n-exempt: proper-noun game engine & format names
+                    for (name, fmt_key) in [("Phaser / PixiJS", "json"), ("Godot / Unity", "array"), ("Starling / Sparrow", "starling")] {
+                        let active = sh.format.key() == fmt_key;
+                        let lbl = if active { text(Type::Body, name).strong().color(T.on_fill) } else { text(Type::Body, name) };
+                        let mut btn = egui::Button::new(lbl).min_size(egui::vec2(0.0, TARGET));
+                        if active {
+                            btn = btn.fill(T.accent);
+                        }
+                        if ui.add(btn).clicked() {
+                            set(app, f, "sheet_format", json!(fmt_key), false);
                         }
                     }
                 });
@@ -866,6 +1020,31 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn export_preview_and_sprite_sheet_atlas_presets_work() {
+        assert_eq!(sprite_sheet_grid(4, 100, 50, 0, 2), (2, 2, 202, 102));
+        assert_eq!(sprite_sheet_grid(5, 64, 32, 3, 4), (3, 2, 200, 68));
+
+        let (mut app, ctx, dir) = app("atlas_preview");
+        app.publish.open = true;
+        app.publish.selected = PublishFormat::SpriteSheet;
+        app.run("publish.settings_set", json!({"format": "sprite_sheet", "sheet_format": "starling", "padding": 2, "scale": 0.1, "to": 2}));
+        frames(&mut app, &ctx, 1);
+
+        let p = &app.s.doc.publish;
+        let (sample, bg, count, fw, fh) = preview_meta(&app.s.doc, app.s.frame, PublishFormat::SpriteSheet, p);
+        assert_eq!((sample, bg, count), (0, false, 3));
+        assert_eq!(p.sprite_sheet.format, SpriteSheetFormat::Starling);
+        let (cols, rows, sw, sh_px) = sprite_sheet_grid(count, fw, fh, p.sprite_sheet.columns, p.sprite_sheet.padding);
+        let out_png = dir.join("check.png");
+        let sheet = app.s.execute("file.export_sprite_sheet", &json!({"path": out_png.display().to_string(), "from": 0, "to": 2, "scale": 0.1, "padding": 2, "format": "starling", "confirm": true})).unwrap();
+        assert_eq!(sheet["columns"], cols);
+        assert_eq!(sheet["rows"], rows);
+        assert_eq!(sheet["width"], sw);
+        assert_eq!(sheet["height"], sh_px);
+        assert!(app.publish.preview.as_ref().is_some_and(|(k, tex)| k.format == PublishFormat::SpriteSheet && tex.is_some()));
     }
 
     #[test]

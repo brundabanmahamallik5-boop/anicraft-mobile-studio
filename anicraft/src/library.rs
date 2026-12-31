@@ -58,6 +58,8 @@ pub struct LibraryView {
     list_rect: Option<Rect>,
     uses: Option<(StateId, HashMap<LibraryItem, usize>, HashSet<LibraryItem>)>,
     preview: Option<Preview>,
+    /// Another open tab id when browsing another document's Library (None = active document, P-040).
+    pub source_tab: Option<u64>,
     /// Where files dropped from the desktop land this frame (ADR 0059).
     pub drop_zone: DropZone,
 }
@@ -412,6 +414,51 @@ fn move_into(app: &mut App, what: &[LibraryEntry], to: Option<FolderId>) {
 }
 
 pub fn panel(app: &mut App, ui: &mut egui::Ui) {
+    let open_tabs = crate::tabs::infos(app);
+    let active_id = app.tabs.active_id();
+    if app.library.source_tab.is_some_and(|id| id == active_id || open_tabs.iter().all(|t| t.id != id)) {
+        app.library.source_tab = None;
+        app.library.preview = None;
+    }
+    if open_tabs.len() > 1 {
+        let active_name = open_tabs.iter().find(|t| t.id == active_id).map_or_else(|| tr!("This document").to_string(), |t| tr!("This document ({name})", name = t.name).to_string());
+        let selected_label = match app.library.source_tab.and_then(|id| open_tabs.iter().find(|t| t.id == id)) {
+            Some(t) => t.name.clone(),
+            None => active_name.clone(),
+        };
+        let prev_src = app.library.source_tab;
+        ui.horizontal(|ui| {
+            ui.label(text(Type::Label, tr!("Source")));
+            egui::ComboBox::from_id_salt("lib_source_doc")
+                .width(crate::theme::fit(ui, 165.0))
+                .selected_text(selected_label)
+                .show_ui(ui, |ui| {
+                    if ui.selectable_label(app.library.source_tab.is_none(), &active_name).clicked() {
+                        app.library.source_tab = None;
+                    }
+                    for t in &open_tabs {
+                        if t.id == active_id {
+                            continue;
+                        }
+                        if ui.selectable_label(app.library.source_tab == Some(t.id), t.name.as_str()).clicked() {
+                            app.library.source_tab = Some(t.id);
+                        }
+                    }
+                })
+                .response
+                .set_name(tr!("Library source document"));
+        });
+        if app.library.source_tab != prev_src {
+            app.library.sel.clear();
+            app.library_sel = None;
+            app.library.preview = None;
+        }
+        ui.add_space(4.0);
+    }
+    if let Some(foreign_id) = app.library.source_tab {
+        foreign_library_panel(app, ui, foreign_id);
+        return;
+    }
     // Rows that are gone (an undo, a deletion) leave the selection.
     let doc = &app.s.doc;
     app.library.sel.retain(|e| doc.has_entry(*e));
@@ -1016,6 +1063,187 @@ fn waveform(app: &App, ui: &egui::Ui, r: Rect, id: anicraft_engine::doc::SoundId
     }
 }
 
+/// Renders read-only Library browser for another open document tab with one-click Copy to Active Library (P-040).
+fn foreign_library_panel(app: &mut App, ui: &mut egui::Ui, foreign_id: u64) {
+    let Some((src_doc, doc_name)) = crate::tabs::doc_of_tab(app, foreign_id).map(|(d, n)| (d.clone(), n)) else {
+        app.library.source_tab = None;
+        return;
+    };
+    app.library.sel.retain(|e| src_doc.has_entry(*e));
+    if src_doc.library_items().next().is_none() && src_doc.library_tree.folders.is_empty() {
+        ui.label(text(Type::Caption, tr!("“{name}” has no symbols, images or sounds yet.", name = doc_name)));
+        return;
+    }
+    let search = ui.add(egui::TextEdit::singleline(&mut app.library.filter).hint_text(tr!("Search")).desired_width(ui.available_width()));
+    search.set_name(tr!("Search the Library"));
+    ui.horizontal_wrapped(|ui| {
+        ui.label(text(Type::Label, tr!("Sort")));
+        egui::ComboBox::from_id_salt("lib_foreign_sort")
+            .width(crate::theme::fit(ui, 110.0))
+            .selected_text(app.library.sort.label())
+            .show_ui(ui, |ui| {
+                for s in Sort::ALL {
+                    if ui.selectable_label(app.library.sort == s, s.label()).clicked() {
+                        app.library.sort = s;
+                    }
+                }
+            })
+            .response
+            .set_name(tr!("Sort by"));
+        let (icon, tip) = if app.library.descending { (Icon::ChevronDown, tr!("Descending: click for ascending")) } else { (Icon::ChevronUp, tr!("Ascending: click for descending")) };
+        if crate::timeline::icon_button(ui, tip, None, icon).clicked() {
+            app.library.descending = !app.library.descending;
+        }
+    });
+    ui.add_space(4.0);
+    let uses = src_doc.library_uses();
+    let list = rows(&src_doc, &app.library, &uses);
+    let mut toggle: Option<FolderId> = None;
+    let mut clicked: Option<LibraryEntry> = None;
+    egui::ScrollArea::vertical().id_salt("lib_foreign").max_height(200.0).auto_shrink([false, true]).show(ui, |ui| {
+        for row in &list {
+            let selected = app.library.sel.contains(&row.entry);
+            let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), TARGET), Sense::click());
+            let p = ui.painter();
+            if selected || resp.hovered() {
+                p.rect_filled(r, T.rc(), if selected { T.accent_dim } else { T.hover });
+            }
+            if selected {
+                crate::theme::accent_bar(p, Rect::from_min_size(r.left_top(), vec2(3.0, r.height())));
+            }
+            let indent = 6.0 + row.depth as f32 * 14.0;
+            let chevron = Rect::from_center_size(pos2(r.left() + indent + 6.0, r.center().y), vec2(12.0, 12.0));
+            let icon = Rect::from_center_size(pos2(r.left() + indent + 22.0, r.center().y), vec2(14.0, 14.0));
+            match row.entry {
+                LibraryEntry::Folder(_) => {
+                    icons::paint(p, chevron, if row.open { Icon::ChevronDown } else { Icon::ChevronRight }, T.icon);
+                    icons::paint(p, icon.expand(1.0), if row.open { Icon::FolderOpen } else { Icon::Folder }, color(Type::Body));
+                }
+                LibraryEntry::Item(LibraryItem::Symbol(id)) => {
+                    let kind_color = match src_doc.symbol(id).map(|s| s.kind) {
+                        Some(SymbolKind::Graphic) | None => T.kind_graphic,
+                        Some(SymbolKind::MovieClip) => T.kind_movie_clip,
+                        Some(SymbolKind::Button) => T.kind_button,
+                    };
+                    p.rect_stroke(icon, 2.0, Stroke::new(1.5, kind_color), StrokeKind::Inside);
+                    p.circle_filled(icon.center(), 2.5, kind_color);
+                }
+                LibraryEntry::Item(LibraryItem::Sound(_)) => icons::paint(p, icon.expand(1.0), Icon::Sound, color(Type::Body)),
+                LibraryEntry::Item(LibraryItem::Bitmap(_)) => icons::paint(p, icon.expand(1.0), Icon::Image, color(Type::Body)),
+                LibraryEntry::Item(LibraryItem::Data(_)) => crate::data_ui::paint_table_icon(p, icon, color(Type::Body)),
+            }
+            let name_rect = Rect::from_min_max(pos2(icon.right() + 8.0, r.top()), pos2(r.right() - 12.0, r.bottom()));
+            let c = color(Type::Body);
+            let galley = ui.painter().layout_no_wrap(row.name.clone(), font(Type::Body), c);
+            let clip = ui.painter().with_clip_rect(name_rect.intersect(ui.clip_rect()));
+            clip.galley(pos2(name_rect.left(), r.center().y - galley.size().y / 2.0), galley, c);
+            let label = format!("{} · {}", row.name, row.detail);
+            a11y::control(ui, &resp, Role::Button, &label, Some(selected));
+            let resp = resp.on_hover_text(&label);
+            if resp.clicked() {
+                match row.entry {
+                    LibraryEntry::Folder(f) if resp.interact_pointer_pos().is_some_and(|pt| pt.x <= chevron.right() + 6.0) => {
+                        toggle = Some(f);
+                    }
+                    _ => clicked = Some(row.entry),
+                }
+            }
+        }
+    });
+    if let Some(f) = toggle {
+        if !app.library.expanded.remove(&f) {
+            app.library.expanded.insert(f);
+        }
+        app.library.select_only(LibraryEntry::Folder(f));
+    } else if let Some(e) = clicked {
+        app.library.select_only(e);
+        if let LibraryEntry::Item(i) = e {
+            app.library_sel = Some(i);
+        }
+    }
+    ui.add_space(4.0);
+    let mut items: Vec<LibraryItem> = app
+        .library
+        .sel
+        .iter()
+        .filter_map(|e| match *e {
+            LibraryEntry::Item(i) => Some(i),
+            LibraryEntry::Folder(_) => None,
+        })
+        .collect();
+    if items.is_empty()
+        && let Some(i) = app.library_sel.filter(|i| src_doc.has_item(*i))
+    {
+        items.push(i);
+    }
+    ui.horizontal_wrapped(|ui| {
+        let copy_btn = egui::Button::new(text(Type::Body, tr!("Copy to Active Library")).strong().color(T.on_fill)).fill(T.accent).min_size(vec2(140.0, TARGET));
+        if ui.add_enabled(!items.is_empty(), copy_btn).on_hover_text(tr!("Imports the selected item and its dependencies into the active document")).clicked()
+            && let Some(copied) = copy_from_foreign_tab(app, foreign_id, &items)
+        {
+            app.status_ok(trn!("{n} item copied to active Library — {undo} to undo", "{n} items copied to active Library — {undo} to undo", copied.len(), undo = app.undo_key()));
+        }
+        if ui.button(tr!("Back to Active")).clicked() {
+            app.library.source_tab = None;
+            app.library.sel.clear();
+            app.library_sel = None;
+            app.library.preview = None;
+        }
+    });
+    ui.add_space(6.0);
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), PREVIEW_H), Sense::hover());
+    ui.painter().rect_filled(r, T.rc(), T.field);
+    let Some(item) = app.library_sel.filter(|i| src_doc.has_item(*i)) else {
+        ui.painter().text(r.center(), Align2::CENTER_CENTER, tr!("Select an item to preview it"), font(Type::Caption), color(Type::Caption));
+        return;
+    };
+    let inner = r.shrink(6.0);
+    match item {
+        LibraryItem::Sound(id) => {
+            if let Some(x) = src_doc.sound(id) {
+                let info = format!("{} · {} Hz · {}", x.format.label(), x.rate, if x.channels > 1 { tr!("Stereo") } else { tr!("Mono") });
+                ui.painter().text(inner.left_center(), Align2::LEFT_CENTER, info, font(Type::Data), color(Type::Caption));
+                let play = Rect::from_min_size(pos2(r.right() - TARGET - 4.0, r.top() + 4.0), vec2(TARGET, TARGET));
+                let resp = ui.put(play, egui::Button::new("▶").min_size(vec2(TARGET, TARGET)));
+                a11y::control(ui, &resp, Role::Button, tr!("Play the sound"), None);
+                if resp.clicked()
+                    && let Some(dec) = x.decoded()
+                {
+                    app.playing = false;
+                    app.sound.preview(dec.pcm.clone());
+                }
+            }
+        }
+        LibraryItem::Data(id) => {
+            if let Some(t) = src_doc.data_table(id) {
+                let info = format!("{} · {}", t.name, trn!("{n} row", "{n} rows", t.rows()));
+                ui.painter().text(inner.center(), Align2::CENTER_CENTER, info, font(Type::Body), color(Type::Body));
+            }
+        }
+        _ => {
+            let key = (item, foreign_id.wrapping_add(0x9e37_79b9_7f4a_7c15));
+            if app.library.preview.as_ref().is_none_or(|p| p.key != key) {
+                let texture = picture(ui.ctx(), &src_doc, item, inner);
+                app.library.preview = Some(Preview { key, texture });
+            }
+            if let Some(tex) = app.library.preview.as_ref().and_then(|p| p.texture.as_ref()) {
+                let size = tex.size_vec2() / ui.ctx().pixels_per_point();
+                let fit = (inner.width() / size.x.max(1.0)).min(inner.height() / size.y.max(1.0)).min(1.0);
+                let at = Rect::from_center_size(inner.center(), size * fit);
+                ui.painter().image(tex.id(), at, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), egui::Color32::WHITE);
+            }
+        }
+    }
+}
+
+fn copy_from_foreign_tab(app: &mut App, foreign_id: u64, items: &[LibraryItem]) -> Option<Vec<LibraryItem>> {
+    let src_doc = crate::tabs::doc_of_tab(app, foreign_id)?.0.clone();
+    let copied: Vec<LibraryItem> = app.s.mutate_doc(tr!("Import from Open Document Library"), |dst| {
+        items.iter().filter_map(|&item| dst.copy_item_from_doc(&src_doc, item, None)).collect()
+    });
+    if copied.is_empty() { None } else { Some(copied) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1141,4 +1369,23 @@ mod tests {
         v.filter = "nothing like it".into();
         assert!(names(&s, &mut v).is_empty());
     }
+
+    #[test]
+    fn open_doc_library_copy_imports_symbol_into_active_library_undoably() {
+        let (_ctx, mut app) = app();
+        let tab1 = app.tabs.active_id();
+        let star = app.s.doc.library.iter().find(|x| x.name == "Star").unwrap().id;
+        app.tabs.keep_first();
+        crate::tabs::open(&mut app, "file.new", json!({}));
+        let tab2 = app.tabs.active_id();
+        assert_ne!(tab1, tab2);
+        let before = app.s.doc.library.len();
+        let copied = copy_from_foreign_tab(&mut app, tab1, &[LibraryItem::Symbol(star)]).unwrap();
+        assert_eq!(copied.len(), 1);
+        assert_eq!(app.s.doc.library.len(), before + 1);
+        assert!(app.s.can_undo());
+        app.s.undo().unwrap();
+        assert_eq!(app.s.doc.library.len(), before);
+    }
 }
+

@@ -1835,9 +1835,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 menus::cmd_item(app, ui, id);
             }
             ui.separator();
-            let here = app.s.active_layer().and_then(|l| l.keyframe_at(app.s.frame));
+            let (has_sound, has_motion, has_elements, tween) = app
+                .s
+                .active_layer()
+                .and_then(|l| l.keyframe_at(app.s.frame))
+                .map_or((false, false, false, None), |k| (k.sound.is_some(), k.motion.is_some(), !k.elements.is_empty(), k.tween.clone()));
             // A sound on these frames: cut it at the playhead, or shape it (ADR 0039, 0140).
-            if here.is_some_and(|k| k.sound.is_some()) {
+            if has_sound {
                 menus::cmd_item(app, ui, "sound.split");
                 if ui.button(tr!("Edit Envelope…")).clicked() {
                     crate::envelope::open(app);
@@ -1845,12 +1849,28 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 }
                 ui.separator();
             }
-            let here = app.s.active_layer().and_then(|l| l.keyframe_at(app.s.frame));
-            if here.is_some_and(|k| k.motion.is_some()) {
+            let has_copied_motion = crate::motion_presets::has_copied(app);
+            if has_motion {
                 if ui.button(tr!("Motion Editor")).clicked() {
                     app.show_panel(crate::dock::Panel::MotionEditor);
                     ui.close();
                 }
+                if ui.button(tr!("Copy Motion")).clicked() {
+                    crate::motion_presets::copy_motion(app);
+                    ui.close();
+                }
+            }
+            if has_copied_motion && has_elements {
+                if ui.button(tr!("Paste Motion")).clicked() {
+                    crate::motion_presets::paste_motion(app, crate::motion_presets::PasteFilter::all());
+                    ui.close();
+                }
+                if ui.button(tr!("Paste Motion Properties…")).clicked() {
+                    crate::motion_presets::open_paste_dialog(ui.ctx());
+                    ui.close();
+                }
+            }
+            if has_motion {
                 menus::cmd_item(app, ui, "timeline.create_tween");
                 menus::cmd_item(app, ui, "timeline.remove_tween");
                 ui.separator();
@@ -1865,7 +1885,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 }
                 return;
             }
-            let tween = here.and_then(|k| k.tween.clone());
             match tween {
                 Some(t) => {
                     menus::cmd_item(app, ui, "timeline.create_motion_tween");

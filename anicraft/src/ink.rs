@@ -221,7 +221,7 @@ fn only_painting(app: &App, ctx: &egui::Context) -> bool {
     let Some(presses) = presses else { return false };
     // A press paints when the Brush is in hand and it lands on the stage itself.
     let canvas = app.stage_cache.canvas;
-    presses.iter().all(|pos| app.tool == Tool::Brush && canvas.contains(*pos) && ctx.layer_id_at(*pos).is_none_or(|l| l.order == egui::Order::Background))
+    presses.iter().all(|pos| matches!(app.tool, Tool::Brush | Tool::FluidBrush) && canvas.contains(*pos) && ctx.layer_id_at(*pos).is_none_or(|l| l.order == egui::Order::Background))
 }
 
 /// At the start of a frame: strokes whose traces are done are painted; if this frame's input

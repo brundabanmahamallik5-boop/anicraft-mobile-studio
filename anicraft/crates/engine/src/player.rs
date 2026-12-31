@@ -224,6 +224,8 @@ pub struct Movie {
     /// Sounds started since the owner last took them ([`Movie::take_sounds`]), with the step
     /// that started each (ADR 0039).
     sounds: Vec<(u64, anicraft_doc::sound::Started)>,
+    /// Whether `stopAllSounds()` ran since the owner last checked.
+    stop_sounds: bool,
 }
 
 /// Most output lines a [`Movie`] keeps.
@@ -241,7 +243,7 @@ impl Movie {
 
     /// [`Movie::start`] with `Math.random()` seeded by `seed`.
     pub fn start_seeded(doc: &Document, seed: u64, scripts: &mut dyn ScriptHost) -> Movie {
-        let mut m = Movie { state: PlayerState::default(), output: Vec::new(), sounds: Vec::new() };
+        let mut m = Movie { state: PlayerState::default(), output: Vec::new(), sounds: Vec::new(), stop_sounds: false };
         m.output.extend(script_summary(doc).into_iter().map(|l| (0, l)));
         let s = player::start_seeded(doc, seed, scripts);
         m.take(s);
@@ -268,6 +270,10 @@ impl Movie {
                 self.output.push((self.state.tick, line));
             }
         }
+        if s.stop_sounds {
+            self.sounds.clear();
+            self.stop_sounds = true;
+        }
         let tick = self.state.tick;
         self.sounds.extend(s.sounds.into_iter().map(|x| (tick, x)));
         if self.sounds.len() > MAX_MOVIE_SOUNDS {
@@ -280,6 +286,11 @@ impl Movie {
     /// a window playing the movie should start hearing.
     pub fn take_sounds(&mut self) -> Vec<(u64, anicraft_doc::sound::Started)> {
         std::mem::take(&mut self.sounds)
+    }
+
+    /// Whether `stopAllSounds()` ran since the last check; active voices before this step stop.
+    pub fn take_stop_sounds(&mut self) -> bool {
+        std::mem::take(&mut self.stop_sounds)
     }
 }
 

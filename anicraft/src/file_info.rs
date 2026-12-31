@@ -44,7 +44,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         || app.file_info.description != app.s.doc.meta.description
         || app.file_info.tags != app.s.doc.meta.tags;
 
-    egui::Window::new(tr!("File Info"))
+    crate::windows::new(ctx, tr!("File Info"))
         .id(egui::Id::unique("file_info_win"))
         .open(&mut open)
         .resizable(true)

@@ -310,6 +310,7 @@ pub struct Step {
     pub state: PlayerState,
     pub output: Vec<String>,
     pub sounds: Vec<Started>,
+    pub stop_sounds: bool,
 }
 
 /// Most sounds one step starts.
@@ -714,6 +715,7 @@ struct Run<'a, 'h> {
     output: Vec<String>,
     dropped: usize,
     sounds: Vec<Started>,
+    stop_sounds: bool,
     /// The frame each graphic showed when the step began: one that shows another frame at
     /// its end has entered it (and starts its sounds).
     graphics: BTreeMap<InstancePath, u32>,
@@ -728,7 +730,7 @@ struct Run<'a, 'h> {
 
 impl<'a, 'h> Run<'a, 'h> {
     fn new(doc: &'a Document, st: PlayerState, host: &'h mut dyn ScriptHost) -> Self {
-        Run { doc, st, host, nodes: Vec::new(), dirty: true, pending: VecDeque::new(), actions: 0, enters: 0, halted: false, output: Vec::new(), dropped: 0, sounds: Vec::new(), graphics: BTreeMap::new(), decls: BTreeMap::new(), fuel: MAX_FUEL_PER_STEP, work: Work::new(MAX_WORK_PER_STEP) }
+        Run { doc, st, host, nodes: Vec::new(), dirty: true, pending: VecDeque::new(), actions: 0, enters: 0, halted: false, output: Vec::new(), dropped: 0, sounds: Vec::new(), stop_sounds: false, graphics: BTreeMap::new(), decls: BTreeMap::new(), fuel: MAX_FUEL_PER_STEP, work: Work::new(MAX_WORK_PER_STEP) }
     }
 
     fn remember_graphics(&mut self) {
@@ -1290,6 +1292,10 @@ impl<'a, 'h> Run<'a, 'h> {
         let Some(from) = self.index_of(owner) else { return };
         match a {
             Action::Trace { message } => self.out(message.clone()),
+            Action::StopAllSounds => {
+                self.sounds.clear();
+                self.stop_sounds = true;
+            }
             Action::NextScene | Action::PrevScene if script && !owner.is_empty() => {
                 self.out(format!("{}: a movie clip's timeline has one scene; call it in the main timeline's script", a.describe()));
             }
@@ -1686,7 +1692,7 @@ impl<'a, 'h> Run<'a, 'h> {
             let n = self.dropped;
             self.output.push(format!("… {n} more lines"));
         }
-        Step { state: self.st, output: self.output, sounds: self.sounds }
+        Step { state: self.st, output: self.output, sounds: self.sounds, stop_sounds: self.stop_sounds }
     }
 }
 

@@ -22,7 +22,7 @@ pub(crate) const SLOTS: &[Slot] = {
         Slot { id: "selection", tools: &[Select, Subselect] },
         Slot { id: "transform", tools: &[Transform, GradientTransform, Width] },
         Slot { id: "lasso", tools: &[Lasso] },
-        Slot { id: "brush", tools: &[Brush] },
+        Slot { id: "brush", tools: &[Brush, FluidBrush] },
         Slot { id: "stroke-drawing", tools: &[PaintBrush, Pencil] },
         Slot { id: "eraser", tools: &[Eraser] },
         Slot { id: "shapes", tools: &[Oval, Rect, RectPrimitive, OvalPrimitive, Star] },

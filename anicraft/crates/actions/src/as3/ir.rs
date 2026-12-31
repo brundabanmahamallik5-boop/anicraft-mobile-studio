@@ -612,6 +612,7 @@ pub enum Method {
     PrevFrame,
     NextScene,
     PrevScene,
+    StopAllSounds,
 }
 
 impl Method {
@@ -625,6 +626,7 @@ impl Method {
             "prevFrame" => Method::PrevFrame,
             "nextScene" => Method::NextScene,
             "prevScene" => Method::PrevScene,
+            "stopAllSounds" => Method::StopAllSounds,
             _ => return None,
         })
     }
@@ -638,6 +640,7 @@ impl Method {
             Method::PrevFrame => "prevFrame",
             Method::NextScene => "nextScene",
             Method::PrevScene => "prevScene",
+            Method::StopAllSounds => "stopAllSounds",
         }
     }
     /// The action it is, at a frame (go-tos) and scene.
@@ -652,6 +655,7 @@ impl Method {
             Method::PrevFrame => A::PrevFrame { target },
             Method::NextScene => A::NextScene,
             Method::PrevScene => A::PrevScene,
+            Method::StopAllSounds => A::StopAllSounds,
         }
     }
 }

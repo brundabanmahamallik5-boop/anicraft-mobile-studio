@@ -20,6 +20,17 @@
   let linkRects = [];
   const ctx = canvas.getContext("2d");
   const paths = movie.paths.map((d) => new Path2D(d));
+  const slicedCache = new Map();
+  function pathFor(idx, sd) {
+    if (!sd) return paths[idx];
+    let p = slicedCache.get(sd);
+    if (!p) {
+      if (slicedCache.size > 512) slicedCache.clear();
+      p = new Path2D(sd);
+      slicedCache.set(sd, p);
+    }
+    return p;
+  }
   const images = movie.images.map((src) => {
     const im = new Image();
     im.src = src;
@@ -30,14 +41,14 @@
 
   // ----- hit tests, by the canvas -----------------------------------------------------------------
   const host = {
-    inFill: function (p, m, x, y, eo) {
-      const path = paths[p];
+    inFill: function (p, m, x, y, eo, sd) {
+      const path = pathFor(p, sd);
       if (!path) return false;
       scratch.setTransform(m[0], m[1], m[2], m[3], m[4], m[5]);
       return scratch.isPointInPath(path, x, y, eo ? "evenodd" : "nonzero");
     },
-    nearStroke: function (p, m, x, y, reach) {
-      const path = paths[p];
+    nearStroke: function (p, m, x, y, reach, sd) {
+      const path = pathFor(p, sd);
       if (!path || !(reach > 0)) return false;
       scratch.setTransform(1, 0, 0, 1, 0, 0);
       scratch.lineWidth = reach * 2;
@@ -236,12 +247,15 @@
     return out;
   }
 
-  function paintStyle(g, f, fx) {
+  function paintStyle(g, f, fx, ovGr) {
     const p = movie.paints[f];
     if (!p) return null;
     if (p.s) return css(AniCraft.applyEffect(fx, p.s));
-    if (p.l || p.r) {
-      const gr = p.l ? g.createLinearGradient(p.l[0], p.l[1], p.l[2], p.l[3]) : g.createRadialGradient(p.f ? p.f[0] : p.r[0], p.f ? p.f[1] : p.r[1], 0, p.r[0], p.r[1], p.r[2]);
+    const gl = (ovGr && ovGr.l) || p.l;
+    const grRad = (ovGr && ovGr.r) || p.r;
+    const gf = (ovGr && ovGr.f) || p.f;
+    if (gl || grRad) {
+      const gr = gl ? g.createLinearGradient(gl[0], gl[1], gl[2], gl[3]) : g.createRadialGradient(gf ? gf[0] : grRad[0], gf ? gf[1] : grRad[1], 0, grRad[0], grRad[1], grRad[2]);
       for (const s of p.st) gr.addColorStop(s[0], css(AniCraft.applyEffect(fx, [s[1], s[2], s[3], s[4]])));
       return gr;
     }
@@ -332,8 +346,17 @@
   // background and border, the element its text and caret, and it tells the player what was
   // typed (`player.typed`) and where the keyboard is (`player.focus`).
   const overlay = document.createElement("div");
+  overlay.setAttribute("role", "region");
+  overlay.setAttribute("aria-label", canvas.getAttribute("aria-label") || "Interactive animation");
   overlay.style.cssText = "position:absolute;left:0;top:0;width:0;height:0;overflow:visible;pointer-events:none";
   document.body.appendChild(overlay);
+  const liveRegion = document.createElement("div");
+  liveRegion.setAttribute("aria-live", "polite");
+  liveRegion.setAttribute("role", "status");
+  liveRegion.style.cssText = "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;padding:0;margin:0";
+  overlay.appendChild(liveRegion);
+  let lastLiveText = "";
+  const a11yButtons = new Map();
   // The input elements on the stage, by the field's instance-path key.
   const inputs = new Map();
   const MAX_LINES = 1000;
@@ -611,6 +634,45 @@
     const active = document.activeElement;
     if (want && active !== want) want.focus({ preventScroll: true });
     else if (!want && ours(active)) active.blur();
+    placeA11y(kc);
+  }
+  function placeA11y(kc) {
+    if (!player.a11y) return;
+    const info = player.a11y();
+    const seenKeys = new Set();
+    for (const b of info.buttons) {
+      seenKeys.add(b.key);
+      let btn = a11yButtons.get(b.key);
+      if (!btn) {
+        btn = document.createElement("button");
+        btn.type = "button";
+        btn.dataset.anicraftBtn = b.key;
+        btn.style.cssText = "position:absolute;margin:0;padding:0;border:0;background:transparent;opacity:0;pointer-events:none";
+        btn.addEventListener("click", () => {
+          audioOn();
+          const out = player.activate(b.key);
+          if (out) report(out);
+          draw();
+        });
+        overlay.appendChild(btn);
+        a11yButtons.set(b.key, btn);
+      }
+      if (btn.getAttribute("aria-label") !== b.name) btn.setAttribute("aria-label", b.name);
+      btn.style.left = (b.x * kc).toFixed(1) + "px";
+      btn.style.top = (b.y * kc).toFixed(1) + "px";
+      btn.style.width = Math.max(b.w * kc, 1).toFixed(1) + "px";
+      btn.style.height = Math.max(b.h * kc, 1).toFixed(1) + "px";
+    }
+    for (const [k, btn] of Array.from(a11yButtons)) {
+      if (seenKeys.has(k)) continue;
+      a11yButtons.delete(k);
+      btn.remove();
+    }
+    const summary = info.texts.map((t) => (t.name ? t.name + ": " + t.text : t.text)).join(" · ");
+    if (summary !== lastLiveText) {
+      lastLiveText = summary;
+      liveRegion.textContent = summary;
+    }
   }
 
   function pushLinks(lks, m) {
@@ -650,10 +712,10 @@
     const top = () => stack[stack.length - 1];
     player.evaluate({
       item: function (it) {
-        const path = paths[it.p];
+        const path = pathFor(it.p, it.sd);
         if (!path || !AniCraft.finite(it.m)) return;
         if (Array.isArray(it.lks) && it.masks === null) pushLinks(it.lks, it.m);
-        if (filtering) trail.push("i" + it.p + "," + it.m.join(",") + "," + it.f + "," + (it.s ? it.s.join(",") : "") + "," + it.c.join(",") + "," + (it.k ? JSON.stringify(it.k) : "") + "," + it.eo + "," + it.masks);
+        if (filtering) trail.push("i" + (it.sd || it.p) + "," + it.m.join(",") + "," + it.f + "," + (it.s ? it.s.join(",") : "") + "," + it.c.join(",") + "," + (it.k ? JSON.stringify(it.k) : "") + "," + it.eo + "," + it.masks);
         let L = top();
         if (it.masks !== null) {
           const mk = masks.get(it.masks);
@@ -672,7 +734,7 @@
         }
         const g = L.ctx;
         if (it.f >= 0) {
-          const style = paintStyle(g, it.f, it.c);
+          const style = paintStyle(g, it.f, it.c, it.gr);
           if (style) {
             const bitmap = movie.paints[it.f] && movie.paints[it.f].b !== undefined;
             g.globalAlpha = bitmap && !AniCraft.recolours(it.c) ? Math.min(Math.max(it.c[3], 0), 1) : 1;
@@ -888,9 +950,17 @@
     for (let j = voices.length - 1; j >= 0; j--) if (voices[j].end <= audio.currentTime) voices.splice(j, 1);
   }
 
+  function stopAllAudio() {
+    for (const v of voices) {
+      try { v.src.stop(); } catch (_) {}
+    }
+    voices.length = 0;
+  }
+
   // ----- playback ---------------------------------------------------------------------------------
   function report(r) {
     for (const line of r.output) console.log(line);
+    if (r.stopSounds) stopAllAudio();
     play(r.sounds);
   }
   function stagePoint(e) {

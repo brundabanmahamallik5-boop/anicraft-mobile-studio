@@ -410,6 +410,11 @@ fn script_view(app: &mut App, ui: &mut egui::Ui, t: &FrameTarget, src: Option<&S
                     snippet = Some("prevScene();".into()); // i18n-exempt: ActionScript 3.0 snippet
                     ui.close();
                 }
+                ui.separator();
+                if ui.button(tr!("Stop all sounds")).clicked() {
+                    snippet = Some("stopAllSounds();".into()); // i18n-exempt: ActionScript 3.0 snippet
+                    ui.close();
+                }
             });
             ui.menu_button(tr!("Interactive & Clips"), |ui| {
                 if ui.button(tr!("Click to go to frame and play")).clicked() {
@@ -471,6 +476,25 @@ fn script_view(app: &mut App, ui: &mut egui::Ui, t: &FrameTarget, src: Option<&S
     let code = font(Type::Path);
     let rows = shown.split('\n').count().max(1);
     let editor_id = ui.make_persistent_id("act_script_editor");
+    // Live Code Hints (P-051): context-aware completions tap-friendly on touch & desktop.
+    let choices = Choices::new(&app.s.doc, &t.timeline, t.main);
+    let caret_chars = egui::text_edit::TextEditState::load(ui.ctx(), editor_id)
+        .and_then(|s| s.cursor.char_range())
+        .map_or_else(|| shown.chars().count(), |r| usize::from(r.primary.index).min(shown.chars().count()));
+    let hints = as3_code_hints(&shown, caret_chars, &choices);
+    let mut picked_hint: Option<(usize, String)> = None;
+    if !hints.is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.label(text(Type::Caption, tr!("Hints")).color(T.text_dim));
+            for (prefix_chars, insert) in &hints {
+                let r = ui.small_button(insert.as_str()).on_hover_text(tr!("Insert code hint at cursor"));
+                if r.clicked() {
+                    picked_hint = Some((*prefix_chars, insert.clone()));
+                }
+            }
+        });
+    }
     // Names it takes from other frames of its timeline that aren't there (ADR 0052).
     let links = match src.map(|s| s.compiled()) {
         Some(Ok(c)) if t.runs => {
@@ -506,10 +530,16 @@ fn script_view(app: &mut App, ui: &mut egui::Ui, t: &FrameTarget, src: Option<&S
                     ui.add_space(f32::from(EDITOR_MARGIN));
                     ui.add(egui::Label::new(numbers).selectable(false));
                 });
+                let code_font = code.clone();
+                let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap: f32| {
+                    let job = as3_highlight_job(buf.as_str(), &code_font, wrap);
+                    ui.fonts_mut(|f| f.layout_job(job))
+                };
                 let editor = egui::TextEdit::multiline(&mut edited)
                     .id(editor_id)
                     .code_editor()
                     .font(code.clone())
+                    .layouter(&mut layouter)
                     .margin(egui::Margin::symmetric(6, EDITOR_MARGIN))
                     .desired_rows(12)
                     .desired_width(f32::INFINITY)
@@ -519,21 +549,34 @@ fn script_view(app: &mut App, ui: &mut egui::Ui, t: &FrameTarget, src: Option<&S
             .inner
         })
         .inner;
-    if changed && edited != shown {
+    let did_hint = if let Some((prefix_chars, insert)) = picked_hint {
+        let (next, new_caret) = apply_hint_at_caret(&shown, caret_chars, prefix_chars, &insert);
+        edited = next;
+        if let Some(mut st) = egui::text_edit::TextEditState::load(ui.ctx(), editor_id) {
+            let pos = egui::text::CCursor::new(new_caret);
+            st.cursor.set_char_range(Some(egui::text::CCursorRange::one(pos)));
+            st.store(ui.ctx(), editor_id);
+        }
+        ui.ctx().memory_mut(|m| m.request_focus(editor_id));
+        true
+    } else {
+        false
+    };
+    if (changed || did_hint) && edited != shown {
         app.actions.script_at = Some(t.at);
         let mut p = t.base.clone();
         p["text"] = json!(edited);
         if src.is_none() {
             p["language"] = json!(language.key());
         }
-        run(app, true, tr_noop!("Edit script"), "script.set", p);
+        run(app, !did_hint, tr_noop!("Edit script"), "script.set", p);
     }
     match src.map(SourceScript::runs) {
         None => {
             ui.label(text(Type::Caption, tr!("Kept with the document as written. ActionScript 3.0 that controls the timeline runs in Test Movie and the HTML canvas export.")));
         }
         Some(false) => {
-            ui.label(text(Type::Caption, tr!("A script runs only when all of it is in the ActionScript 3.0 subset AniCraft runs: timeline control (stop, play, go to a frame or label), mouse listeners, trace, and setting x, y, alpha, visible, rotation and scale on named instances. Until then it is kept as written and doesn't run.")));
+            ui.label(text(Type::Caption, tr!("A script runs only when all of it is in the ActionScript 3.0 subset AniCraft runs: timeline control (stop, play, stopAllSounds, go to a frame or label), mouse listeners, trace, and setting x, y, alpha, visible, rotation and scale on named instances. Until then it is kept as written and doesn't run.")));
         }
         Some(true) => {}
     }
@@ -921,6 +964,11 @@ fn edit_list(ui: &mut egui::Ui, scope: &str, list: &[Action], cx: &Choices<'_>) 
                     added.push(Action::PrevScene);
                     ui.close();
                 }
+                ui.separator();
+                if ui.button(tr!("Stop all sounds")).clicked() {
+                    added.push(Action::StopAllSounds);
+                    ui.close();
+                }
             });
             ui.menu_button(tr!("Interactive & Clips"), |ui| {
                 if ui.button(tr!("Play target clip")).clicked() {
@@ -1151,9 +1199,198 @@ fn fields(ui: &mut egui::Ui, a: &mut Action, cx: &Choices<'_>) -> Option<bool> {
                 }
             });
         }
-        Action::Stop { .. } | Action::Play { .. } | Action::NextFrame { .. } | Action::PrevFrame { .. } | Action::NextScene | Action::PrevScene => {}
+        Action::Stop { .. } | Action::Play { .. } | Action::NextFrame { .. } | Action::PrevFrame { .. } | Action::NextScene | Action::PrevScene | Action::StopAllSounds => {}
     }
     changed
+}
+
+/// Tokenizes ActionScript 3.0 code into an egui [`LayoutJob`] coloured strictly with theme tokens.
+fn as3_highlight_job(src: &str, code: &egui::FontId, wrap: f32) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob { wrap: egui::text::TextWrapping { max_width: wrap, ..Default::default() }, ..Default::default() };
+    let fmt = |color: egui::Color32, italics: bool| egui::TextFormat {
+        font_id: code.clone(),
+        color,
+        italics,
+        ..Default::default()
+    };
+    let kw_fmt = fmt(T.accent, false);
+    let builtin_fmt = fmt(T.accent_text, false);
+    let str_fmt = fmt(T.ok, false);
+    let num_fmt = fmt(T.text_dim, false);
+    let comment_fmt = fmt(T.text_faint, true);
+    let plain_fmt = fmt(T.text, false);
+
+    let bytes = src.as_bytes();
+    let n = bytes.len();
+    let mut i = 0usize;
+    let push_plain = |job: &mut egui::text::LayoutJob, s: &str| {
+        if !s.is_empty() {
+            job.append(s, 0.0, plain_fmt.clone());
+        }
+    };
+    while i < n {
+        if bytes[i] == b'/' && i + 1 < n && bytes[i + 1] == b'/' {
+            let start = i;
+            i += 2;
+            while i < n && bytes[i] != b'\n' {
+                i += 1;
+            }
+            job.append(&src[start..i], 0.0, comment_fmt.clone());
+        } else if bytes[i] == b'/' && i + 1 < n && bytes[i + 1] == b'*' {
+            let start = i;
+            i += 2;
+            while i + 1 < n && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(n);
+            job.append(&src[start..i], 0.0, comment_fmt.clone());
+        } else if bytes[i] == b'"' || bytes[i] == b'\'' {
+            let quote = bytes[i];
+            let start = i;
+            i += 1;
+            while i < n {
+                if bytes[i] == b'\\' && i + 1 < n {
+                    i += 2;
+                } else if bytes[i] == quote || bytes[i] == b'\n' {
+                    if bytes[i] == quote {
+                        i += 1;
+                    }
+                    break;
+                } else {
+                    i += 1;
+                }
+            }
+            job.append(&src[start..i], 0.0, str_fmt.clone());
+        } else if bytes[i].is_ascii_digit() {
+            let start = i;
+            while i < n && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'.' || bytes[i] == b'_') {
+                i += 1;
+            }
+            job.append(&src[start..i], 0.0, num_fmt.clone());
+        } else if bytes[i].is_ascii_alphabetic() || bytes[i] == b'_' || bytes[i] == b'$' {
+            let start = i;
+            while i < n && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'$') {
+                i += 1;
+            }
+            let word = &src[start..i];
+            let f = if matches!(
+                word,
+                "function" | "var" | "const" | "if" | "else" | "for" | "while" | "do" | "break" | "continue" | "return" | "import" | "void" | "true" | "false" | "null" | "Boolean" | "Number" | "int" | "uint" | "String" | "MovieClip" | "Sprite" // i18n-exempt: ActionScript 3.0 keyword/type
+            ) {
+                kw_fmt.clone()
+            } else if matches!(
+                word,
+                "stop" | "play" | "gotoAndPlay" | "gotoAndStop" | "nextFrame" | "prevFrame" | "nextScene" | "prevScene" | "stopAllSounds" | "SoundMixer" | "stopAll" | "trace" | "addEventListener" | "removeEventListener" | "MouseEvent" | "KeyboardEvent" | "Event" | "Math" | "Keyboard" | "this" | "root" | "parent" | "stage" | "CLICK" | "MOUSE_DOWN" | "MOUSE_UP" | "ROLL_OVER" | "ROLL_OUT" | "ENTER_FRAME" | "KEY_DOWN" | "KEY_UP" | "CHANGE" | "x" | "y" | "alpha" | "visible" | "rotation" | "scaleX" | "scaleY" | "text" | "htmlText" | "currentFrame" | "totalFrames" | "currentLabel"
+            ) {
+                builtin_fmt.clone()
+            } else {
+                plain_fmt.clone()
+            };
+            job.append(word, 0.0, f);
+        } else {
+            let start = i;
+            let ch_len = src[i..].chars().next().map_or(1, char::len_utf8);
+            i += ch_len;
+            while i < n && !bytes[i].is_ascii_alphanumeric() && !matches!(bytes[i], b'/' | b'"' | b'\'' | b'_' | b'$') {
+                let l = src[i..].chars().next().map_or(1, char::len_utf8);
+                i += l;
+            }
+            push_plain(&mut job, &src[start..i]);
+        }
+    }
+    job
+}
+
+/// Computes context-aware ActionScript 3.0 autocomplete hints (`(prefix_char_len, replacement)`).
+fn as3_code_hints(src: &str, caret_chars: usize, choices: &Choices<'_>) -> Vec<(usize, String)> {
+    let before: String = src.chars().take(caret_chars).collect();
+    let suffix: String = before
+        .chars()
+        .rev()
+        .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '.'))
+        .collect::<String>()
+        .chars()
+        .rev()
+        .collect();
+    let mut out: Vec<(usize, String)> = Vec::new();
+    let mut push = |prefix_chars: usize, s: String| {
+        if out.len() < 7 && !out.iter().any(|(_, x)| x == &s) {
+            out.push((prefix_chars, s));
+        }
+    };
+    if let Some((lhs, member_pref)) = suffix.rsplit_once('.') {
+        let low = member_pref.to_ascii_lowercase();
+        let pref_len = member_pref.chars().count();
+        let candidates: &[&str] = match lhs {
+            "SoundMixer" => &["stopAll();"], // i18n-exempt: ActionScript 3.0 identifier
+            "MouseEvent" => &["CLICK", "MOUSE_DOWN", "MOUSE_UP", "ROLL_OVER", "ROLL_OUT"], // i18n-exempt: ActionScript 3.0 identifier
+            "KeyboardEvent" => &["KEY_DOWN", "KEY_UP"], // i18n-exempt: ActionScript 3.0 identifier
+            "Event" => &["ENTER_FRAME", "CHANGE"], // i18n-exempt: ActionScript 3.0 identifier
+            "Math" => &["random()", "round(", "floor(", "ceil(", "abs(", "min(", "max("], // i18n-exempt: ActionScript 3.0 identifier
+            _ => &["play();", "stop();", "gotoAndPlay(1);", "gotoAndStop(1);", "addEventListener(MouseEvent.CLICK, )", "x = ", "y = ", "alpha = ", "rotation = ", "scaleX = ", "scaleY = ", "visible = ", "text = "], // i18n-exempt: ActionScript 3.0 identifier
+        };
+        for c in candidates {
+            if low.is_empty() || c.to_ascii_lowercase().starts_with(&low) {
+                push(pref_len, (*c).to_string());
+            }
+        }
+        return out;
+    }
+    let low = suffix.to_ascii_lowercase();
+    let pref_len = suffix.chars().count();
+    let builtins = [
+        "stop();",
+        "play();",
+        "gotoAndPlay(1);",
+        "gotoAndStop(1);",
+        "stopAllSounds();",
+        "SoundMixer.stopAll();",
+        "nextFrame();",
+        "prevFrame();",
+        "nextScene();",
+        "prevScene();",
+        "trace(\"\");",
+        "stage.addEventListener(KeyboardEvent.KEY_DOWN, );", // i18n-exempt: ActionScript 3.0 snippet
+    ];
+    if low.is_empty() {
+        for b in ["stop();", "play();", "gotoAndPlay(1);", "stopAllSounds();", "trace(\"\");"] {
+            push(0, b.to_string());
+        }
+        for (inst, _) in choices.targets.iter().take(2) {
+            push(0, inst.clone());
+        }
+        return out;
+    }
+    for (inst, _) in &choices.targets {
+        if inst.to_ascii_lowercase().starts_with(&low) {
+            push(pref_len, inst.clone());
+        }
+    }
+    for b in builtins {
+        if b.to_ascii_lowercase().starts_with(&low) {
+            push(pref_len, b.to_string());
+        }
+    }
+    for lbl in choices.labels(&Target::this()) {
+        let stmt = format!("gotoAndPlay(\"{lbl}\");");
+        if lbl.to_ascii_lowercase().starts_with(&low) || stmt.to_ascii_lowercase().starts_with(&low) {
+            push(pref_len, stmt);
+        }
+    }
+    out
+}
+
+/// Replaces `prefix_chars` characters before `caret_chars` with `insert` cleanly, returning
+/// `(updated_text, new_caret_char_index)`.
+fn apply_hint_at_caret(src: &str, caret_chars: usize, prefix_chars: usize, insert: &str) -> (String, usize) {
+    let chars: Vec<char> = src.chars().collect();
+    let end = caret_chars.min(chars.len());
+    let start = end.saturating_sub(prefix_chars);
+    let mut out = String::with_capacity(src.len() + insert.len());
+    out.extend(&chars[..start]);
+    out.push_str(insert);
+    out.extend(&chars[end..]);
+    (out, start + insert.chars().count())
 }
 
 #[cfg(test)]
@@ -1181,4 +1418,25 @@ mod tests {
         let labels: Vec<String> = out.platform_output.accesskit_update.expect("tree").nodes.iter().filter_map(|(_, n)| n.label().map(str::to_string)).collect();
         assert!(labels.iter().any(|l| l == "Code Snippets"), "Script Code Snippets button present: {labels:?}");
     }
+
+    #[test]
+    fn as3_highlighter_and_autocomplete_cover_keywords_builtins_and_members() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let job = as3_highlight_job("// pause\nfunction f():void { stopAllSounds(); }", &font(Type::Path), 400.0);
+        assert!(job.sections.len() >= 4, "syntax sections produced: {}", job.sections.len());
+        assert_eq!(job.sections[0].format.color, T.text_faint, "comment uses faint token");
+
+        let doc = anicraft_engine::doc::Document::default();
+        let tl = &doc.scenes[0].timeline;
+        let cx = Choices::new(&doc, tl, true);
+        let stop_hints = as3_code_hints("stopA", 5, &cx);
+        assert!(stop_hints.iter().any(|(n, s)| *n == 5 && s == "stopAllSounds();"), "{stop_hints:?}");
+        let dot_hints = as3_code_hints("hero.al", 7, &cx);
+        assert!(dot_hints.iter().any(|(n, s)| *n == 2 && s == "alpha = "), "{dot_hints:?}");
+        let (applied, caret) = apply_hint_at_caret("hero.al", 7, 2, "alpha = ");
+        assert_eq!(applied, "hero.alpha = ");
+        assert_eq!(caret, applied.chars().count());
+    }
 }
+

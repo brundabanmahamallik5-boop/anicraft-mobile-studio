@@ -161,7 +161,6 @@ pub struct HtmlExport {
 /// Notes for the report.
 const PLUGIN_SCRIPTS: &str = "plug-in frame scripts (not exported; they need the plug-in host)";
 const KEPT_SCRIPTS: &str = "kept frame scripts outside the ActionScript subset (not run; kept in the document only)";
-const NINE_SLICE: &str = "9-slice scaling (scaled as a whole)";
 /// An input field is a real form element over the canvas (ADR 0066): what is typed is the
 /// browser's to draw, so the filters reach the field's box, border and authored text only.
 const INPUT_FILTERS: &str = "filters on input text (typed text is drawn by the browser, without them)";
@@ -802,10 +801,6 @@ impl<'a> Bake<'a> {
             ElementKind::Symbol { symbol, loop_mode, first_frame, blend, filters, events, .. } => {
                 let (Some(&y), Some(sym)) = (self.symbols.get(symbol), self.doc.symbol(*symbol)) else { return };
                 let len = sym.timeline.frame_count();
-                // The page's player places symbols itself and doesn't slice them yet (ADR 0055).
-                if anicraft_doc::nine_slice::slices(self.doc, sym, &el.transform) {
-                    self.notes.entry(NINE_SLICE).or_default().insert(el.id.0);
-                }
                 let mut o = Map::new();
                 o.insert("y".into(), json!(y));
                 o.insert("id".into(), json!(el.id.0));
@@ -1153,7 +1148,14 @@ pub fn movie(doc: &Document, opts: &HtmlOptions) -> Movie {
             SymbolKind::MovieClip => "movieclip",
             SymbolKind::Button => "button",
         };
-        symbols.push(json!({"name": sym.name, "k": kind, "tl": scenes + i}));
+        let mut s = json!({"name": sym.name, "k": kind, "tl": scenes + i});
+        if let Some(g) = sym.scale_grid.filter(|g| g.check().is_ok()) {
+            let b = anicraft_doc::symbol_box(doc, sym);
+            if b.min.x.is_finite() && b.max.x.is_finite() && b.min.x <= b.max.x && b.min.y <= b.max.y {
+                s["g9"] = json!([coord(b.min.x), coord(g.left), coord(g.right), coord(b.max.x), coord(b.min.y), coord(g.top), coord(g.bottom), coord(b.max.y)]);
+            }
+        }
+        symbols.push(s);
     }
     let stage = doc.stage;
     let fps = if stage.fps.is_finite() && stage.fps > 0.0 { stage.fps } else { 24.0 };

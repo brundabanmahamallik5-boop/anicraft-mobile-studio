@@ -49,6 +49,8 @@ pub struct BrushOptions {
     /// What the pen's tilt shapes, where the system reports it.
     pub tilt_angle: bool,
     pub tilt_width: bool,
+    /// Live pointer stabilizer smoothing (0..=100 %) while dragging.
+    pub stabilizer: f32,
 }
 
 impl Default for BrushOptions {
@@ -61,7 +63,7 @@ impl Default for BrushOptions {
 /// The name the tools' own settings are kept under in the preferences.
 const KEPT: &str = "tool";
 
-/// The Brush's and the Paint Brush's settings as the preferences kept them (#331).
+/// The Brush's, Fluid Brush's and Paint Brush's settings as the preferences kept them (#331).
 pub fn restore(app: &mut App) {
     if let Some(p) = &app.prefs.brush_tool {
         app.brush.apply(p);
@@ -69,6 +71,10 @@ pub fn restore(app: &mut App) {
     if let Some(p) = &app.prefs.paint_brush_tool {
         app.paint_brush.apply(p);
     }
+    if let Some(p) = &app.prefs.fluid_brush_tool {
+        app.fluid_brush.apply(p);
+    }
+    app.fluid_brush.stabilizer = app.prefs.fluid_brush_stabilizer.clamp(0.0, 100.0);
 }
 
 /// The brushes' settings changed: into the preferences, so the next start has them (#331).
@@ -79,10 +85,13 @@ pub fn sync(app: &mut App, pointer_down: bool) -> bool {
         return false;
     }
     let mut changed = false;
-    for paint in [false, true] {
-        let (tool, default) = if paint { (app.paint_brush, BrushOptions::paint_brush()) } else { (app.brush, BrushOptions::default()) };
+    for kind in [0u8, 1, 2] {
+        let (tool, default, kept) = match kind {
+            0 => (app.brush, BrushOptions::default(), &mut app.prefs.brush_tool),
+            1 => (app.paint_brush, BrushOptions::paint_brush(), &mut app.prefs.paint_brush_tool),
+            _ => (app.fluid_brush, BrushOptions::fluid_brush(), &mut app.prefs.fluid_brush_tool),
+        };
         let now = tool.preset(KEPT);
-        let kept = if paint { &mut app.prefs.paint_brush_tool } else { &mut app.prefs.brush_tool };
         // Untouched defaults stay unwritten, so they follow new defaults.
         let same = match kept {
             Some(k) => *k == now,
@@ -92,6 +101,10 @@ pub fn sync(app: &mut App, pointer_down: bool) -> bool {
             *kept = Some(now);
             changed = true;
         }
+    }
+    if (app.prefs.fluid_brush_stabilizer - app.fluid_brush.stabilizer).abs() > 0.05 {
+        app.prefs.fluid_brush_stabilizer = app.fluid_brush.stabilizer.clamp(0.0, 100.0);
+        changed = true;
     }
     if changed {
         app.save_prefs();
@@ -107,6 +120,21 @@ impl BrushOptions {
     /// The Paint Brush's own defaults: a thinner line.
     pub fn paint_brush() -> BrushOptions {
         BrushOptions { size: 6.0, ..BrushOptions::default() }
+    }
+
+    /// The Fluid Brush's defaults: stabilized calligraphic ink with velocity & tapers.
+    pub fn fluid_brush() -> BrushOptions {
+        BrushOptions {
+            size: 16.0,
+            roundness: 80.0,
+            smoothing: 65.0,
+            velocity: true,
+            taper_start: 15.0,
+            taper_end: 25.0,
+            pressure_size: true,
+            stabilizer: 45.0,
+            ..BrushOptions::default()
+        }
     }
 
     fn from_preset(p: &BrushPreset) -> BrushOptions {
@@ -129,12 +157,13 @@ impl BrushOptions {
             scatter: p.scatter,
             tilt_angle: p.tilt_angle,
             tilt_width: p.tilt_width,
+            stabilizer: 0.0,
         }
     }
 
-    /// Takes a preset's settings (the paint mode and Velocity stay: they are the tool's).
+    /// Takes a preset's settings (the paint mode, Velocity and stabilizer stay: they are the tool's).
     pub fn apply(&mut self, p: &BrushPreset) {
-        *self = BrushOptions { mode: self.mode, velocity: self.velocity, ..BrushOptions::from_preset(&p.clone().sanitized()) };
+        *self = BrushOptions { mode: self.mode, velocity: self.velocity, stabilizer: self.stabilizer, ..BrushOptions::from_preset(&p.clone().sanitized()) };
     }
 
     /// The settings as a preset named `name`.
@@ -197,19 +226,27 @@ pub fn step_size(size: f32, larger: bool) -> f32 {
     ((next / g).round() * g).clamp(SIZE_MIN, SIZE_MAX)
 }
 
-/// The options of the brush tool in hand (the Paint Brush has its own).
+/// The options of the brush tool in hand (the Brush, Fluid Brush, and Paint Brush each have their own).
 pub fn options(app: &App) -> &BrushOptions {
-    if app.tool == Tool::PaintBrush { &app.paint_brush } else { &app.brush }
+    match app.tool {
+        Tool::PaintBrush => &app.paint_brush,
+        Tool::FluidBrush => &app.fluid_brush,
+        _ => &app.brush,
+    }
 }
 
 pub fn options_mut(app: &mut App) -> &mut BrushOptions {
-    if app.tool == Tool::PaintBrush { &mut app.paint_brush } else { &mut app.brush }
+    match app.tool {
+        Tool::PaintBrush => &mut app.paint_brush,
+        Tool::FluidBrush => &mut app.fluid_brush,
+        _ => &mut app.brush,
+    }
 }
 
 /// Changes the Brush's or the Eraser's size from the keyboard and says so.
 pub fn resize(app: &mut App, larger: bool) {
     match app.tool {
-        Tool::Brush | Tool::PaintBrush => {
+        Tool::Brush | Tool::FluidBrush | Tool::PaintBrush => {
             let o = options_mut(app);
             o.size = step_size(o.size, larger);
             let size = o.size;
@@ -303,12 +340,20 @@ pub fn shape_key(s: TipShape) -> &'static str {
 }
 
 /// Adds a sample at time `now` (closer than half a screen point adds nothing unless the
-/// pressure moved).
-pub fn sample(app: &mut App, p: Vec2, pressure: Option<f32>, xf: Xf, now: f64) {
+/// pressure moved). Applies live pointer stabilization when Stabilizer > 0%.
+pub fn sample(app: &mut App, mut p: Vec2, pressure: Option<f32>, xf: Xf, now: f64) {
+    let stab = (options(app).stabilizer / 100.0).clamp(0.0, 1.0);
+    if stab > 0.0
+        && app.drag == Drag::Brush
+        && let Some((last, _)) = app.brush_samples.last()
+    {
+        let alpha = (1.0 - 0.85 * stab).clamp(0.08, 1.0);
+        p = Vec2::new(last.x + (p.x - last.x) * alpha, last.y + (p.y - last.y) * alpha);
+    }
     if pressure.is_some() {
         app.pen_pressure = pressure;
     } else if options(app).velocity
-        && matches!(app.tool, Tool::Brush | Tool::PaintBrush)
+        && matches!(app.tool, Tool::Brush | Tool::FluidBrush | Tool::PaintBrush)
         && let Some((last, _)) = app.brush_samples.last()
     {
         let moved = last.distance(p) * xf.zoom;
@@ -434,7 +479,7 @@ pub(crate) fn intended_alpha(o: &BrushOptions, paint_a: f32, samples: &[(Vec2, O
 /// The paint as it goes (each pair of samples is the hull of the tip at both, so the union is
 /// what the stroke covers before smoothing), and the tip under the pointer.
 pub fn draw_overlay(app: &App, painter: &egui::Painter, xf: Xf, hover: Option<Pos2>) {
-    if !matches!(app.tool, Tool::Brush | Tool::PaintBrush) {
+    if !matches!(app.tool, Tool::Brush | Tool::FluidBrush | Tool::PaintBrush) {
         return;
     }
     // The Paint Brush draws a round line in the stroke colour (the tip's shape is the Brush's).
@@ -783,5 +828,19 @@ mod tests {
         assert!(at(6, 6) > 0.99 && at(6, 6) <= 1.0, "the overlap stays one coverage, not two: {}", at(6, 6));
         let edge = coverage(&[vec![Pos2::new(0.5, 0.0), Pos2::new(10.0, 0.0), Pos2::new(10.0, 10.0), Pos2::new(0.5, 10.0)]], Pos2::ZERO, 1.0, 12, 12);
         assert!((edge[5 * 12] - 0.5).abs() < 0.05, "the cut pixel is a partial: {}", edge[5 * 12]);
+    }
+
+    #[test]
+    fn fluid_brush_and_stabilizer_smooth_samples() {
+        let ctx = egui::Context::default();
+        let mut app = App::with_context(&ctx, anicraft_engine::Session::default(), Some(std::path::PathBuf::from("unused.png")));
+        app.tool = Tool::FluidBrush;
+        assert!(options(&app).stabilizer > 0.0);
+        assert!(options(&app).velocity);
+        let xf = Xf { origin: Pos2::ZERO, zoom: 1.0 };
+        app.drag = crate::brushtool::start(&mut app, Vec2::ZERO, None, 0.0);
+        sample(&mut app, Vec2::new(100.0, 0.0), None, xf, 0.02);
+        let landed = app.brush_samples.last().expect("stabilized point pushed").0;
+        assert!(landed.x > 0.0 && landed.x < 100.0, "stabilizer lags raw jump: {landed:?}");
     }
 }

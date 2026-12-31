@@ -243,6 +243,17 @@ pub fn infos(app: &App) -> Vec<TabInfo> {
     (0..app.tabs.len()).filter_map(|i| info(app, i)).collect()
 }
 
+/// Read-only access to an open tab's document and display name (P-040).
+pub fn doc_of_tab(app: &App, tab_id: u64) -> Option<(&anicraft_engine::doc::Document, String)> {
+    for (i, slot) in app.tabs.slots.iter().enumerate() {
+        if slot.id == tab_id {
+            let s = session(app, i)?;
+            return Some((&s.doc, name_of(slot.untitled, s)));
+        }
+    }
+    None
+}
+
 /// The shown document's name, as its tab has it (the window title and the close question).
 pub fn active_name(app: &App) -> String {
     info(app, app.tabs.active).map_or_else(|| tr!("Untitled").to_string(), |t| t.name)

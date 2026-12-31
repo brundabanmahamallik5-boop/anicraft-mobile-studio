@@ -27,6 +27,7 @@ pub enum Icon {
     Pen,
     Pencil,
     Brush,
+    FluidBrush,
     PaintBrush,
     Eraser,
     Eyedropper,
@@ -112,7 +113,7 @@ pub enum Icon {
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Icon; 94] = [
+    pub const ALL: [Icon; 95] = [
         Icon::PanelFramePicker,
         Icon::Lasso,
         Icon::PolygonLasso,
@@ -180,6 +181,7 @@ impl Icon {
         Icon::Pen,
         Icon::Pencil,
         Icon::Brush,
+        Icon::FluidBrush,
         Icon::PaintBrush,
         Icon::Eraser,
         Icon::Eyedropper,
@@ -246,6 +248,7 @@ impl Icon {
             Icon::Pencil => ("pencil", false),
             // A round brush: handle, ferrule and a painted tip (AniCraft original, on Lucide's grid).
             Icon::Brush => ("anicraft-brush", false),
+            Icon::FluidBrush => ("anicraft-fluid-brush", false),
             // The brush over a swelling and thinning line: the Paint Brush draws strokes
             // (AniCraft original, on Lucide's grid).
             Icon::PaintBrush => ("anicraft-paint-brush", false),
@@ -420,6 +423,7 @@ static FILES: &[(&str, &str)] = &[
     ("anicraft-width", include_str!("../assets/icons/anicraft-width.svg")),
     ("anicraft-gradient-transform", include_str!("../assets/icons/anicraft-gradient-transform.svg")),
     ("anicraft-brush", include_str!("../assets/icons/anicraft-brush.svg")),
+    ("anicraft-fluid-brush", include_str!("../assets/icons/anicraft-fluid-brush.svg")),
     ("anicraft-eraser", include_str!("../assets/icons/anicraft-eraser.svg")),
     ("anicraft-paint-brush", include_str!("../assets/icons/anicraft-paint-brush.svg")),
     ("anicraft-eyedropper", include_str!("../assets/icons/anicraft-eyedropper.svg")),

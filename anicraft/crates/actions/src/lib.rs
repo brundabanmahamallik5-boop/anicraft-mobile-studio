@@ -223,6 +223,8 @@ pub enum Action {
     /// The main timeline's next (or previous) scene, from its first frame.
     NextScene,
     PrevScene,
+    /// Stops all currently playing sounds across timelines.
+    StopAllSounds,
     /// A line in the Output panel.
     Trace {
         #[serde(default)]
@@ -238,7 +240,7 @@ pub enum Action {
 }
 
 /// The kinds of action, `(op, label)`, in the order the Actions panel offers them.
-pub const KINDS: [(&str, &str); 10] = [
+pub const KINDS: [(&str, &str); 11] = [
     ("stop", "Stop"),
     ("play", "Play"),
     ("goto_and_play", "Go to and play"),
@@ -247,6 +249,7 @@ pub const KINDS: [(&str, &str); 10] = [
     ("prev_frame", "Previous frame"),
     ("next_scene", "Next scene"),
     ("prev_scene", "Previous scene"),
+    ("stop_all_sounds", "Stop all sounds"),
     ("trace", "Trace"),
     ("set_property", "Set property"),
 ];
@@ -264,6 +267,7 @@ impl Action {
             "prev_frame" => Action::PrevFrame { target: t() },
             "next_scene" => Action::NextScene,
             "prev_scene" => Action::PrevScene,
+            "stop_all_sounds" => Action::StopAllSounds,
             "trace" => Action::Trace { message: String::new() },
             "set_property" => Action::SetProperty { target: t(), property: Property::Alpha, value: 1.0 },
             _ => return None,
@@ -281,6 +285,7 @@ impl Action {
             Action::PrevFrame { .. } => "prev_frame",
             Action::NextScene => "next_scene",
             Action::PrevScene => "prev_scene",
+            Action::StopAllSounds => "stop_all_sounds",
             Action::Trace { .. } => "trace",
             Action::SetProperty { .. } => "set_property",
         }
@@ -296,7 +301,7 @@ impl Action {
         match self {
             Action::Stop { target } | Action::Play { target } | Action::NextFrame { target } | Action::PrevFrame { target } => Some(target),
             Action::GotoAndPlay { target, .. } | Action::GotoAndStop { target, .. } | Action::SetProperty { target, .. } => Some(target),
-            Action::NextScene | Action::PrevScene | Action::Trace { .. } => None,
+            Action::NextScene | Action::PrevScene | Action::StopAllSounds | Action::Trace { .. } => None,
         }
     }
 
@@ -304,7 +309,7 @@ impl Action {
         match self {
             Action::Stop { target } | Action::Play { target } | Action::NextFrame { target } | Action::PrevFrame { target } => Some(target),
             Action::GotoAndPlay { target, .. } | Action::GotoAndStop { target, .. } | Action::SetProperty { target, .. } => Some(target),
-            Action::NextScene | Action::PrevScene | Action::Trace { .. } => None,
+            Action::NextScene | Action::PrevScene | Action::StopAllSounds | Action::Trace { .. } => None,
         }
     }
 
@@ -377,6 +382,7 @@ impl Action {
             Action::PrevFrame { target } => format!("Previous frame{}", on(target)),
             Action::NextScene => "Next scene".into(),
             Action::PrevScene => "Previous scene".into(),
+            Action::StopAllSounds => "Stop all sounds".into(),
             Action::Trace { message } => format!("Trace “{message}”"),
             Action::SetProperty { target, property, value } => format!("Set {} to {value}{}", property.label().to_lowercase(), on(target)),
         }

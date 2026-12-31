@@ -177,7 +177,14 @@ impl Ime {
 impl TestMovie {
     /// Starts the sounds the movie's last steps reached, and hands the result to the player.
     fn feed(&mut self, out: &mut crate::sound::SoundOut) {
+        let stop_all = self.movie.take_stop_sounds();
         let started = self.movie.take_sounds();
+        if stop_all {
+            self.voices.clear();
+            if started.is_empty() && self.audio {
+                out.set_movie(self.heard());
+            }
+        }
         if started.is_empty() {
             return;
         }

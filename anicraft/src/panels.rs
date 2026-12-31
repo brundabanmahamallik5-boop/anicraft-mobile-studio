@@ -24,6 +24,7 @@ pub(crate) fn tool_icon(tool: Tool) -> Icon {
         Tool::Text => Icon::Type,
         Tool::Pencil => Icon::Pencil,
         Tool::Brush => Icon::Brush,
+        Tool::FluidBrush => Icon::FluidBrush,
         Tool::PaintBrush => Icon::PaintBrush,
         Tool::Eraser => Icon::Eraser,
         Tool::Rect => Icon::Rect,
@@ -1150,7 +1151,7 @@ pub(crate) fn properties(app: &mut App, ui: &mut egui::Ui) {
     // ---- tool options first while a drawing tool is in hand: they're what you reach for ----
     // (While typing, the selected characters' section above takes the Text tool's place.)
     let typing = app.text_edit.is_some();
-    let has_draw_tool_opts = (!typing || app.tool != Tool::Text) && matches!(app.tool, Tool::Lasso | Tool::RectPrimitive | Tool::OvalPrimitive | Tool::Rect | Tool::Oval | Tool::Star | Tool::Line | Tool::Pen | Tool::Text | Tool::Pencil | Tool::Brush | Tool::PaintBrush | Tool::Eraser | Tool::PaintBucket | Tool::InkBottle | Tool::Eyedropper);
+    let has_draw_tool_opts = (!typing || app.tool != Tool::Text) && matches!(app.tool, Tool::Lasso | Tool::RectPrimitive | Tool::OvalPrimitive | Tool::Rect | Tool::Oval | Tool::Star | Tool::Line | Tool::Pen | Tool::Text | Tool::Pencil | Tool::Brush | Tool::FluidBrush | Tool::PaintBrush | Tool::Eraser | Tool::PaintBucket | Tool::InkBottle | Tool::Eyedropper);
     if show_tool && has_draw_tool_opts {
         let title = tr!("{tool} tool", tool = crate::i18n::t(app.tool.label()));
         section(ui, "prop_tool", Section::Rule, &title, None, |ui| tool_props(app, ui));
@@ -4051,7 +4052,7 @@ fn tool_props(app: &mut App, ui: &mut egui::Ui) {
     // Each tool shows only what it uses: the bucket and the brush always fill; the ink bottle,
     // the Pencil and the Line tool always stroke and never fill (#252).
     // The Paint Brush (ADR 0068) draws in the stroke colour at its own size and profile.
-    let (fills, ink) = (matches!(app.tool, Tool::PaintBucket | Tool::Brush), stroke_only(app.tool));
+    let (fills, ink) = (matches!(app.tool, Tool::PaintBucket | Tool::Brush | Tool::FluidBrush), stroke_only(app.tool));
     let brush_line = app.tool == Tool::PaintBrush;
     if !ink {
         let bitmaps = crate::colour_panel::bitmaps(app);
@@ -4114,13 +4115,13 @@ fn tool_props(app: &mut App, ui: &mut egui::Ui) {
     }
     // Lock Fill (ADR 0074): a gradient or bitmap runs on across shapes instead of being fitted
     // to each one. The Eyedropper turns it on for what it picks, as in Animate.
-    if matches!(app.tool, Tool::PaintBucket | Tool::Brush) {
+    if matches!(app.tool, Tool::PaintBucket | Tool::Brush | Tool::FluidBrush) {
         row_prose(ui, tr!("Lock fill"), |ui| {
             crate::theme::checkbox(ui, &mut st.lock_fill, "").named(tr!("Lock fill")).on_hover_text(tr!("On: a gradient or bitmap is poured where it lies on the stage, so it runs on across shapes. Off: each shape gets it fitted to its own bounds."));
         });
     }
     // Merge drawing (ADR 0031) or drawing objects, for the tools that draw shapes.
-    if matches!(app.tool, Tool::Rect | Tool::Oval | Tool::Star | Tool::Line | Tool::Pen | Tool::Pencil | Tool::Brush | Tool::PaintBrush) {
+    if matches!(app.tool, Tool::Rect | Tool::Oval | Tool::Star | Tool::Line | Tool::Pen | Tool::Pencil | Tool::Brush | Tool::FluidBrush | Tool::PaintBrush) {
         let key = anicraft_engine::find_command("draw.object_drawing").and_then(|c| c.shortcut).map(crate::platform::shortcut_label).unwrap_or_default();
         row_prose(ui, tr!("Drawing"), |ui| {
             crate::theme::checkbox(ui, &mut st.object_drawing, tr!("Object drawing"))
@@ -4149,7 +4150,7 @@ fn tool_props(app: &mut App, ui: &mut egui::Ui) {
                 ui.selectable_value(&mut app.pencil_mode, m, crate::i18n::t(m.label())).on_hover_text(crate::i18n::t(m.hint()));
             }
         }),
-        Tool::Brush | Tool::PaintBrush => brush_props(app, ui),
+        Tool::Brush | Tool::FluidBrush | Tool::PaintBrush => brush_props(app, ui),
         _ => {}
     }
 }
@@ -4202,6 +4203,10 @@ fn eraser_props(app: &mut App, ui: &mut egui::Ui) {
                 ui.selectable_value(shape, s, label).on_hover_text(hint);
             }
         });
+        row_prose(ui, tr!("Pressure"), |ui| {
+            crate::theme::checkbox(ui, &mut app.eraser.pressure_size, tr!("Use pen pressure"))
+                .on_hover_text(tr!("Eraser size varies with pen or touch pressure"));
+        });
         row_prose(ui, tr!("Mode"), |ui| {
             egui::ComboBox::from_id_salt("erase_mode").width(crate::theme::fit(ui, 170.0)).selected_text(crate::i18n::t(app.eraser.mode.label())).show_ui(ui, |ui| {
                 for m in EraseMode::ALL {
@@ -4219,12 +4224,12 @@ fn eraser_props(app: &mut App, ui: &mut egui::Ui) {
     });
 }
 
-/// The Brush's and the Paint Brush's options (ADR 0033, 0068): the brush, its tip, pressure
-/// and shaping. The tip's shape and the paint mode are the Brush's only (the Paint Brush draws
-/// a round line).
+/// The Brush's, Fluid Brush's and Paint Brush's options (ADR 0033, 0068): the brush, its tip,
+/// stabilizer, pressure and shaping. The tip's shape and paint mode are for filled brushes only.
 fn brush_props(app: &mut App, ui: &mut egui::Ui) {
     crate::brush_panel::props(app, ui, |ui, l, f| row(ui, l, |ui| f(ui)), |ui, l, f| row_prose(ui, l, |ui| f(ui)));
     let paint_brush = app.tool == Tool::PaintBrush;
+    let fluid_brush = app.tool == Tool::FluidBrush;
     use crate::brushtool::{SIZE_MAX, SIZE_MIN};
     use anicraft_engine::cmds_brush::PaintMode;
     use anicraft_engine::geom::brush::TipShape;
@@ -4236,9 +4241,21 @@ fn brush_props(app: &mut App, ui: &mut egui::Ui) {
             r.on_hover_text(tr!("Brush size ({keys})", keys = keys));
         }
     });
+    if fluid_brush {
+        row(ui, tr!("Stabilizer"), |ui| {
+            ui.add(egui::DragValue::new(&mut b.stabilizer).suffix(" %").speed(0.5).range(0.0..=100.0).max_decimals(0))
+                .named(tr!("Brush stabilizer"))
+                .on_hover_text(tr!("Smooths pointer wobble live as you drag for steady ink lines"));
+        });
+    }
     if paint_brush {
         row(ui, tr!("Smoothing"), |ui| {
             ui.add(egui::DragValue::new(&mut b.smoothing).speed(0.5).range(0.0..=100.0).max_decimals(0)).named(tr!("Brush smoothing")).on_hover_text(tr!("How much the stroke is smoothed: 0 follows the hand closely"));
+        });
+        row(ui, tr!("Stabilizer"), |ui| {
+            ui.add(egui::DragValue::new(&mut b.stabilizer).suffix(" %").speed(0.5).range(0.0..=100.0).max_decimals(0))
+                .named(tr!("Brush stabilizer"))
+                .on_hover_text(tr!("Smooths pointer wobble live as you drag"));
         });
         return;
     }
@@ -4256,6 +4273,13 @@ fn brush_props(app: &mut App, ui: &mut egui::Ui) {
     row(ui, tr!("Smoothing"), |ui| {
         ui.add(egui::DragValue::new(&mut b.smoothing).speed(0.5).range(0.0..=100.0).max_decimals(0)).named(tr!("Brush smoothing")).on_hover_text(tr!("How much the stroke is smoothed: 0 follows the hand closely"));
     });
+    if !fluid_brush {
+        row(ui, tr!("Stabilizer"), |ui| {
+            ui.add(egui::DragValue::new(&mut b.stabilizer).suffix(" %").speed(0.5).range(0.0..=100.0).max_decimals(0))
+                .named(tr!("Brush stabilizer"))
+                .on_hover_text(tr!("Smooths pointer wobble live as you drag"));
+        });
+    }
     row_prose(ui, tr!("Mode"), |ui| {
         egui::ComboBox::from_id_salt("brush_mode").width(crate::theme::fit(ui, 170.0)).selected_text(crate::i18n::t(b.mode.label())).show_ui(ui, |ui| {
             for m in PaintMode::ALL {

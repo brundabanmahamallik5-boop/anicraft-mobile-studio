@@ -454,3 +454,41 @@ fn the_new_namespaces_are_open_to_plug_ins() {
         assert!(crate::cmds_plugin::plugin_may_call(id).is_ok(), "{id}");
     }
 }
+
+#[test]
+fn find_color_tolerance_and_font_style_filter() {
+    let mut b = Build::new();
+    let near_red = Rgba::hex(0xfa0a05);
+    let exact_red = Rgba::hex(0xff0000);
+    let k = b.text("Hello", exact_red).kind;
+    assert!(matches!(k, ElementKind::Text(_)));
+    let ElementKind::Text(tb) = k else { return; };
+    let mut t_bold = (*tb).clone();
+    t_bold.bold = true;
+    t_bold.font = "Liberation Sans".into();
+    let mut t_plain = t_bold.clone();
+    t_plain.bold = false;
+    let bold_el = Element { id: ElementId(b.doc.alloc_id()), name: String::new(), transform: Affine::IDENTITY, color: ColorEffect::default(), kind: ElementKind::Text(Arc::new(t_bold)) };
+    let plain_el = Element { id: ElementId(b.doc.alloc_id()), name: String::new(), transform: Affine::IDENTITY, color: ColorEffect::default(), kind: ElementKind::Text(Arc::new(t_plain)) };
+    let shape_near = b.rect(Paint::Solid(near_red), None);
+    let shape_exact = b.rect(Paint::Solid(exact_red), None);
+    let layer = b.layer("Main", vec![(0, 1, "", vec![shape_exact, shape_near, bold_el, plain_el])]);
+    b.scene("Scene 1", vec![layer]);
+    let mut s = Session::new(b.doc);
+
+    // Exact match finds 3 (#ff0000 shape + 2x #ff0000 text); tolerance 12 finds 4 (adds #fa0a05 shape).
+    let exact = hits(&mut s, json!({"kind": "color", "color": "#ff0000", "tolerance": 0}));
+    assert_eq!(exact.len(), 3, "exact color hits: {exact:?}");
+    let fuzzy = hits(&mut s, json!({"kind": "color", "color": "#ff0000", "tolerance": 12}));
+    assert_eq!(fuzzy.len(), 4, "tolerance 12 includes #fa0a05: {fuzzy:?}");
+    let rep = run(&mut s, "find.replace", json!({"kind": "color", "color": "#ff0000", "tolerance": 12, "in": ["fills"], "with": "#0000ff"}));
+    assert_eq!(rep["replaced"].as_u64(), Some(2), "replaced both near and exact red fills");
+
+    // Bold font filter finds only the bold instance, and updates italic on replace.
+    let bold_hits = hits(&mut s, json!({"kind": "font", "font": "Liberation Sans", "bold": true}));
+    assert_eq!(bold_hits.len(), 1);
+    run(&mut s, "find.replace", json!({"kind": "font", "font": "Liberation Sans", "bold": true, "with": "DejaVu Sans", "with_bold": false, "with_italic": true}));
+    let still_bold = hits(&mut s, json!({"kind": "font", "font": "DejaVu Sans", "italic": true}));
+    assert_eq!(still_bold.len(), 1);
+}
+

@@ -360,3 +360,226 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         });
     app.motion_presets.open = open;
 }
+
+/// Property groups that may be selectively pasted with Paste Motion Properties… (P-041).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PasteFilter {
+    pub position: bool,
+    pub scale: bool,
+    pub rotation_skew: bool,
+    pub color: bool,
+    pub filters: bool,
+    pub ease: bool,
+}
+
+impl Default for PasteFilter {
+    fn default() -> Self {
+        Self::all()
+    }
+}
+
+impl PasteFilter {
+    pub const fn all() -> Self {
+        Self { position: true, scale: true, rotation_skew: true, color: true, filters: true, ease: true }
+    }
+
+    pub fn includes_property(self, prop: &str) -> bool {
+        if prop.starts_with("filter.") {
+            return self.filters;
+        }
+        match prop {
+            "x" | "y" => self.position,
+            "scale_x" | "scale_y" => self.scale,
+            "rotation" | "skew" => self.rotation_skew,
+            "alpha" | "brightness" | "tint" | "tint_red" | "tint_green" | "tint_blue" | "red_multiplier" | "green_multiplier" | "blue_multiplier" | "alpha_multiplier" | "red_offset" | "green_offset" | "blue_offset" | "alpha_offset" => self.color,
+            _ => false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct PasteDialogState {
+    open: bool,
+    filter: PasteFilter,
+}
+
+fn paste_dialog_id() -> egui::Id {
+    egui::Id::unique("motion_paste_dialog_state")
+}
+
+/// True when there is copied motion data ready to paste.
+pub fn has_copied(app: &App) -> bool {
+    app.motion_presets.copied.is_some()
+}
+
+/// Filters `preset` according to `filter`, resetting eases to Linear when `filter.ease` is off.
+pub fn filter_preset(preset: &Preset, filter: PasteFilter) -> Preset {
+    let keys = preset
+        .keys
+        .iter()
+        .filter(|k| filter.includes_property(&k.property))
+        .map(|k| TrackKey {
+            property: k.property.clone(),
+            t: k.t,
+            value: k.value,
+            relative: k.relative,
+            ease: if filter.ease { k.ease.clone() } else { "Linear".to_string() }, // i18n-exempt: internal MotionEase key
+        })
+        .collect();
+    Preset { name: preset.name.clone(), desc: preset.desc.clone(), keys }
+}
+
+/// Copies all animated motion tracks from the active keyframe span into the Motion clipboard.
+pub fn copy_motion(app: &mut App) -> bool {
+    if let Some(p) = capture_current(app, tr!("Copied Motion").into()) {
+        app.motion_presets.copied = Some(p);
+        app.status_ok(tr!("Motion copied! Select another frame or object & choose Paste Motion."));
+        true
+    } else {
+        app.status_err(tr!("Move the playhead onto an active motion tween with keyframes to copy."));
+        false
+    }
+}
+
+/// Pastes copied motion onto the active frame/object using `filter`.
+pub fn paste_motion(app: &mut App, filter: PasteFilter) -> bool {
+    let Some(copied) = app.motion_presets.copied.clone() else {
+        app.status_err(tr!("Copy a motion tween first."));
+        return false;
+    };
+    let filtered = filter_preset(&copied, filter);
+    if filtered.keys.is_empty() {
+        app.status_err(tr!("No matching properties selected to paste."));
+        return false;
+    }
+    apply_preset(app, &filtered);
+    true
+}
+
+/// Opens the Paste Motion Properties… dialog.
+pub fn open_paste_dialog(ctx: &egui::Context) {
+    ctx.data_mut(|d| {
+        let mut st = d.get_temp::<PasteDialogState>(paste_dialog_id()).unwrap_or_default();
+        st.open = true;
+        d.insert_temp(paste_dialog_id(), st);
+    });
+}
+
+/// Renders the Paste Motion Properties… modal dialog when open.
+pub fn show_paste_dialog(app: &mut App, ctx: &egui::Context) {
+    let mut st = ctx.data(|d| d.get_temp::<PasteDialogState>(paste_dialog_id())).unwrap_or_default();
+    if !st.open {
+        return;
+    }
+    let Some(copied) = app.motion_presets.copied.clone() else {
+        st.open = false;
+        ctx.data_mut(|d| d.insert_temp(paste_dialog_id(), st));
+        return;
+    };
+    let mut open = st.open;
+    let mut do_paste = false;
+    let mut do_cancel = false;
+    let max_h = (ctx.content_rect().height() - 48.0).max(200.0);
+    crate::windows::new(ctx, tr!("Paste Motion Properties"))
+        .id(egui::Id::unique("motion_paste_props_win"))
+        .open(&mut open)
+        .resizable(false)
+        .default_width(300.0)
+        .max_height(max_h)
+        .show(ctx, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
+                ui.label(crate::theme::text(crate::theme::Type::Caption, tr!("Choose which animated properties to apply from the copied motion:")).color(crate::theme::T.text_dim));
+                ui.add_space(6.0);
+                ui.checkbox(&mut st.filter.position, tr!("Position (X & Y)"));
+                ui.checkbox(&mut st.filter.scale, tr!("Scale (X & Y)"));
+                ui.checkbox(&mut st.filter.rotation_skew, tr!("Rotation & Skew"));
+                ui.checkbox(&mut st.filter.color, tr!("Color Effects (Alpha, Tint, Brightness)"));
+                ui.checkbox(&mut st.filter.filters, tr!("Filters"));
+                ui.separator();
+                ui.checkbox(&mut st.filter.ease, tr!("Include Easing Curves"));
+                ui.add_space(6.0);
+                let matching = copied.keys.iter().filter(|k| st.filter.includes_property(&k.property)).count();
+                ui.label(crate::theme::text(crate::theme::Type::Caption, trn!("{n} keyframe property will apply", "{n} keyframe properties will apply", matching)).color(crate::theme::T.text_dim));
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button(tr!("All")).clicked() {
+                        st.filter = PasteFilter::all();
+                    }
+                    if ui.button(tr!("None")).clicked() {
+                        st.filter = PasteFilter { position: false, scale: false, rotation_skew: false, color: false, filters: false, ease: st.filter.ease };
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let paste_btn = egui::Button::new(crate::theme::text(crate::theme::Type::Body, tr!("Paste")).strong().color(crate::theme::T.on_fill))
+                            .fill(crate::theme::T.accent)
+                            .min_size(egui::vec2(78.0, crate::theme::TARGET));
+                        if ui.add_enabled(matching > 0, paste_btn).clicked() {
+                            do_paste = true;
+                        }
+                        if ui.add_sized(egui::vec2(74.0, crate::theme::TARGET), egui::Button::new(tr!("Cancel"))).clicked() {
+                            do_cancel = true;
+                        }
+                    });
+                });
+            });
+        });
+    if do_cancel || (do_paste && paste_motion(app, st.filter)) {
+        open = false;
+    }
+    st.open = open;
+    ctx.data_mut(|d| d.insert_temp(paste_dialog_id(), st));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paste_filter_selects_only_chosen_property_groups_and_easing() {
+        let src = Preset {
+            name: "Walk".into(),
+            desc: String::new(),
+            keys: vec![
+                TrackKey { property: "x".into(), t: 1.0, value: 80.0, relative: true, ease: "QuadOut".into() },
+                TrackKey { property: "scale_x".into(), t: 1.0, value: 140.0, relative: false, ease: "CubicIn".into() },
+                TrackKey { property: "rotation".into(), t: 1.0, value: 45.0, relative: false, ease: "BackOut".into() },
+                TrackKey { property: "alpha".into(), t: 1.0, value: 50.0, relative: false, ease: "QuadIn".into() },
+                TrackKey { property: "filter.0.blur_x".into(), t: 1.0, value: 8.0, relative: false, ease: "QuadOut".into() },
+            ],
+        };
+        let only_pos_no_ease = filter_preset(&src, PasteFilter { position: true, scale: false, rotation_skew: false, color: false, filters: false, ease: false });
+        assert_eq!(only_pos_no_ease.keys.len(), 1);
+        assert_eq!(only_pos_no_ease.keys[0].property, "x");
+        assert_eq!(only_pos_no_ease.keys[0].ease, "Linear");
+
+        let only_scale_color = filter_preset(&src, PasteFilter { position: false, scale: true, rotation_skew: false, color: true, filters: false, ease: true });
+        let props: Vec<&str> = only_scale_color.keys.iter().map(|k| k.property.as_str()).collect();
+        assert_eq!(props, vec!["scale_x", "alpha"]);
+        assert_eq!(only_scale_color.keys[0].ease, "CubicIn");
+    }
+
+    #[test]
+    fn copy_and_paste_motion_with_filter_preserves_excluded_tracks() {
+        let ctx = egui::Context::default();
+        let mut app = App::with_context(&ctx, anicraft_engine::Session::default(), None);
+        app.run("draw.rect", serde_json::json!({"x": 40, "y": 40, "w": 50, "h": 50})).unwrap();
+        app.run("timeline.insert_frame", serde_json::json!({"count": 5})).unwrap();
+        app.run("timeline.goto", serde_json::json!({"frame": 0})).unwrap();
+        app.run("timeline.create_motion_tween", serde_json::json!({})).unwrap();
+        app.run("timeline.goto", serde_json::json!({"frame": 4})).unwrap();
+        app.run("motion.set_key", serde_json::json!({"property": "x", "value": 160.0})).unwrap();
+        app.run("motion.set_key", serde_json::json!({"property": "scale_x", "value": 175.0})).unwrap();
+        assert!(copy_motion(&mut app));
+
+        // Second layer with a blank keyframe holding a second rectangle (apply_preset promotes it to a motion tween).
+        app.run("layer.new", serde_json::json!({"name": "Follower"})).unwrap();
+        app.run("timeline.goto", serde_json::json!({"frame": 0})).unwrap();
+        app.run("draw.rect", serde_json::json!({"x": 100, "y": 100, "w": 30, "h": 30})).unwrap();
+
+        let pos_only = PasteFilter { position: true, scale: false, rotation_skew: false, color: false, filters: false, ease: true };
+        assert!(paste_motion(&mut app, pos_only));
+        let info = app.run("motion.info", serde_json::json!({})).unwrap();
+        let tracks = info["tracks"].as_array().unwrap();
+        assert!(tracks.iter().any(|t| t["property"] == "x"), "position pasted: {tracks:?}");
+        assert!(!tracks.iter().any(|t| t["property"] == "scale_x"), "excluded scale_x must not paste: {tracks:?}");
+    }
+}

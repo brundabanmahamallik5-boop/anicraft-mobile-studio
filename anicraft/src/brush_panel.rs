@@ -32,8 +32,8 @@ pub struct BrushLibraryView {
     pub open: bool,
     /// Focus the "Name for the brush" field on the next frame (from Properties' Save… button).
     pub focus_save: bool,
-    /// The brush last chosen for the Brush and for the Paint Brush, by name.
-    pub chosen: [Option<String>; 2],
+    /// The brush last chosen for the Brush, Paint Brush, and Fluid Brush, by name.
+    pub chosen: [Option<String>; 3],
     /// The name typed to save the brush in hand under.
     pub save_name: String,
     /// A brush of yours being renamed: its name, and the new one as typed.
@@ -42,12 +42,20 @@ pub struct BrushLibraryView {
 }
 
 fn slot(tool: Tool) -> usize {
-    usize::from(tool == Tool::PaintBrush)
+    match tool {
+        Tool::PaintBrush => 1,
+        Tool::FluidBrush => 2,
+        _ => 0,
+    }
 }
 
 /// The brush tool the library sets: the one in hand, or the Brush.
 fn target(app: &App) -> Tool {
-    if app.tool == Tool::PaintBrush { Tool::PaintBrush } else { Tool::Brush }
+    match app.tool {
+        Tool::PaintBrush => Tool::PaintBrush,
+        Tool::FluidBrush => Tool::FluidBrush,
+        _ => Tool::Brush,
+    }
 }
 
 /// Copies the session's brushes into the preferences when a command changed them, and saves
@@ -70,11 +78,12 @@ fn all(app: &App) -> Vec<(String, BrushPreset, Option<&'static str>)> {
 /// Sets the brush in hand (the Brush when neither brush is) to `p`.
 pub fn choose(app: &mut App, p: &BrushPreset) {
     let tool = target(app);
-    if !matches!(app.tool, Tool::Brush | Tool::PaintBrush) {
+    if !matches!(app.tool, Tool::Brush | Tool::FluidBrush | Tool::PaintBrush) {
         app.choose_tool(tool);
     }
     match tool {
         Tool::PaintBrush => app.paint_brush.apply(p),
+        Tool::FluidBrush => app.fluid_brush.apply(p),
         _ => app.brush.apply(p),
     }
     if let Some(c) = app.brush_lib.chosen.get_mut(slot(tool)) {
@@ -84,7 +93,11 @@ pub fn choose(app: &mut App, p: &BrushPreset) {
 
 /// The name of the brush the tool's options are, if they still are one.
 fn current_name(app: &App, tool: Tool) -> Option<String> {
-    let o = if tool == Tool::PaintBrush { &app.paint_brush } else { &app.brush };
+    let o = match tool {
+        Tool::PaintBrush => &app.paint_brush,
+        Tool::FluidBrush => &app.fluid_brush,
+        _ => &app.brush,
+    };
     let chosen = app.brush_lib.chosen.get(slot(tool)).cloned().flatten()?;
     let p = app.s.brushes.find(&chosen)?;
     o.matches(&p).then_some(chosen)
@@ -133,7 +146,11 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
 fn panel(app: &mut App, ui: &mut egui::Ui) {
     let tool = target(app);
     let as_stroke = tool == Tool::PaintBrush;
-    let for_tool = if as_stroke { tr!("Click a brush to draw with it in the Paint Brush.") } else { tr!("Click a brush to paint with it in the Brush.") };
+    let for_tool = match tool {
+        Tool::PaintBrush => tr!("Click a brush to draw with it in the Paint Brush."),
+        Tool::FluidBrush => tr!("Click a brush to paint with it in the Fluid Brush."),
+        _ => tr!("Click a brush to paint with it in the Brush."),
+    };
     ui.label(text(Type::Caption, for_tool));
     ui.add_space(4.0);
     let current = current_name(app, tool);
@@ -234,7 +251,11 @@ fn panel(app: &mut App, ui: &mut egui::Ui) {
         let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         let name = app.brush_lib.save_name.trim().to_string();
         if (ui.add_enabled(!name.is_empty(), egui::Button::new(tr!("Save Brush"))).on_hover_text(tr!("Saves the brush in hand as one of yours (one with that name is replaced)")).clicked() || enter) && !name.is_empty() {
-            let o = if tool == Tool::PaintBrush { app.paint_brush } else { app.brush };
+            let o = match tool {
+                Tool::PaintBrush => app.paint_brush,
+                Tool::FluidBrush => app.fluid_brush,
+                _ => app.brush,
+            };
             let mut params = o.preset(&name).params();
             params["name"] = json!(name);
             action = Some(("brush.preset_save", params));

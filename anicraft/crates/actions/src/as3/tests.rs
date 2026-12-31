@@ -625,3 +625,17 @@ fn scripts_set_html_text_limits_and_listen_for_changes() {
     assert!(err("this.htmlText = \"x\";").2.contains("isn't a text field"));
 }
 
+#[test]
+fn stop_all_sounds_and_sound_mixer_stop_all() {
+    let c = ok("stopAllSounds();\nSoundMixer.stopAll();");
+    let mut m = Mock::default();
+    let (_, r) = run::run_script(&mut m, &c.body, &c.inner, run::FUEL_PER_RUN);
+    assert_eq!(r, Ok(()));
+    let expected = format!("This {}", Action::StopAllSounds.describe());
+    assert_eq!(m.log, vec![expected.clone(), expected]);
+    assert!(err("hero.stopAllSounds();").2.contains("directly"));
+    assert!(err("stopAllSounds(1);").2.contains("no arguments"));
+    assert!(err("SoundMixer.stopAll(1);").2.contains("no arguments"));
+}
+
+

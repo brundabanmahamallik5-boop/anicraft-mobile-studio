@@ -677,7 +677,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
             _ if matches!(app.drag, Drag::Primitive { .. }) => CursorIcon::Grabbing,
             Tool::Select | Tool::Subselect | Tool::RectPrimitive | Tool::OvalPrimitive if app.drag == Drag::None && pointer.is_some_and(|p| crate::primitive_handles::over_handle(app, xf, p)) => CursorIcon::Grab,
-            Tool::Lasso | Tool::Rect | Tool::Oval | Tool::RectPrimitive | Tool::OvalPrimitive | Tool::Star | Tool::Line | Tool::Pen | Tool::Pencil | Tool::Brush | Tool::PaintBrush | Tool::Eraser | Tool::PaintBucket | Tool::InkBottle | Tool::Eyedropper | Tool::Bone | Tool::Bind | Tool::Warp => CursorIcon::Crosshair,
+            Tool::Lasso | Tool::Rect | Tool::Oval | Tool::RectPrimitive | Tool::OvalPrimitive | Tool::Star | Tool::Line | Tool::Pen | Tool::Pencil | Tool::Brush | Tool::FluidBrush | Tool::PaintBrush | Tool::Eraser | Tool::PaintBucket | Tool::InkBottle | Tool::Eyedropper | Tool::Bone | Tool::Bind | Tool::Warp => CursorIcon::Crosshair,
             Tool::Text => CursorIcon::Text,
             Tool::RotateView => if matches!(app.drag, Drag::RotateView { .. }) { CursorIcon::Grabbing } else { CursorIcon::Grab },
             Tool::TimeScrub => CursorIcon::ResizeHorizontal,
@@ -808,9 +808,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     app.pencil = vec![to_v(sp)];
                     Drag::Pencil
                 }
-                Tool::Brush | Tool::PaintBrush => crate::brushtool::start(app, to_v(sp), pressure, now),
+                Tool::Brush | Tool::FluidBrush | Tool::PaintBrush => crate::brushtool::start(app, to_v(sp), pressure, now),
                 // With the Faucet on, the eraser deletes on a click instead.
-                Tool::Eraser if !app.eraser.faucet => crate::erasertool::start(app, to_v(sp)),
+                Tool::Eraser if !app.eraser.faucet => crate::erasertool::start(app, to_v(sp), pressure),
                 Tool::Pen | Tool::Text | Tool::PaintBucket | Tool::InkBottle | Tool::Eyedropper | Tool::Eraser => Drag::None,
                 Tool::RectPrimitive | Tool::OvalPrimitive if !multi && let Some(d) = crate::primitive_handles::drag_start(app, xf, press) => d,
                 // The press snaps to points, lines and fill edges (ADR 0045).
@@ -1059,7 +1059,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
             (Drag::Pencil, Some(c)) => crate::pathtools::pencil_sample(app, to_v(c), xf),
             (Drag::Brush, Some(c)) => crate::brushtool::sample(app, to_v(c), pressure, xf, now),
-            (Drag::Eraser, Some(c)) => crate::brushtool::sample(app, to_v(c), None, xf, now),
+            (Drag::Eraser, Some(c)) => crate::brushtool::sample(app, to_v(c), if app.eraser.pressure_size { pressure } else { None }, xf, now),
             (Drag::Marquee { cur: m, .. }, Some(c)) => *m = c,
             (Drag::Lasso, Some(c)) => {
                 let p = to_v(c);
@@ -1176,7 +1176,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         app.status_ok(if v.get("recolored").is_some() { tr!("Recoloured the fill. {undo} to undo.", undo = app.undo_key()) } else { tr!("Filled the area. {undo} to undo.", undo = app.undo_key()) });
                     }
                 }
-                Tool::Brush if !panning => {
+                Tool::Brush | Tool::FluidBrush if !panning => {
                     // A click paints a dab.
                     crate::brushtool::start(app, to_v(sp), pressure, now);
                     crate::brushtool::commit(app, ui.ctx(), xf);
@@ -1186,7 +1186,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         crate::erasertool::faucet(app, to_v(sp), zoom);
                     } else {
                         // A click erases a dab.
-                        crate::erasertool::start(app, to_v(sp));
+                        crate::erasertool::start(app, to_v(sp), pressure);
                         crate::erasertool::commit(app, xf);
                     }
                 }

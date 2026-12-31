@@ -26,6 +26,8 @@ pub enum Tool {
     Text,
     Pencil,
     Brush,
+    /// Fluid Brush (Shift+B, P-028): expressive stabilized brush fills with velocity & taper.
+    FluidBrush,
     PaintBrush,
     Eraser,
     Rect,
@@ -83,7 +85,7 @@ impl Tool {
         matches!(self, Tool::Rect | Tool::Oval | Tool::RectPrimitive | Tool::OvalPrimitive)
     }
 
-    pub const ALL: [Tool; 29] = [Tool::Select, Tool::Subselect, Tool::Lasso, Tool::Transform, Tool::Warp, Tool::GradientTransform, Tool::Width, Tool::Bone, Tool::Bind, Tool::Pen, Tool::Text, Tool::Pencil, Tool::Brush, Tool::PaintBrush, Tool::Eraser, Tool::Rect, Tool::Oval, Tool::RectPrimitive, Tool::OvalPrimitive, Tool::Star, Tool::Line, Tool::PaintBucket, Tool::InkBottle, Tool::Eyedropper, Tool::Camera, Tool::Hand, Tool::RotateView, Tool::TimeScrub, Tool::Zoom];
+    pub const ALL: [Tool; 30] = [Tool::Select, Tool::Subselect, Tool::Lasso, Tool::Transform, Tool::Warp, Tool::GradientTransform, Tool::Width, Tool::Bone, Tool::Bind, Tool::Pen, Tool::Text, Tool::Pencil, Tool::Brush, Tool::FluidBrush, Tool::PaintBrush, Tool::Eraser, Tool::Rect, Tool::Oval, Tool::RectPrimitive, Tool::OvalPrimitive, Tool::Star, Tool::Line, Tool::PaintBucket, Tool::InkBottle, Tool::Eyedropper, Tool::Camera, Tool::Hand, Tool::RotateView, Tool::TimeScrub, Tool::Zoom];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -100,6 +102,7 @@ impl Tool {
             Tool::Text => tr_noop!("Text"),
             Tool::Pencil => tr_noop!("Pencil"),
             Tool::Brush => tr_noop!("Brush"),
+            Tool::FluidBrush => tr_noop!("Fluid Brush"),
             Tool::PaintBrush => tr_noop!("Paint Brush"),
             Tool::Eraser => tr_noop!("Eraser"),
             Tool::Rect => tr_noop!("Rectangle"),
@@ -134,6 +137,7 @@ impl Tool {
             Tool::Text => Some("T"),
             Tool::Pencil => Some("Shift+Y"),
             Tool::Brush => Some("B"),
+            Tool::FluidBrush => Some("Shift+B"),
             Tool::PaintBrush => Some("Y"),
             Tool::Eraser => Some("E"),
             Tool::Rect => Some("R"),
@@ -161,6 +165,7 @@ impl Tool {
             Tool::Text => tr_noop!("Click to type new text, or click text to edit it. Esc or a click elsewhere finishes. The options set the font, size and colour; double-click text with the Selection tool to edit it too."),
             Tool::Pencil => tr_noop!("Drag to draw freehand. The options bar sets Smooth, Straighten or Ink."),
             Tool::Brush => tr_noop!("Drag to paint filled shapes in the fill colour (a click paints a dab). [ and ] change the size; the options set the brush, its shape, pressure, smoothing and paint mode."),
+            Tool::FluidBrush => tr_noop!("Drag to paint smooth calligraphic fills with live stabilizer, velocity dynamics, tapers and smoothing. [ and ] change the size; the options set stabilizer, curve and tip shape."),
             Tool::PaintBrush => tr_noop!("Drag to draw a line in the stroke colour whose width follows the pen's pressure and the brush's tapers. Shape it afterwards with the Width tool. [ and ] change the size; the options set the brush and its pressure curve."),
             Tool::Eraser => tr_noop!("Drag to erase lines and fills drawn with Object Drawing off (drawing objects and symbols are kept). [ and ] change the size; the options set the shape and erase mode, and the Faucet deletes a whole fill or line with a click. Double-click the tool to erase everything on the stage."),
             Tool::Width => tr_noop!("Hover a stroke to see its width points. Drag a point's handle to widen or narrow the stroke there (Alt: one side only), drag its dot to slide it along, or drag anywhere on the stroke to add a point. Click a point and press Delete to remove it."),
@@ -595,6 +600,8 @@ pub struct App {
     pub brush: crate::brushtool::BrushOptions,
     /// The Paint Brush's options (ADR 0068), its own as in Animate.
     pub paint_brush: crate::brushtool::BrushOptions,
+    /// The Fluid Brush's options (Shift+B, P-028): stabilized calligraphic fill brush.
+    pub fluid_brush: crate::brushtool::BrushOptions,
     /// When the last sample came (seconds), for Velocity.
     pub brush_clock: f64,
     /// Window › Brush Library and the brush pickers (ADR 0068).
@@ -1054,6 +1061,7 @@ impl App {
             pencil_mode: pathtools::PencilMode::default(),
             brush: crate::brushtool::BrushOptions::default(),
             paint_brush: crate::brushtool::BrushOptions::paint_brush(),
+            fluid_brush: crate::brushtool::BrushOptions::fluid_brush(),
             brush_clock: 0.0,
             brush_lib: crate::brush_panel::BrushLibraryView::default(),
             filter_naming: Default::default(),
@@ -1366,7 +1374,10 @@ impl App {
         let name: String = std::path::Path::new(&p.name).file_name().map_or_else(|| "file".into(), |n| n.to_string_lossy().chars().take(128).collect());
         let path = std::path::PathBuf::from(&name);
         match p.data.and_then(|data| anicraft_engine::vfs::put(&path, data).map_err(|e| e.to_string())) {
-            Ok(()) => self.request(p.cmd, picker_params(p.cmd, "path", &name)),
+            Ok(()) => {
+                let params = import_params(&self.prefs, p.cmd, "path", &name);
+                self.request(p.cmd, params);
+            }
             Err(e) => self.status_err(tr!("Could not open {name}: {e}", name = name, e = e)),
         }
     }
@@ -5232,7 +5243,9 @@ impl App {
     }
 
     fn prompt_window(&mut self, ctx: &egui::Context) {
+        let mut svg_fit = self.prefs.svg_match_stage;
         let Some(p) = &mut self.prompt else { return };
+        let is_import = p.cmd == "file.import";
         let mut submit = false;
         let mut cancel = false;
         let title = crate::i18n::t(p.title);
@@ -5247,6 +5260,9 @@ impl App {
             if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                 submit = true;
             }
+            if is_import {
+                crate::theme::checkbox(ui, &mut svg_fit, crate::theme::text(crate::theme::Type::Caption, tr!("Match stage size to SVG (resizes stage when opening .svg)")));
+            }
             ui.horizontal(|ui| {
                 if ui.button(tr!("OK")).clicked() {
                     submit = true;
@@ -5256,6 +5272,10 @@ impl App {
                 }
             });
         });
+        if is_import && svg_fit != self.prefs.svg_match_stage {
+            self.prefs.svg_match_stage = svg_fit;
+            self.save_prefs();
+        }
         if submit {
             if let Some(p) = self.prompt.take() {
                 // Window › Workspace › Save Workspace… is the shell's (ADR 0075).
@@ -5264,7 +5284,8 @@ impl App {
                     return;
                 }
                 // Through `request`, so opening over unsaved work or saving over a file asks first.
-                self.request(p.cmd, picker_params(p.cmd, p.key, &p.text));
+                let params = import_params(&self.prefs, p.cmd, p.key, &p.text);
+                self.request(p.cmd, params);
             }
         } else if cancel {
             self.prompt = None;
@@ -5676,7 +5697,8 @@ impl App {
                 Ok(Some(path)) => {
                     let (id, key) = (*id, *key);
                     self.file_dialog = None;
-                    self.request(id, picker_params(id, key, &path.to_string_lossy()));
+                    let params = import_params(&self.prefs, id, key, &path.to_string_lossy());
+                    self.request(id, params);
                 }
                 Ok(None) | Err(std::sync::mpsc::TryRecvError::Disconnected) => self.file_dialog = None,
             }
@@ -5892,6 +5914,7 @@ impl App {
         crate::envelope::show(self, &ctx);
         crate::ease_editor::show(self, &ctx);
         crate::motion_presets::show(self, &ctx);
+        crate::motion_presets::show_paste_dialog(self, &ctx);
         crate::file_info::show(self, &ctx);
         // Everything is painted: text no interface font could draw gets a fallback (#482).
         crate::font_fallback::tick(self, &ctx);
@@ -6319,9 +6342,30 @@ fn picker_params(cmd: &str, key: &str, value: &str) -> Value {
     }
 }
 
+fn import_params(prefs: &crate::prefs::Prefs, cmd: &str, key: &str, value: &str) -> Value {
+    let mut v = picker_params(cmd, key, value);
+    if cmd == "file.import"
+        && key == "path"
+        && prefs.svg_match_stage
+        && std::path::Path::new(value).extension().is_some_and(|e| e.eq_ignore_ascii_case("svg"))
+    {
+        v["match_stage"] = json!(true);
+    }
+    v
+}
+
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod file_dialog_tests {
     use super::*;
+
+    #[test]
+    fn svg_import_honors_match_stage_preference() {
+        let mut p = crate::prefs::Prefs::default();
+        assert_eq!(import_params(&p, "file.import", "path", "art.svg"), json!({"path": "art.svg"}));
+        p.svg_match_stage = true;
+        assert_eq!(import_params(&p, "file.import", "path", "art.SVG"), json!({"path": "art.SVG", "match_stage": true}));
+        assert_eq!(import_params(&p, "file.import", "path", "img.png"), json!({"path": "img.png", "layer": "active"}));
+    }
 
     #[test]
     fn layer_lock_gates_stage_import_menu_and_shortcut() {

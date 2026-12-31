@@ -27,7 +27,7 @@ pub fn tool_topic(t: Tool) -> &'static str {
         Tool::Text => "text.md#typing-text",
         Tool::Pencil | Tool::Rect | Tool::Oval | Tool::Star | Tool::Line => "drawing.md#drawing-shapes-and-lines",
         Tool::RectPrimitive | Tool::OvalPrimitive => "drawing.md#rectangle-and-oval-primitives",
-        Tool::Brush | Tool::PaintBrush => "drawing.md#the-brush",
+        Tool::Brush | Tool::FluidBrush | Tool::PaintBrush => "drawing.md#the-brush",
         Tool::Eraser => "drawing.md#eraser",
         Tool::PaintBucket | Tool::InkBottle | Tool::Eyedropper => "drawing.md#paint-bucket-ink-bottle-and-eyedropper",
         Tool::Camera => "masks-guides-camera-bones.md#moving-the-camera",

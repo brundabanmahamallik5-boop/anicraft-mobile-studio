@@ -249,6 +249,9 @@ pub struct Prefs {
     pub recent: anicraft_engine::cmds_recent::RecentFiles,
     /// Show the start screen when AniCraft starts without a document to open (ADR 0059).
     pub start_screen: bool,
+    /// When importing an `.svg`, resize the stage to match its bounds (#155).
+    #[serde(default)]
+    pub svg_match_stage: bool,
     /// The status bar has said once that a click with the Selection tool takes one piece of raw
     /// artwork and a double-click the pieces joined to it (#343).
     pub pieces_hint_shown: bool,
@@ -261,6 +264,10 @@ pub struct Prefs {
     pub brush_tool: Option<anicraft_engine::brush_library::BrushPreset>,
     #[serde(deserialize_with = "lenient_brush")]
     pub paint_brush_tool: Option<anicraft_engine::brush_library::BrushPreset>,
+    #[serde(deserialize_with = "lenient_brush")]
+    pub fluid_brush_tool: Option<anicraft_engine::brush_library::BrushPreset>,
+    #[serde(default = "default_fluid_stabilizer")]
+    pub fluid_brush_stabilizer: f32,
     /// Filter presets of your own (ADR 0091), for movie clips and buttons in any document.
     #[serde(deserialize_with = "lenient_filter_presets")]
     pub filter_presets: anicraft_engine::filter_library::FilterLibrary,
@@ -371,10 +378,13 @@ impl Default for Prefs {
             publish_presets: Default::default(),
             recent: Default::default(),
             start_screen: true,
+            svg_match_stage: false,
             pieces_hint_shown: false,
             brushes: Default::default(),
             brush_tool: None,
             paint_brush_tool: None,
+            fluid_brush_tool: None,
+            fluid_brush_stabilizer: 45.0,
             filter_presets: Default::default(),
             filter_presets_hidden: Vec::new(),
             test_movie_window: true,
@@ -416,6 +426,10 @@ fn lenient_brush<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<anicra
 }
 
 /// Your brushes as written, skipping entries that aren't one (a hand-edited file).
+fn default_fluid_stabilizer() -> f32 {
+    45.0
+}
+
 fn lenient_brushes<'de, D: serde::Deserializer<'de>>(d: D) -> Result<anicraft_engine::brush_library::BrushLibrary, D::Error> {
     let v = serde_json::Value::deserialize(d)?;
     let list: Vec<serde_json::Value> = match v {

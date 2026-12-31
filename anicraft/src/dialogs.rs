@@ -806,6 +806,9 @@ fn preferences(app: &mut App, ctx: &egui::Context) {
                             form_row(ui, lw, tr!("Start Screen"), |ui| {
                                 crate::theme::checkbox(ui, &mut p.start_screen, text(Type::Body, tr!("Show Start Screen when launching")));
                             });
+                            form_row(ui, lw, tr!("SVG import"), |ui| {
+                                crate::theme::checkbox(ui, &mut p.svg_match_stage, text(Type::Body, tr!("Match stage size to imported SVG")));
+                            });
                             form_row(ui, lw, tr!("File dialogs"), |ui| {
                                 ui.vertical(|ui| {
                                     crate::theme::checkbox(ui, &mut p.native_dialogs, text(Type::Body, tr!("Use the system's open and save dialogs")));

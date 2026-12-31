@@ -303,7 +303,239 @@ var AniCraft = (function () {
     return dl;
   }
   function top(xf, depth) {
-    return { xf: xf, c: NO_EFFECT, depth: depth, clip: null, masks: null, group: null };
+    return { xf: xf, c: NO_EFFECT, depth: depth, clip: null, masks: null, group: null, slice: null };
+  }
+  function makeSliceAxis(a, g0, g1, b, s) {
+    if (!Number.isFinite(s) || s < 0 || !(b >= a)) return null;
+    g0 = Math.min(Math.max(g0, a), b);
+    g1 = Math.min(Math.max(g1, g0), b);
+    const w = b - a, tw = w * s, l = g0 - a, r = b - g1, f = l + r, c = g1 - g0;
+    const oa = a * s, ob = b * s;
+    let s0, o0, s1, o1, s2, o2;
+    if (tw >= f) {
+      const og0 = oa + l, og1 = ob - r;
+      s0 = 1; o0 = oa - a;
+      s1 = c > 1e-6 ? (og1 - og0) / c : 1; o1 = og0 - s1 * g0;
+      s2 = 1; o2 = ob - b;
+    } else {
+      const k = f > 1e-6 ? tw / f : 0;
+      const og0 = oa + l * k;
+      s0 = k; o0 = oa - k * a;
+      s1 = 0; o1 = og0;
+      s2 = k; o2 = ob - k * b;
+    }
+    return {
+      g: [g0, g1],
+      segs: [[s0, o0], [s1, o1], [s2, o2]],
+      piece: function (v) { return v < g0 ? 0 : v <= g1 ? 1 : 2; },
+      map: function (v) { const sg = this.segs[this.piece(v)]; return sg[0] * v + sg[1]; }
+    };
+  }
+  function makeSlice9(g9, m) {
+    if (!Array.isArray(g9) || g9.length !== 8 || !finite(m)) return null;
+    const det = m[0] * m[3] - m[1] * m[2];
+    if (!(det > 1e-6)) return null;
+    const sx = Math.hypot(m[0], m[1]), sy = Math.hypot(m[2], m[3]);
+    if (sx <= 1e-6 || sy <= 1e-6) return null;
+    if (Math.abs(m[0] * m[2] + m[1] * m[3]) > 1e-3 * sx * sy) return null;
+    if (Math.abs(sx - 1) <= 1e-4 && Math.abs(sy - 1) <= 1e-4) return null;
+    const ax = makeSliceAxis(g9[0], g9[1], g9[2], g9[3], sx);
+    const ay = makeSliceAxis(g9[4], g9[5], g9[6], g9[7], sy);
+    if (!ax || !ay) return null;
+    const post = [m[0] / sx, m[1] / sx, m[2] / sy, m[3] / sy, m[4], m[5]];
+    return {
+      sx: sx,
+      sy: sy,
+      scale: Math.sqrt(sx * sy),
+      post: post,
+      map: {
+        x: ax,
+        y: ay,
+        map: function (p) { return [ax.map(p[0]), ay.map(p[1])]; },
+        cellOf: function (p) { return [ax.segs[ax.piece(p[0])], ay.segs[ay.piece(p[1])]]; },
+        key: sx.toFixed(4) + "," + sy.toFixed(4) + "," + g9.join(",")
+      }
+    };
+  }
+  function parseSvgD(d) {
+    if (!d) return [];
+    const tokens = d.match(/[MLQCZmlqcz]|[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?/g);
+    if (!tokens) return [];
+    const cmds = [];
+    let i = 0, cmd = "";
+    const num = () => +tokens[i++];
+    while (i < tokens.length) {
+      const tk = tokens[i];
+      if (/^[MLQCZmlqcz]$/.test(tk)) {
+        cmd = tk;
+        i++;
+        if (cmd === "Z" || cmd === "z") { cmds.push(["Z"]); continue; }
+      }
+      if (cmd === "M" || cmd === "L") cmds.push([cmd, [num(), num()]]);
+      else if (cmd === "Q") cmds.push(["Q", [num(), num()], [num(), num()]]);
+      else if (cmd === "C") cmds.push(["C", [num(), num()], [num(), num()], [num(), num()]]);
+      else i++;
+    }
+    return cmds;
+  }
+  function bez1(c, t) {
+    const u = 1 - t;
+    if (c.length === 2) return u * c[0] + t * c[1];
+    if (c.length === 3) return u * u * c[0] + 2 * u * t * c[1] + t * t * c[2];
+    return u * u * u * c[0] + 3 * u * u * t * c[1] + 3 * u * t * t * c[2] + t * t * t * c[3];
+  }
+  function splitBez(ctrl, t) {
+    const n = ctrl.length, work = ctrl.map((p) => [p[0], p[1]]), left = [], right = [];
+    for (let k = n - 1; k >= 0; k--) {
+      left.push(work[0]);
+      right.push(work[k]);
+      for (let i = 0; i < k; i++) work[i] = [work[i][0] + (work[i + 1][0] - work[i][0]) * t, work[i][1] + (work[i + 1][1] - work[i][1]) * t];
+    }
+    right.reverse();
+    return [left, right];
+  }
+  function subBez(ctrl, t0, t1) {
+    const first = splitBez(ctrl, t1)[0];
+    if (t0 <= 0) return first;
+    const u = t1 > 1e-12 ? t0 / t1 : 0;
+    return splitBez(first, u)[1];
+  }
+  function evalBez(ctrl, t) {
+    const n = ctrl.length, p = ctrl.map((q) => [q[0], q[1]]);
+    for (let k = n - 1; k >= 1; k--) {
+      for (let i = 0; i < k; i++) p[i] = [p[i][0] + (p[i + 1][0] - p[i][0]) * t, p[i][1] + (p[i + 1][1] - p[i][1]) * t];
+    }
+    return p[0];
+  }
+  function crossings1(c, v, ts) {
+    const stops = [0];
+    if (c.length === 4) {
+      const q0 = 3 * (c[1] - c[0]), q1 = 3 * (c[2] - c[1]), q2 = 3 * (c[3] - c[2]);
+      const a = q0 - 2 * q1 + q2, b = 2 * (q1 - q0), cc = q0, roots = [];
+      if (Math.abs(a) > 1e-12) {
+        const disc = b * b - 4 * a * cc;
+        if (disc >= 0) { const s = Math.sqrt(disc); roots.push((-b - s) / (2 * a), (-b + s) / (2 * a)); }
+      } else if (Math.abs(b) > 1e-12) roots.push(-cc / b);
+      roots.sort((x, y) => x - y);
+      for (const r of roots) if (r > 0 && r < 1 && stops.length < 4) stops.push(r);
+    } else if (c.length === 3) {
+      const den = c[0] - 2 * c[1] + c[2];
+      if (Math.abs(den) > 1e-12) {
+        const r = (c[0] - c[1]) / den;
+        if (r > 0 && r < 1) stops.push(r);
+      }
+    }
+    stops.push(1);
+    for (let i = 0; i + 1 < stops.length; i++) {
+      let lo = stops[i], hi = stops[i + 1];
+      const flo = bez1(c, lo) - v, fhi = bez1(c, hi) - v;
+      if (!Number.isFinite(flo) || !Number.isFinite(fhi) || flo === 0 || fhi === 0 || (flo > 0) === (fhi > 0)) continue;
+      const rising = fhi > flo;
+      for (let k = 0; k < 40; k++) {
+        const mid = 0.5 * (lo + hi);
+        if ((bez1(c, mid) - v > 0) === rising) hi = mid;
+        else lo = mid;
+      }
+      const t = 0.5 * (lo + hi);
+      if (t > 1e-6 && t < 1 - 1e-6) ts.push(t);
+    }
+  }
+  function slicePieces(ctrl, gx, gy, map, out) {
+    const ts = [];
+    const xs = ctrl.map((p) => p[0]), ys = ctrl.map((p) => p[1]);
+    for (const g of gx) crossings1(xs, g, ts);
+    for (const g of gy) crossings1(ys, g, ts);
+    ts.sort((a, b) => a - b);
+    let t0 = 0;
+    for (let i = 0; i <= ts.length; i++) {
+      const t1 = i < ts.length ? ts[i] : 1;
+      if (t1 - t0 < 1e-6) continue;
+      const part = subBez(ctrl, t0, t1);
+      const mid = evalBez(ctrl, (t0 + t1) * 0.5);
+      const [mx, my] = map.cellOf(mid);
+      const ap = (p) => [mx[0] * p[0] + mx[1], my[0] * p[1] + my[1]];
+      if (part.length === 2) out.push(["L", ap(part[1])]);
+      else if (part.length === 3) out.push(["Q", ap(part[1]), ap(part[2])]);
+      else if (part.length === 4) out.push(["C", ap(part[1]), ap(part[2]), ap(part[3])]);
+      t0 = t1;
+    }
+  }
+  function fmtNum(v) {
+    const r = Math.round(v * 1000) / 1000;
+    return Object.is(r, -0) ? "0" : String(r);
+  }
+  function slice9Path(d, pre, map) {
+    const cmds = parseSvgD(d);
+    if (!cmds.length) return d;
+    const ap = (p) => [pre[0] * p[0] + pre[2] * p[1] + pre[4], pre[1] * p[0] + pre[3] * p[1] + pre[5]];
+    const gx = map.x.g, gy = map.y.g, out = [];
+    let cur = [0, 0], start = [0, 0];
+    for (const c of cmds) {
+      if (c[0] === "M") {
+        const p = ap(c[1]);
+        out.push(["M", map.map(p)]);
+        cur = p; start = p;
+      } else if (c[0] === "L") {
+        const p = ap(c[1]);
+        slicePieces([cur, p], gx, gy, map, out);
+        cur = p;
+      } else if (c[0] === "Q") {
+        const a = ap(c[1]), p = ap(c[2]);
+        slicePieces([cur, a, p], gx, gy, map, out);
+        cur = p;
+      } else if (c[0] === "C") {
+        const a = ap(c[1]), b = ap(c[2]), p = ap(c[3]);
+        slicePieces([cur, a, b, p], gx, gy, map, out);
+        cur = p;
+      } else if (c[0] === "Z") {
+        if (cur[0] !== start[0] || cur[1] !== start[1]) slicePieces([cur, start], gx, gy, map, out);
+        out.push(["Z"]);
+        cur = start;
+      }
+    }
+    return out.map((c) => {
+      if (c[0] === "Z") return "Z";
+      if (c[0] === "M" || c[0] === "L") return c[0] + fmtNum(c[1][0]) + " " + fmtNum(c[1][1]);
+      if (c[0] === "Q") return "Q" + fmtNum(c[1][0]) + " " + fmtNum(c[1][1]) + " " + fmtNum(c[2][0]) + " " + fmtNum(c[2][1]);
+      return "C" + fmtNum(c[1][0]) + " " + fmtNum(c[1][1]) + " " + fmtNum(c[2][0]) + " " + fmtNum(c[2][1]) + " " + fmtNum(c[3][0]) + " " + fmtNum(c[3][1]);
+    }).join("");
+  }
+  function slice9PathCached(M, pIdx, pre, map) {
+    if (!M._s9Cache) M._s9Cache = new Map();
+    const key = pIdx + ":" + pre.join(",") + ":" + map.key;
+    let hit = M._s9Cache.get(key);
+    if (hit !== undefined) return hit;
+    if (M._s9Cache.size > 1024) M._s9Cache.clear();
+    hit = slice9Path(M.paths[pIdx] || "", pre, map);
+    M._s9Cache.set(key, hit);
+    return hit;
+  }
+  function sliceGradient(p, pre, map, sizeScale) {
+    if (!p) return null;
+    const at = (pt) => map.map([pre[0] * pt[0] + pre[2] * pt[1] + pre[4], pre[1] * pt[0] + pre[3] * pt[1] + pre[5]]);
+    if (p.l) {
+      const a = at([p.l[0], p.l[1]]), b = at([p.l[2], p.l[3]]);
+      return { l: [a[0], a[1], b[0], b[1]] };
+    }
+    if (p.r) {
+      const rm = p.m || I;
+      const cx0 = rm[0] * p.r[0] + rm[2] * p.r[1] + rm[4], cy0 = rm[1] * p.r[0] + rm[3] * p.r[1] + rm[5];
+      const c = at([cx0, cy0]);
+      const f = p.f ? at([p.f[0], p.f[1]]) : c;
+      return { r: [c[0], c[1], p.r[2] * sizeScale], f: f };
+    }
+    return null;
+  }
+  function boundsOfSvgD(d, m, box) {
+    for (const c of parseSvgD(d)) {
+      for (let i = 1; i < c.length; i++) {
+        const x = m[0] * c[i][0] + m[2] * c[i][1] + m[4], y = m[1] * c[i][0] + m[3] * c[i][1] + m[5];
+        if (x < box[0]) box[0] = x;
+        if (y < box[1]) box[1] = y;
+        if (x > box[2]) box[2] = x;
+        if (y > box[3]) box[3] = y;
+      }
+    }
   }
   function evalTimeline(M, tli, frame, cx, dl, play, v) {
     if (cx.depth > MAX_SYMBOL_DEPTH) return;
@@ -400,7 +632,21 @@ var AniCraft = (function () {
         const pieces = Array.isArray(e.pp) ? e.pp : [[e.p, e.f === undefined ? -1 : e.f]];
         for (let i = 0; i < pieces.length; i++) {
           const pc = pieces[i];
-          const it = { p: pc[0], m: xf, f: pc[1], s: e.s || null, sp: e.sp !== undefined ? e.sp : -1, k: e.k || null, eo: !!e.eo, c: color, clip: clip, masks: masks, group: group };
+          const pIdx = pc[0], fillIdx = pc[1];
+          const paint = fillIdx >= 0 ? M.paints[fillIdx] : null;
+          const isBitmap = paint && paint.b !== undefined;
+          let itemM = xf, itemStroke = e.s || null, slicedD = null, slicedGrad = null;
+          if (cx.slice && !isBitmap) {
+            const pre = mul(cx.slice.rel, m);
+            const ms = meanScale(pre);
+            slicedD = slice9PathCached(M, pIdx, pre, cx.slice.map);
+            itemM = cx.slice.post;
+            if (itemStroke && Math.abs(ms - 1) > 1e-4) itemStroke = [itemStroke[0], itemStroke[1], itemStroke[2], itemStroke[3], itemStroke[4] * ms];
+            if (paint && (paint.l || paint.r)) slicedGrad = sliceGradient(paint, pre, cx.slice.map, cx.slice.scale * ms);
+          }
+          const it = { p: pIdx, m: itemM, f: fillIdx, s: itemStroke, sp: e.sp !== undefined ? e.sp : -1, k: e.k || null, eo: !!e.eo, c: color, clip: clip, masks: masks, group: group };
+          if (slicedD !== null) it.sd = slicedD;
+          if (slicedGrad !== null) it.gr = slicedGrad;
           if (i === 0 && Array.isArray(e.lks)) it.lks = e.lks;
           dl.items.push(it);
           if (v) v.item(it);
@@ -430,7 +676,12 @@ var AniCraft = (function () {
       color = concat(cx.c, fx[7] === 0 ? [fx[0], fx[1], fx[2], 1, fx[4], fx[5], fx[6], 0] : fx);
     }
     if (v && group !== cx.group) v.groupBegin(group, dl.groups[group]);
-    const inner = { xf: xf, c: color, depth: cx.depth + 1, clip: clip, masks: masks, group: group };
+    let nextSlice = cx.slice ? { map: cx.slice.map, post: cx.slice.post, rel: mul(cx.slice.rel, m), scale: cx.slice.scale } : null;
+    if (sym.g9) {
+      const s9 = makeSlice9(sym.g9, m);
+      if (s9) nextSlice = { map: s9.map, post: mul(cx.xf, s9.post), rel: I, scale: s9.scale };
+    }
+    const inner = { xf: xf, c: color, depth: cx.depth + 1, clip: clip, masks: masks, group: group, slice: nextSlice };
     evalTimeline(M, sym.tl, local, inner, dl, child, v);
     if (v && group !== cx.group) v.groupEnd(group, dl.groups[group]);
   }
@@ -489,8 +740,8 @@ var AniCraft = (function () {
       const probe = {
         item: function (it) {
           if (inside || it.masks !== null || !finite(it.m)) return;
-          const fill = it.f >= 0 && host.inFill(it.p, it.m, x, y, it.eo);
-          inside = fill || (it.s !== null && host.nearStroke(it.p, it.m, x, y, it.s[4] * 0.5 * meanScale(it.m)));
+          const fill = it.f >= 0 && host.inFill(it.p, it.m, x, y, it.eo, it.sd || null);
+          inside = fill || (it.s !== null && host.nearStroke(it.p, it.m, x, y, it.s[4] * 0.5 * meanScale(it.m), it.sd || null));
         },
         clipBegin: function () {},
         clipEnd: function () {},
@@ -674,7 +925,7 @@ var AniCraft = (function () {
   }
   // An action the evaluator builds, in the exported form, with Action::describe's text.
   function makeAction(m, path, frame, scene) {
-    const ops = { stop: "stop", play: "play", goto_and_play: "goto_and_play", goto_and_stop: "goto_and_stop", next_frame: "next_frame", prev_frame: "prev_frame", next_scene: "next_scene", prev_scene: "prev_scene" };
+    const ops = { stop: "stop", play: "play", goto_and_play: "goto_and_play", goto_and_stop: "goto_and_stop", next_frame: "next_frame", prev_frame: "prev_frame", next_scene: "next_scene", prev_scene: "prev_scene", stop_all_sounds: "stop_all_sounds" };
     const t = (path || "").trim();
     const on = t === "" || t === "this" ? "" : " (" + t + ")";
     const a = { op: ops[m], t: segsOf(path) };
@@ -704,6 +955,9 @@ var AniCraft = (function () {
         break;
       case "prev_scene":
         a.d = "Previous scene";
+        break;
+      case "stop_all_sounds":
+        a.d = "Stop all sounds";
         break;
     }
     return a;
@@ -842,7 +1096,7 @@ var AniCraft = (function () {
     return NORMAL;
   };
   function methodName(m) {
-    return { stop: "stop", play: "play", goto_and_play: "gotoAndPlay", goto_and_stop: "gotoAndStop", next_frame: "nextFrame", prev_frame: "prevFrame", next_scene: "nextScene", prev_scene: "prevScene" }[m] || m;
+    return { stop: "stop", play: "play", goto_and_play: "gotoAndPlay", goto_and_stop: "gotoAndStop", next_frame: "nextFrame", prev_frame: "prevFrame", next_scene: "nextScene", prev_scene: "prevScene", stop_all_sounds: "stopAllSounds" }[m] || m;
   }
   Vm.prototype.text = function (s) {
     const n = s.length;
@@ -1300,6 +1554,77 @@ var AniCraft = (function () {
     const fields = Array.from(st.fields.values()).sort((a, b) => comparePaths(a.path, b.path)).map((f) => [f.path, f.text, f.caret, f.anchor, f.rich === null ? null : [f.rich.runs.map((r) => [r.n, r.s.font, r.s.size, r.s.bold, r.s.italic, r.s.color, r.s.ls, r.s.u, r.s.url]), f.rich.paras.map((p) => p.al)], f.mx, f.res]);
     return { scene: st.scene, frame: st.root.frame, playing: st.root.playing, clips: clips, props: props, listeners: listeners, stage: stage, vars: vars, hover: st.hover, pressed: st.pressed, down: st.down, fields: fields, focus: st.focus, selecting: st.selecting, shift: st.shift };
   };
+  // Interactive buttons and live dynamic text fields for screen-reader and keyboard overlays (P-049).
+  Player.prototype.a11y = function () {
+    const M = this.M, st = this.st, nodes = tree(M, st);
+    const buttons = [], texts = [];
+    for (const n of nodes) {
+      if (!n.hittable) continue;
+      if (n.kind === BUTTON || (n.kind === CLIP && (n.events || st.listeners.has(n.key)))) {
+        const sym = M.symbols[n.sym];
+        if (!sym) continue;
+        const box = [Infinity, Infinity, -Infinity, -Infinity];
+        const measure = {
+          item: function (it) {
+            if (it.masks !== null || !finite(it.m)) return;
+            boundsOfSvgD(it.sd !== undefined ? it.sd : M.paths[it.p], it.m, box);
+          },
+          clipBegin: function () {}, clipEnd: function () {}, maskBegin: function () {}, maskEnd: function () {}, groupBegin: function () {}, groupEnd: function () {}
+        };
+        const cx = top(n.xf, 1);
+        if (sym.g9) {
+          const parentNode = n.parent >= 0 ? nodes[n.parent] : null;
+          const baseXf = parentNode ? parentNode.xf : I;
+          const s9 = makeSlice9(sym.g9, n.local || I);
+          if (s9) cx.slice = { map: s9.map, post: mul(baseXf, s9.post), rel: I, scale: s9.scale };
+        }
+        const dl = { items: [], clips: [], groups: [] };
+        if (n.kind === BUTTON) {
+          evalTimeline(M, sym.tl, n.frames > 3 ? 3 : 0, cx, dl, null, measure);
+          if (!Number.isFinite(box[0]) && n.frames > 0) evalTimeline(M, sym.tl, 0, cx, dl, null, measure);
+        } else {
+          evalTimeline(M, sym.tl, n.frame, cx, dl, { st: st, path: n.path }, measure);
+        }
+        if (Number.isFinite(box[0]) && Number.isFinite(box[1]) && box[2] > box[0] && box[3] > box[1]) {
+          const label = (n.name && n.name.trim()) || (sym.name && sym.name.trim()) || "Button";
+          buttons.push({ key: n.key, name: label, kind: n.kind === BUTTON ? "button" : "clip", x: box[0], y: box[1], w: box[2] - box[0], h: box[3] - box[1] });
+        }
+      } else if (n.kind === TEXT && n.tf && n.tf.k === "dynamic") {
+        const val = fieldValue(st.fields.get(n.key), n.tf);
+        if (val) texts.push({ key: n.key, name: (n.name && n.name.trim()) || "", text: val });
+      }
+    }
+    return { buttons: buttons, texts: texts };
+  };
+  // Keyboard / screen-reader activation of interactive control `key` (returns step output).
+  Player.prototype.activate = function (key) {
+    const r = new Run(this);
+    r.refresh();
+    r.rememberGraphics();
+    const st = this.st;
+    const node = r.nodes.find((n) => n.hittable && n.key === key);
+    if (!node || !(node.kind === BUTTON || (node.kind === CLIP && (node.events || st.listeners.has(node.key))))) return null;
+    st.focus = null;
+    st.selecting = false;
+    const prevHover = st.hover;
+    const beforeDown = r.pointerNow();
+    st.hover = node.path;
+    st.down = true;
+    st.pressed = node.path;
+    r.dirty = true;
+    r.buttonSounds(beforeDown);
+    r.fire(node.path, "press");
+    const beforeUp = r.pointerNow();
+    st.down = false;
+    st.pressed = null;
+    r.dirty = true;
+    r.buttonSounds(beforeUp);
+    r.fire(node.path, "release");
+    r.fire(node.path, "click");
+    st.hover = prevHover;
+    r.settle();
+    return r.finish();
+  };
 
   function Run(player) {
     this.M = player.M;
@@ -1314,6 +1639,7 @@ var AniCraft = (function () {
     this.output = [];
     this.dropped = 0;
     this.sounds = [];
+    this.stopSounds = false;
     this.fuel = MAX_FUEL_PER_STEP;
     // The frame each graphic showed when the step began: one on another frame at its end has
     // entered it (and starts its sounds).
@@ -1776,6 +2102,10 @@ var AniCraft = (function () {
     switch (a.op) {
       case "trace":
         this.out(a.msg || "");
+        return;
+      case "stop_all_sounds":
+        this.sounds = [];
+        this.stopSounds = true;
         return;
       case "next_scene":
       case "prev_scene": {
@@ -2913,7 +3243,7 @@ var AniCraft = (function () {
       if (s) this.soundsAt(this.M.timelines[s.tl], n.frame, n.gain);
     }
     if (this.dropped > 0) this.output.push("… " + this.dropped + " more lines");
-    return { output: this.output, sounds: this.sounds };
+    return { output: this.output, sounds: this.sounds, stopSounds: this.stopSounds };
   };
 
   function asciiLower(s) {

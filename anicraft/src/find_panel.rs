@@ -26,9 +26,14 @@ pub struct FindState {
     pub opts: TextOptions,
     pub within: find::Within,
     pub color: [u8; 3],
+    pub color_tolerance: u8,
     pub with_color: [u8; 3],
     pub font: String,
+    pub font_bold: Option<bool>,
+    pub font_italic: Option<bool>,
     pub with_font: String,
+    pub with_font_bold: Option<bool>,
+    pub with_font_italic: Option<bool>,
     /// A Library id (symbol, sound or bitmap) to find, and to replace with.
     pub item: Option<u64>,
     pub with_item: Option<u64>,
@@ -49,9 +54,14 @@ impl Default for FindState {
             opts: TextOptions::default(),
             within: find::Within::default(),
             color: [0, 0, 0],
+            color_tolerance: 0,
             with_color: [255, 255, 255],
             font: String::new(),
+            font_bold: None,
+            font_italic: None,
             with_font: String::new(),
+            with_font_bold: None,
+            with_font_italic: None,
             item: None,
             with_item: None,
             current: None,
@@ -87,13 +97,28 @@ impl FindState {
             }
             Kind::Color => {
                 p["color"] = json!(hex(self.color));
+                if self.color_tolerance > 0 {
+                    p["tolerance"] = json!(self.color_tolerance);
+                }
                 let places: Vec<&str> = [(w.fills, "fills"), (w.strokes, "strokes"), (w.text_color, "text")].into_iter().filter(|(on, _)| *on).map(|(_, k)| k).collect();
                 p["in"] = json!(places);
                 p["with"] = json!(hex(self.with_color));
             }
             Kind::Font => {
                 p["font"] = json!(self.font);
+                if let Some(b) = self.font_bold {
+                    p["bold"] = json!(b);
+                }
+                if let Some(i) = self.font_italic {
+                    p["italic"] = json!(i);
+                }
                 p["with"] = json!(self.with_font);
+                if let Some(b) = self.with_font_bold {
+                    p["with_bold"] = json!(b);
+                }
+                if let Some(i) = self.with_font_italic {
+                    p["with_italic"] = json!(i);
+                }
             }
             Kind::Symbol | Kind::Sound | Kind::Bitmap => {
                 p[self.kind.key()] = json!(self.item);
@@ -407,6 +432,63 @@ fn panel(app: &mut App, ui: &mut egui::Ui) {
                 ui.checkbox(&mut w.fills, tr!("Fills"));
                 ui.checkbox(&mut w.strokes, tr!("Strokes"));
                 ui.checkbox(&mut w.text_color, tr!("Text"));
+                ui.separator();
+                ui.label(text(Type::Label, tr!("Tolerance")));
+                crate::theme::with_type(ui, Type::Data, |ui| {
+                    ui.add(egui::DragValue::new(&mut app.find.color_tolerance).range(0..=255).speed(1.0)).named(tr!("Color match tolerance (0 = exact)"));
+                });
+            });
+        }
+        Kind::Font => {
+            let style_name = |b: Option<bool>, i: Option<bool>, any_label: &str| match (b, i) {
+                (None, None) => any_label.to_string(),
+                (Some(false), Some(false)) => tr!("Regular").to_string(),
+                (Some(true), Some(false)) => tr!("Bold").to_string(),
+                (Some(false), Some(true)) => tr!("Italic").to_string(),
+                (Some(true), Some(true)) => tr!("Bold Italic").to_string(),
+                (Some(true), None) => tr!("Bold").to_string(),
+                (Some(false), None) => tr!("Non-bold").to_string(),
+                (None, Some(true)) => tr!("Italic").to_string(),
+                (None, Some(false)) => tr!("Upright").to_string(),
+            };
+            let style_choices = [
+                (None, None),
+                (Some(false), Some(false)),
+                (Some(true), Some(false)),
+                (Some(false), Some(true)),
+                (Some(true), Some(true)),
+            ];
+            ui.horizontal_wrapped(|ui| {
+                ui.label(text(Type::Label, tr!("Find style")));
+                egui::ComboBox::from_id_salt("find_font_style")
+                    .width(crate::theme::fit(ui, 108.0))
+                    .selected_text(style_name(app.find.font_bold, app.find.font_italic, tr!("Any style")))
+                    .show_ui(ui, |ui| {
+                        for (b, i) in style_choices {
+                            let label = style_name(b, i, tr!("Any style"));
+                            if ui.selectable_label(app.find.font_bold == b && app.find.font_italic == i, label).clicked() {
+                                app.find.font_bold = b;
+                                app.find.font_italic = i;
+                            }
+                        }
+                    })
+                    .response
+                    .set_name(tr!("Find font style"));
+                ui.label(text(Type::Label, tr!("Replace style")));
+                egui::ComboBox::from_id_salt("with_font_style")
+                    .width(crate::theme::fit(ui, 114.0))
+                    .selected_text(style_name(app.find.with_font_bold, app.find.with_font_italic, tr!("Keep existing")))
+                    .show_ui(ui, |ui| {
+                        for (b, i) in style_choices {
+                            let label = style_name(b, i, tr!("Keep existing"));
+                            if ui.selectable_label(app.find.with_font_bold == b && app.find.with_font_italic == i, label).clicked() {
+                                app.find.with_font_bold = b;
+                                app.find.with_font_italic = i;
+                            }
+                        }
+                    })
+                    .response
+                    .set_name(tr!("Replace font style"));
             });
         }
         _ => {}

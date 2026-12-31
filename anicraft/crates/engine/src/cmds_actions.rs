@@ -20,7 +20,7 @@ pub fn specs() -> Vec<CommandSpec> {
         c("control.test_movie", "Test Movie", "Control", Some("Ctrl+Enter"), "{frames?: steps to play (default 10 s of frames, at most 10,000), events?: [{tick, type: move|down|up|click|leave, x, y} or {tick, type: key_down|key_up|key, key: code|letter|LEFT…}], seed?: Math.random()'s seed (default 0)} plays the movie with its actions and frame scripts from the first frame; returns the output, the sounds it started ({tick, sound, name, sync, gain}; buttons' as the pointer changes their state) and where it ended (the app opens the Test Movie window)", false, test_movie as crate::RunFn),
         c("control.test_scene", "Test Scene", "Control", Some("Ctrl+Alt+Enter"), "{scene?: scene index (default: current scene), frames?: steps to play (default 10 s of frames, at most 10,000), events?: [{tick, type: move|down|up|click|leave, x, y} or {tick, type: key_down|key_up|key, key: code|letter|LEFT…}], seed?: Math.random()'s seed (default 0)} plays only that scene from its first frame (the app opens Test Movie on that scene)", false, test_scene),
         c("control.test_browser", "Test in a Browser", "Control", Some("Ctrl+Shift+Enter"), "{scene?: scene index (default: the whole movie)} renders an HTML Canvas preview page and opens it in a browser tab", false, test_browser),
-        c("actions.set", "Set Actions", "", None, "{actions: [{op: stop|play|goto_and_play|goto_and_stop|next_frame|prev_frame|next_scene|prev_scene|trace|set_property, target?, frame?, scene?, message?, property?, value?}] | plugin: id, entry?, symbol?: id (a movie clip's timeline), layer?, frame?} sets what the keyframe at the frame runs; or {element, event: click|press|release|over|out, actions} (or event: change on an input text field: what it does when the viewer changes its text, ADR 0107) sets an instance's event handler. An empty list clears it", true, set),
+        c("actions.set", "Set Actions", "", None, "{actions: [{op: stop|play|goto_and_play|goto_and_stop|next_frame|prev_frame|next_scene|prev_scene|stop_all_sounds|trace|set_property, target?, frame?, scene?, message?, property?, value?}] | plugin: id, entry?, symbol?: id (a movie clip's timeline), layer?, frame?} sets what the keyframe at the frame runs; or {element, event: click|press|release|over|out, actions} (or event: change on an input text field: what it does when the viewer changes its text, ADR 0107) sets an instance's event handler. An empty list clears it", true, set),
         c("actions.clear", "Clear Actions", "", None, "{symbol?, layer?, frame?} clears the keyframe's actions; {element, event?} clears an instance's handlers (one event, or all)", true, clear),
         c("actions.list", "List Actions", "", None, "{} every keyframe with actions or a frame script and every instance with event handlers, in every scene and symbol", false, list),
         c("instance.set_name", "Instance Name", "", None, "{element?: id (default: the selected instance), name: letters, digits, _ or $, not starting with a digit; \"\" clears} names a movie clip or button instance, or a dynamic or input text field, for actions and scripts", true, set_name),
@@ -318,7 +318,11 @@ fn test_movie(s: &mut Session, p: &Value) -> Result<Value> {
     // The sounds the movie started (buttons' under the pointer too, ADR 0057), in order.
     let mut sounds: Vec<Value> = Vec::new();
     let mut more = 0usize;
+    let mut stop_sounds = 0u32;
     let mut heard = |movie: &mut Movie, doc: &anicraft_doc::Document| {
+        if movie.take_stop_sounds() {
+            stop_sounds += 1;
+        }
         for (tick, st) in movie.take_sounds() {
             if sounds.len() >= MAX_TEST_SOUNDS {
                 more += 1;
@@ -340,6 +344,7 @@ fn test_movie(s: &mut Session, p: &Value) -> Result<Value> {
         "output": movie.output.iter().map(|(t, l)| json!({"tick": t, "line": l})).collect::<Vec<_>>(),
         "sounds": sounds,
         "more_sounds": more,
+        "stop_sounds": stop_sounds,
         "state": state_view(&s.doc, &movie.state, &nodes, None),
         "script_runs": runner.runs,
         "script_fuel": runner.fuel_used,

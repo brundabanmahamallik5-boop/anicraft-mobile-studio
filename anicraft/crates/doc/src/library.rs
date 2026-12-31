@@ -565,6 +565,178 @@ pub fn fresh_ids(tl: &Timeline, alloc: &mut dyn FnMut() -> u64) -> Timeline {
     Timeline { layers: out }
 }
 
+fn remap_timeline_refs(
+    tl: &mut Timeline,
+    syms: &HashMap<crate::SymbolId, crate::SymbolId>,
+    bmps: &HashMap<crate::BitmapId, crate::BitmapId>,
+    snds: &HashMap<crate::SoundId, crate::SoundId>,
+    depth: usize,
+) {
+    if depth > crate::MAX_GROUP_DEPTH {
+        return;
+    }
+    let remap_paint = |p: &mut crate::Paint| {
+        if let crate::Paint::Bitmap { bitmap, .. } = p
+            && let Some(&to) = bmps.get(bitmap)
+        {
+            *bitmap = to;
+        }
+    };
+    for l in &mut tl.layers {
+        let l = Arc::make_mut(l);
+        for k in &mut l.keyframes {
+            let k = Arc::make_mut(k);
+            for e in &mut k.elements {
+                let e = Arc::make_mut(e);
+                match &mut e.kind {
+                    crate::ElementKind::Symbol { symbol, .. } => {
+                        if let Some(&to) = syms.get(symbol) {
+                            *symbol = to;
+                        }
+                    }
+                    crate::ElementKind::Shape(s) => {
+                        if let Some(p) = &mut s.fill {
+                            remap_paint(p);
+                        }
+                        if let Some(st) = &mut s.stroke
+                            && let Some(p) = &mut st.paint
+                        {
+                            remap_paint(p);
+                        }
+                    }
+                    crate::ElementKind::Group { members } => remap_timeline_refs(members, syms, bmps, snds, depth + 1),
+                    crate::ElementKind::Text(_) | crate::ElementKind::Camera => {}
+                }
+            }
+            if let Some(fs) = &mut k.sound
+                && let Some(&to) = snds.get(&fs.sound)
+            {
+                fs.sound = to;
+            }
+        }
+    }
+}
+
+impl Document {
+    /// Copies `item` (and any nested symbols, bitmaps or sounds it uses) from `src` into `self`
+    /// under `folder`, assigning fresh ids and deduplicated names (P-040).
+    pub fn copy_item_from_doc(&mut self, src: &Document, item: LibraryItem, folder: Option<FolderId>) -> Option<LibraryItem> {
+        match item {
+            LibraryItem::Bitmap(id) => {
+                let mut b = src.bitmap(id)?.clone();
+                let new_id = crate::BitmapId(self.alloc_id());
+                b.id = new_id;
+                b.name = self.unique_name(folder, &b.name);
+                self.bitmaps.push(Arc::new(b));
+                let out = LibraryItem::Bitmap(new_id);
+                if folder.is_some() {
+                    self.place_entry(LibraryEntry::Item(out), folder);
+                }
+                Some(out)
+            }
+            LibraryItem::Sound(id) => {
+                let mut s = src.sound(id)?.clone();
+                let new_id = crate::SoundId(self.alloc_id());
+                s.id = new_id;
+                s.name = self.unique_name(folder, &s.name);
+                self.sounds.push(Arc::new(s));
+                let out = LibraryItem::Sound(new_id);
+                if folder.is_some() {
+                    self.place_entry(LibraryEntry::Item(out), folder);
+                }
+                Some(out)
+            }
+            LibraryItem::Data(id) => {
+                let mut t = src.data_table(id)?.clone();
+                let new_id = crate::DataId(self.alloc_id());
+                t.id = new_id;
+                t.name = self.unique_name(folder, &t.name);
+                t.folder = folder;
+                Arc::make_mut(&mut self.data).tables.push(Arc::new(t));
+                Some(LibraryItem::Data(new_id))
+            }
+            LibraryItem::Symbol(root) => {
+                src.symbol(root)?;
+                let mut todo = vec![root];
+                let mut order: Vec<crate::SymbolId> = Vec::new();
+                let mut syms: HashMap<crate::SymbolId, crate::SymbolId> = HashMap::new();
+                let mut bmps: HashMap<crate::BitmapId, crate::BitmapId> = HashMap::new();
+                let mut snds: HashMap<crate::SoundId, crate::SoundId> = HashMap::new();
+                while let Some(sid) = todo.pop() {
+                    if syms.contains_key(&sid) {
+                        continue;
+                    }
+                    let Some(sym) = src.symbol(sid) else { continue };
+                    syms.insert(sid, crate::SymbolId(self.alloc_id()));
+                    order.push(sid);
+                    visit_refs(&sym.timeline, |dep| match dep {
+                        LibraryItem::Symbol(d) => {
+                            if !syms.contains_key(&d) {
+                                todo.push(d);
+                            }
+                        }
+                        LibraryItem::Bitmap(b) => {
+                            if src.bitmap(b).is_some() {
+                                bmps.entry(b).or_insert_with(|| crate::BitmapId(self.alloc_id()));
+                            }
+                        }
+                        LibraryItem::Sound(x) => {
+                            if src.sound(x).is_some() {
+                                snds.entry(x).or_insert_with(|| crate::SoundId(self.alloc_id()));
+                            }
+                        }
+                        LibraryItem::Data(_) => {}
+                    });
+                }
+                for (old_id, &new_id) in &bmps {
+                    if let Some(orig) = src.bitmap(*old_id) {
+                        let mut b = orig.clone();
+                        b.id = new_id;
+                        b.name = self.unique_name(folder, &b.name);
+                        self.bitmaps.push(Arc::new(b));
+                        if folder.is_some() {
+                            self.place_entry(LibraryEntry::Item(LibraryItem::Bitmap(new_id)), folder);
+                        }
+                    }
+                }
+                for (old_id, &new_id) in &snds {
+                    if let Some(orig) = src.sound(*old_id) {
+                        let mut s = orig.clone();
+                        s.id = new_id;
+                        s.name = self.unique_name(folder, &s.name);
+                        self.sounds.push(Arc::new(s));
+                        if folder.is_some() {
+                            self.place_entry(LibraryEntry::Item(LibraryItem::Sound(new_id)), folder);
+                        }
+                    }
+                }
+                for old_id in order {
+                    let Some(orig) = src.symbol(old_id) else { continue };
+                    let new_id = syms[&old_id];
+                    let mut tl = orig.timeline.clone();
+                    remap_timeline_refs(&mut tl, &syms, &bmps, &snds, 0);
+                    let timeline = fresh_ids(&tl, &mut || self.alloc_id());
+                    let name = self.unique_name(folder, &orig.name);
+                    let sym = crate::Symbol {
+                        id: new_id,
+                        name,
+                        kind: orig.kind,
+                        linkage: orig.linkage.as_ref().filter(|l| !self.library.iter().any(|existing| existing.linkage.as_ref().is_some_and(|e| e.class == l.class))).cloned(),
+                        scale_grid_kept: orig.scale_grid_kept,
+                        scale_grid: orig.scale_grid,
+                        timeline,
+                    };
+                    self.library.push(Arc::new(sym));
+                    if folder.is_some() {
+                        self.place_entry(LibraryEntry::Item(LibraryItem::Symbol(new_id)), folder);
+                    }
+                }
+                syms.get(&root).copied().map(LibraryItem::Symbol)
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 #[path = "library_tests.rs"]
 mod tests;

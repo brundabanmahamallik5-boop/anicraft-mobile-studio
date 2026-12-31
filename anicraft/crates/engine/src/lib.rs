@@ -1190,6 +1190,20 @@ impl Session {
         self.dl_cache.replace(None);
     }
 
+    /// Runs `f` directly against the active document as a single undoable history step when changed.
+    pub fn mutate_doc<T>(&mut self, label: &str, f: impl FnOnce(&mut Document) -> T) -> T {
+        let before = self.snapshot(label);
+        self.dl_cache.replace(None);
+        let out = f(&mut self.doc);
+        if self.doc != before.doc {
+            self.state = history::fresh_state();
+            self.revision += 1;
+            self.record(before);
+            self.fix_selection();
+        }
+        out
+    }
+
     pub fn can_undo(&self) -> bool {
         self.history.can_undo() || self.gesture.as_ref().is_some_and(|g| g.doc != self.doc)
     }

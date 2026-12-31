@@ -214,3 +214,39 @@ fn a_duplicate_keeps_its_layer_parenting() {
     assert_eq!(l.rig_parent, Some(u.id), "the lower copy follows the upper copy");
     assert_eq!(u.rig_parent, Some(LayerId(u64::MAX)), "a parent outside the copy stays");
 }
+
+#[test]
+fn copy_item_from_doc_copies_nested_dependencies_with_fresh_ids() {
+    let mut src = Document::default();
+    let wav = crate::audio::wav::encode(8000, 1, &[0.0; 40], crate::audio::wav::Bits::Int16);
+    let snd_id = SoundId(src.alloc_id());
+    src.sounds.push(Arc::new(crate::Sound::from_data(snd_id, "step.wav", wav).unwrap()));
+    let child_id = add_symbol(&mut src, "Foot", &[]);
+    let root_id = add_symbol(&mut src, "Hero", &[]);
+    let mut inst_k = crate::Keyframe::new(0, 1);
+    inst_k.elements.push(Arc::new(Element {
+        id: ElementId(src.alloc_id()),
+        name: String::new(),
+        transform: anicraft_geom::Affine::IDENTITY,
+        color: crate::ColorEffect::default(),
+        kind: ElementKind::Symbol { symbol: child_id, loop_mode: crate::LoopMode::Loop, first_frame: 0, blend: crate::BlendMode::Normal, filters: Vec::new(), events: Vec::new(), pivot: None },
+    }));
+    inst_k.sound = Some(crate::FrameSound::new(snd_id));
+    let mut root_l = Layer::new(LayerId(src.alloc_id()), "main");
+    root_l.keyframes = vec![Arc::new(inst_k)];
+    if let Some(s) = src.library.iter_mut().find(|s| s.id == root_id) {
+        Arc::make_mut(s).timeline.layers = vec![Arc::new(root_l)];
+    }
+
+    let mut dst = Document::default();
+    let copied = dst.copy_item_from_doc(&src, LibraryItem::Symbol(root_id), None).unwrap();
+    let LibraryItem::Symbol(new_root) = copied else { panic!("expected copied symbol") };
+    assert_eq!(dst.library.len(), 2, "copied root symbol plus nested child symbol");
+    assert_eq!(dst.sounds.len(), 1, "copied sound used inside root symbol");
+    assert_eq!(dst.symbol(new_root).unwrap().name, "Hero");
+    let inner_el = &dst.symbol(new_root).unwrap().timeline.layers[0].keyframes[0].elements[0];
+    let ElementKind::Symbol { symbol: copied_child, .. } = inner_el.kind else { panic!("expected symbol instance") };
+    assert_ne!(copied_child, child_id);
+    assert_eq!(dst.symbol(copied_child).unwrap().name, "Foot");
+}
+

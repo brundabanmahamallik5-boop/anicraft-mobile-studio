@@ -4,10 +4,10 @@ Use this guide to resume development seamlessly from another account or machine.
 
 ## 1. Live URLs & Cloud Setup
 - **GCP Project:** `handy-theorem-b3zd3` (Starter Tier, region `asia-east1`)
-- **Cloud Run Service:** `anicraft-studio` (current live revision: `anicraft-studio-00002-gvr`, `Ready: True`, public `--allow-unauthenticated`)
-- **Live URL:** https://anicraft-studio-ejzcuzuwxq-de.a.run.app (also https://anicraft-studio-495460871334.asia-east1.run.app)
-- **Tutorial Video:** https://anicraft-studio-ejzcuzuwxq-de.a.run.app/tutorial.mp4 (`358 KB`, `34.75s`, `1280×720` H.264 `yuv420p`)
-- **Current Web Build Version:** `BUILD_VER = "13"` in `anicraft-web/public/index.html`
+- **Cloud Run Service:** `anicraft-studio` (current live revision: `anicraft-studio-00004-ktl`, `Ready: True`, public `--allow-unauthenticated`)
+- **Live URL:** https://anicraft-studio-495460871334.asia-east1.run.app
+- **Tutorial Video:** https://anicraft-studio-495460871334.asia-east1.run.app/tutorial.mp4 (`358 KB`, `34.75s`, `1280×720` H.264 `yuv420p`)
+- **Current Web Build Version:** `BUILD_VER = "15"` in `anicraft-web/public/index.html`
 
 > **Important:** The user communicates in simple, friendly **Roman Hindi / Hinglish**. Be honest about feature scope (never claim all 48 missing + 57 partial Adobe Animate features can be built in one turn). Keep the GitHub repo **PUBLIC** and Cloud Run deployments **unauthenticated/public** so the user can access from other accounts.
 
@@ -248,3 +248,21 @@ CLOUDSDK_CORE_INTERACTIVE_UX_STYLE=OFF gcloud alpha run deploy anicraft-studio \
   - Engine integration suites (`display_names` 4, `example_plugins` 2, `lottie_parity` 5 [1 ignored], `read_bounds` 2, `svg_parity` 2) → all passed
   - `cargo clippy -p anicraft-doc -p anicraft-engine -p anicraft --all-targets --no-deps -- -D warnings`, `cargo clippy -p anicraft-render --all-targets --no-deps -- -D warnings -A clippy::chunks_exact_to_as_chunks`, `cargo check -p anicraft --target wasm32-unknown-unknown` → `0 errors, 0 warnings`
 
+
+## Batch 11 (`v15`) — Fluid Brush & Stabilizer, Eraser Pressure, AS3 Highlighting/Hints, `stopAllSounds()`, Copy/Paste Motion Properties, HTML5 9-Slice & ARIA, Open-Doc Library, Find Tolerance & Export Preview
+- **Live Revision:** `anicraft-studio-00004-ktl` (`https://anicraft-studio-495460871334.asia-east1.run.app`, `Ready: True`, `--allow-unauthenticated`)
+- **`BUILD_VER`:** `"15"` in `anicraft-web/public/index.html` (`anicraft_bg.wasm` `24M` / `.wasm.gz` `7.8M`, `anicraft.js` `100K` / `.js.gz` `15K`)
+- **Features added & verified:**
+  1. **Fluid Brush (`Shift+B`), Live Stabilizer & Eraser Pen Pressure (`P-028`, `P-014`):** Added dedicated `FluidBrush` tool inside the Brush flyout (`src/{tool_flyouts.rs, keymap.rs, brushtool.rs, brush_panel.rs, icons.rs, panels.rs, ink.rs, prefs.rs, stage.rs}`, `assets/icons/anicraft-fluid-brush.svg`) with adjustable Live Stabilizer smoothing, plus pen pressure width scaling on `Eraser` (`src/erasertool.rs`).
+  2. **`stopAllSounds()` Runtime + Actions Panel AS3 Syntax Colouring & Code Hints (`P-031`, `P-051`):** Added `stopAllSounds()` / `SoundMixer.stopAll()` across ActionScript compiler, document player, engine audio playback, Test Movie, and HTML5 Canvas export (`crates/actions`, `crates/doc/src/player.rs`, `crates/engine/src/{player.rs, cmds_actions.rs}`, `crates/render/src/html/{player.js, canvas.js}`, `src/test_movie.rs`), plus theme-tokenized AS3 syntax highlighter and keyword/global/member autocomplete popup in `src/actions_panel.rs`.
+  3. **Motion Clipboard (`Copy Motion` / `Paste Motion` / `Paste Motion Properties…`) & `File Info` Window Fix (`P-041`):** Added `PasteFilter` (`position`, `scale`, `rotation_skew`, `color`, `filters`, `ease`), Frame context menu `Copy Motion` / `Paste Motion` / `Paste Motion Properties…` dialog (`src/{motion_presets.rs, timeline.rs, app.rs}`), and fixed `src/file_info.rs` to use `crate::windows::new`.
+  4. **HTML5 Canvas 9-Slice Scaling (`P-035`) & Accessible ARIA Overlay Controls (`P-049`):** Exported `g9` scale-grid bounds in HTML5 Canvas export with JS Bezier/gradient 9-slice slicing (`slice9Path`, `sliceGradient`) and interactive `<button>` + `role="region"` + `aria-live="polite"` accessibility overlays (`Player.a11y`, `Player.activate`) in `crates/render/src/html{.rs,/player.js,/canvas.js}`.
+  5. **Open-Document Library (`P-040`), Find Colour Tolerance & Font Style (`P-008`), SVG Match Stage UI (`#155`):** Added cross-document `Document::copy_item_from_doc` + `Session::mutate_doc` + Library source tab switcher (`crates/doc/src/library.rs`, `crates/engine/src/lib.rs`, `src/{library.rs, tabs.rs}`), 0–255 RGB colour tolerance and `bold`/`italic` style filter/replace in `Find and Replace` (`crates/engine/src/find.rs`, `src/find_panel.rs`), and Preferences/dialog toggle for **Match stage size to imported SVG** (`src/{prefs.rs, dialogs.rs, menus.rs, app.rs}`).
+  6. **Publish Live Export Preview, Game Engine Atlas Presets (`P-036`) & Docs Sync:** Added cached CPU frame preview thumbnail + resolution/grid readout (`sprite_sheet_grid`) and one-tap **Atlas preset** buttons (`Phaser / PixiJS`, `Godot / Unity`, `Starling / Sparrow`) in `src/publish_panel.rs`, updated `anicraft/docs/parity.md` (`254` Done, `43` Partial, `26` Missing, `27` Won't do across `350` tracked items), and regenerated `anicraft/docs/guide/reference/{commands,shortcuts}.md`.
+- **Verification:**
+  - `cargo test -p anicraft-actions` → `36 passed; 0 failed`
+  - `cargo test -p anicraft-doc` → `408 passed; 0 failed; 1 ignored`
+  - `cargo test -p anicraft-render` → `165 passed; 0 failed; 2 ignored`
+  - `cargo test -p anicraft-engine --lib -- --skip panic_hunt_every_command --skip analyse_reports_levels_and_mouths_without_changing_anything` → `1,204 passed; 0 failed; 11 ignored; 19 filtered out`; integration tests (`display_names` `4`, `example_plugins` `2`, `lottie_parity` `5 [1 ignored]`, `read_bounds` `2`, `svg_parity` `2`) → all passed
+  - `cargo test --bin anicraft` targeted `v15` + guidelines + a11y + i18n suite (re-run after final code edit) → `71 passed; 0 failed`
+  - `cargo clippy -p anicraft-doc -p anicraft-actions -p anicraft-engine -p anicraft --all-targets --no-deps -- -D warnings`, `cargo clippy -p anicraft-render --all-targets --no-deps -- -D warnings -A clippy::chunks_exact_to_as_chunks`, `cargo check -p anicraft --target wasm32-unknown-unknown` → `0 errors, 0 warnings`

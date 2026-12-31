@@ -13,13 +13,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// Names a script's own function can't take: they would hide the timeline's methods.
-const BUILTINS: [&str; 12] = ["stop", "play", "gotoAndPlay", "gotoAndStop", "nextFrame", "prevFrame", "nextScene", "prevScene", "trace", "addEventListener", "removeEventListener", "getChildByName"];
+const BUILTINS: [&str; 13] = ["stop", "play", "gotoAndPlay", "gotoAndStop", "nextFrame", "prevFrame", "nextScene", "prevScene", "stopAllSounds", "trace", "addEventListener", "removeEventListener", "getChildByName"];
 /// Calls that would reach outside the movie: ignored, and noted.
 const OUTSIDE: [&str; 4] = ["navigateToURL", "sendToURL", "fscommand", "fsCommand"];
 /// Type casts that leave an instance path as it is (`MovieClip(parent)`).
 const CASTS: [&str; 7] = ["MovieClip", "Object", "Sprite", "DisplayObject", "DisplayObjectContainer", "InteractiveObject", "SimpleButton"];
 /// Names that are classes, not values.
-const CLASSES: [&str; 6] = ["Math", "Keyboard", "MouseEvent", "Event", "KeyboardEvent", "ExternalInterface"];
+const CLASSES: [&str; 7] = ["Math", "Keyboard", "MouseEvent", "Event", "KeyboardEvent", "ExternalInterface", "SoundMixer"];
 /// Names that are always the path words.
 const PATH_WORDS: [&str; 3] = ["root", "parent", "stage"];
 
@@ -253,6 +253,13 @@ impl<'a> Lower<'a> {
                     let (at, v) = (self.field_place(obj, u), self.expr(arg, u));
                     return Some(IS::Do { x: X::Set { to: LValue::Text { at: at? }, op: Some(BinOp::Add), v: Box::new(v?) } });
                 }
+                if matches!(&obj.kind, E::Name(o) if o == "SoundMixer") && m == "stopAll" {
+                    if !args.is_empty() {
+                        self.problem(pos, "`SoundMixer.stopAll()` takes no arguments");
+                        return None;
+                    }
+                    return Some(IS::Act { at: Place::this(), m: Method::StopAllSounds, args: Vec::new() });
+                }
                 if Method::from_name(m).is_none() && m != "addEventListener" && m != "removeEventListener" {
                     self.problem(pos, format!("calling `{m}` isn't supported (timeline methods such as `play()` and `gotoAndStop()`, `addEventListener` and `removeEventListener` are)"));
                     return None;
@@ -285,6 +292,10 @@ impl<'a> Lower<'a> {
         let takes = matches!(method, Method::GotoAndPlay | Method::GotoAndStop);
         if !takes && !args.is_empty() {
             self.problem(pos, format!("`{m}()` takes no arguments"));
+            return None;
+        }
+        if matches!(method, Method::StopAllSounds) && (!at.path.is_this() || !at.base.is_this()) {
+            self.problem(pos, "call `stopAllSounds()` or `SoundMixer.stopAll()` directly (not on an instance)");
             return None;
         }
         if matches!(method, Method::NextScene | Method::PrevScene) && (!at.path.is_this() || !at.base.is_this()) {

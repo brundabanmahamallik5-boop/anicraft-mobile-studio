@@ -580,17 +580,18 @@ fn what_does_not_carry_across_is_reported() {
         *blend = BlendMode::Subtract;
     }
     Arc::make_mut(&mut tl.layers[0]).keyframe_mut(1).unwrap().script = Some(FrameScript::Plugin(PluginScript { id: "org.example.menu".into(), entry: "main".into() }));
-    // A 9-slice symbol, scaled: the page scales it as a whole (ADR 0055).
+    // A 9-slice symbol, scaled: exported with g9 guides and sliced natively by player.js (ADR 0055 / P-035).
     let ElementKind::Symbol { symbol: sym, .. } = doc.timeline(0).layers[2].keyframes[0].elements[0].kind else { panic!("the fixture's third layer holds an instance") };
     if let Some(x) = doc.library.iter_mut().find(|x| x.id == sym) {
         Arc::make_mut(x).scale_grid = Some(anicraft_doc::ScaleGrid { left: 1.0, right: 2.0, top: 1.0, bottom: 2.0 });
     }
     let m = movie(&doc, &HtmlOptions::default());
-    assert_eq!(m.report.get(NINE_SLICE), None, "unscaled instances draw the same either way");
+    assert!(!m.report.keys().any(|k| k.contains("9-slice")), "{:?}", m.report);
     let tl = doc.timeline_mut(0);
     Arc::make_mut(&mut Arc::make_mut(&mut tl.layers[2]).keyframe_mut(0).unwrap().elements[0]).transform = Affine::scale(2.0, 1.0);
     let m = movie(&doc, &HtmlOptions::default());
-    assert_eq!(m.report.get(NINE_SLICE), Some(&1));
+    assert!(!m.report.keys().any(|k| k.contains("9-slice")), "9-slice renders natively in HTML5 without warnings: {:?}", m.report);
+    assert!(m.json["symbols"].as_array().unwrap().iter().any(|s| s.get("g9").is_some()));
     // Filters and Subtract run in the page (ADR 0072): not reported, and exported.
     assert!(!m.report.keys().any(|k| k.contains("filter") || k.contains("Subtract")), "{:?}", m.report);
     let el = &m.json["contents"].as_array().unwrap().iter().flat_map(|c| c["l"].as_array().unwrap().iter().flat_map(|l| l["e"].as_array().unwrap().iter())).find(|e| e.get("fx").is_some()).cloned().unwrap();
@@ -1920,3 +1921,71 @@ fn html_publish_pro_options_and_clickable_text_links() {
     let snap2 = js.eval("P.snapshot()");
     assert_eq!((snap2["frame"].as_u64(), snap2["playing"].as_bool()), (Some(1), Some(false)));
 }
+
+#[test]
+fn html5_stop_all_sounds_runtime_sets_flag_and_clears_sounds() {
+    let mut doc = Document::default();
+    let wav = anicraft_doc::audio::wav::encode(8000, 1, &[0.0; 80], anicraft_doc::audio::wav::Bits::Int16);
+    let sound = std::sync::Arc::new(anicraft_doc::Sound::from_data(anicraft_doc::SoundId(1), "beep", wav).unwrap());
+    doc.sounds.push(sound);
+    let mut k0 = Keyframe::new(0, 1);
+    k0.sound = Some(anicraft_doc::FrameSound::new(anicraft_doc::SoundId(1)));
+    let mut k1 = Keyframe::new(1, 1);
+    k1.sound = Some(anicraft_doc::FrameSound::new(anicraft_doc::SoundId(1)));
+    k1.script = Some(FrameScript::Source(Arc::new(anicraft_doc::actions::SourceScript::new(anicraft_doc::actions::Language::ActionScript3, "stopAllSounds(); SoundMixer.stopAll();"))));
+    Arc::make_mut(&mut doc.timeline_mut(0).layers[0]).keyframes = vec![Arc::new(k0), Arc::new(k1)];
+    let m = movie(&doc, &HtmlOptions::default());
+    let mut js = Js::new(&m);
+    let r0 = js.eval("P.start()");
+    assert!(!r0["stopSounds"].as_bool().unwrap_or(false));
+    assert_eq!(r0["sounds"].as_array().map_or(0, Vec::len), 1);
+    let r1 = js.eval("P.step([])");
+    assert_eq!(r1["stopSounds"].as_bool(), Some(true), "stopAllSounds sets stopSounds in HTML5 player");
+    assert_eq!(r1["sounds"].as_array().map_or(0, Vec::len), 0, "stopAllSounds clears sounds queued before it");
+}
+
+#[test]
+fn html5_nine_slice_preserves_corner_dimensions_when_scaled() {
+    let mut doc = Document::default();
+    let mut inner = Layer::new(LayerId(10), "art");
+    inner.keyframes = vec![kf(0, 1, vec![rect(20, 0.0, 0.0, 100.0, 40.0, 0x336699)], vec![], "")];
+    doc.library.push(Arc::new(Symbol {
+        id: SymbolId(50),
+        name: "Panel".into(),
+        kind: SymbolKind::Graphic,
+        linkage: None,
+        scale_grid: Some(anicraft_doc::ScaleGrid { left: 10.0, right: 90.0, top: 10.0, bottom: 30.0 }),
+        scale_grid_kept: None,
+        timeline: anicraft_doc::Timeline { layers: vec![Arc::new(inner)] },
+    }));
+    Arc::make_mut(&mut doc.timeline_mut(0).layers[0]).keyframes = vec![kf(0, 1, vec![inst(30, 50, "panel_mc", Affine::scale(3.0, 1.0), vec![])], vec![], "")];
+    let m = movie(&doc, &HtmlOptions::default());
+    assert!(!m.report.keys().any(|k| k.contains("9-slice")));
+    let mut js = Js::new(&m);
+    js.eval("P.start()");
+    let dl = js.eval("P.evaluate()");
+    let items = dl["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    let sd = items[0]["sd"].as_str().expect("9-slice item produces sliced SVG path sd");
+    assert!(sd.contains("L10 0") && sd.contains("L290 0") && sd.contains("L300 0"), "corners stay 10px wide while center stretches: {sd}");
+    assert_eq!(items[0]["m"], json!([1, 0, 0, 1, 0, 0]));
+}
+
+#[test]
+fn html5_a11y_exposes_buttons_and_keyboard_activation() {
+    let doc = anicraft_doc::sample::interactive();
+    let m = movie(&doc, &HtmlOptions::default());
+    let mut js = Js::new(&m);
+    js.eval("P.start()");
+    let a11y = js.eval("P.a11y()");
+    let btns = a11y["buttons"].as_array().unwrap();
+    assert!(!btns.is_empty(), "interactive sample exposes at least one accessible button: {a11y}");
+    let first = &btns[0];
+    assert!(!first["name"].as_str().unwrap_or("").is_empty());
+    assert!(first["w"].as_f64().unwrap_or(0.0) > 1.0 && first["h"].as_f64().unwrap_or(0.0) > 1.0);
+    let key = first["key"].as_str().unwrap();
+    let res = js.eval(&format!("P.activate({key:?})"));
+    assert!(res.is_object(), "P.activate dispatches press/release/click: {res}");
+}
+
+
