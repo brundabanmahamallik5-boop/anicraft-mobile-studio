@@ -289,6 +289,6 @@ CLOUDSDK_CORE_INTERACTIVE_UX_STYLE=OFF gcloud alpha run deploy anicraft-studio \
   - `cargo test -p anicraft-render --lib` → `167 passed; 0 failed; 2 ignored`
   - `cargo test -p anicraft-engine --lib -- --skip panic_hunt` → `1,206 passed; 0 failed; 11 ignored; 20 filtered out`
   - `cargo clippy --workspace --exclude anicraft --tests -- -D warnings` → `0 warnings, 0 errors`; `cargo clippy -p anicraft --no-default-features --bin anicraft` & `cargo check -p anicraft --bin anicraft --target wasm32-unknown-unknown` → `0 errors`
-  - Binary UI/guideline/i18n tests (`cargo test -p anicraft --no-default-features --bin anicraft` across `pathtools`, `brushtool`, `rulers`, `publish_panel`, `actions_panel`, `file_dialog_tests`, `context_help`, `platform::`, `guide_reference`, `guidelines_tests`, `i18n::tests::`) → `138 passed; 0 failed; 1 ignored` (`i18n::tests::extract`)
+  - Binary UI/guideline/i18n tests (`cargo test -p anicraft --no-default-features --bin anicraft` across `pathtools`, `brushtool`, `rulers`, `publish_panel`, `actions_panel`, `file_dialog_tests`, `context_help`, `platform::`, `guide_reference`, `guidelines_tests`, `i18n::tests::`) → `118 passed; 0 failed; 1 ignored` (`i18n::tests::extract`)
   - Live Cloud Run verification on Desktop (`1280×800`) and Mobile (`390×844`) at `https://anicraft-studio-603351717931.asia-south1.run.app/?r=16` → HTTP `200`, `anicraft.js?v=16` HTTP `200`, `0` console/page errors.
 
