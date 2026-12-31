@@ -113,6 +113,7 @@ fn the_plan_runs_each_exporter_with_its_options() {
     p.gif.enabled = true;
     p.gif.scale = 0.25;
     p.gif.looping = false;
+    p.gif.background = false;
     p.gif.range = FrameRange { from: Some(1), to: Some(4) };
     p.sprite_sheet.enabled = true;
     p.sprite_sheet.columns = 2;
@@ -123,7 +124,7 @@ fn the_plan_runs_each_exporter_with_its_options() {
     assert_eq!(order, [PublishFormat::Html, PublishFormat::Gif, PublishFormat::SpriteSheet, PublishFormat::Svg], "in Publish's order");
     let gif = &steps[1];
     assert_eq!(gif.command, "file.export_gif");
-    assert_eq!((gif.params["scale"].as_f64(), gif.params["loop"].as_bool(), gif.params["from"].as_u64(), gif.params["to"].as_u64(), gif.frames), (Some(0.25), Some(false), Some(1), Some(4), 4));
+    assert_eq!((gif.params["scale"].as_f64(), gif.params["loop"].as_bool(), gif.params["background"].as_bool(), gif.params["from"].as_u64(), gif.params["to"].as_u64(), gif.frames), (Some(0.25), Some(false), Some(false), Some(1), Some(4), 4));
     assert_eq!(gif.params["path"], json!(Path::new("art").join("walk.gif").display().to_string()));
     assert_eq!(steps[2].outputs, vec![Path::new("art").join("walk_sheet.png"), Path::new("art").join("walk_sheet.json")], "the sheet and its frame map");
     assert_eq!(steps[2].params["columns"], 2);

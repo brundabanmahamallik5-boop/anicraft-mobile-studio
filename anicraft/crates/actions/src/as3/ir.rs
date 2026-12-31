@@ -729,6 +729,15 @@ pub enum FuncRef {
     Inline(u16),
 }
 
+/// One `case` or `default` arm inside a `switch` statement.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SwitchArm {
+    /// `None` for `default:`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test: Option<Expr>,
+    pub body: Vec<Stmt>,
+}
+
 /// A statement, with the line it starts on (for messages).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Stmt {
@@ -750,6 +759,11 @@ pub enum S {
         body: Vec<Stmt>,
         next: Option<Expr>,
         first: bool,
+    },
+    /// `switch (v) { case …: … default: … }`.
+    Switch {
+        v: Expr,
+        arms: Vec<SwitchArm>,
     },
     Break,
     Continue,

@@ -128,7 +128,7 @@ impl TestMovieZoom {
 
     pub fn label(self) -> String {
         match self {
-            TestMovieZoom::Fit => crate::i18n::t("Fit").to_string(),
+            TestMovieZoom::Fit => tr!("Fit").to_string(),
             // i18n-exempt: zoom percentage preset
             TestMovieZoom::Pct50 => "50%".to_string(),
             // i18n-exempt: zoom percentage preset

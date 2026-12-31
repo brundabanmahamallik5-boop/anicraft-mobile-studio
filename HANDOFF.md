@@ -3,11 +3,11 @@
 Use this guide to resume development seamlessly from another account or machine.
 
 ## 1. Live URLs & Cloud Setup
-- **GCP Project:** `handy-theorem-b3zd3` (Starter Tier, region `asia-east1`)
-- **Cloud Run Service:** `anicraft-studio` (current live revision: `anicraft-studio-00004-ktl`, `Ready: True`, public `--allow-unauthenticated`)
-- **Live URL:** https://anicraft-studio-495460871334.asia-east1.run.app
-- **Tutorial Video:** https://anicraft-studio-495460871334.asia-east1.run.app/tutorial.mp4 (`358 KB`, `34.75s`, `1280×720` H.264 `yuv420p`)
-- **Current Web Build Version:** `BUILD_VER = "15"` in `anicraft-web/public/index.html`
+- **GCP Project:** `astral-quanta-wtpdm` (Starter Tier, region `asia-south1`; also previously deployed on `handy-theorem-b3zd3` / `asia-east1`)
+- **Cloud Run Service:** `anicraft-studio` (current live revision: `anicraft-studio-00016-8tq`, `Ready: True`, public `--allow-unauthenticated`)
+- **Live URL:** https://anicraft-studio-603351717931.asia-south1.run.app/?r=16
+- **Tutorial Video:** https://anicraft-studio-603351717931.asia-south1.run.app/tutorial.mp4 (`358 KB`, `34.75s`, `1280×720` H.264 `yuv420p`)
+- **Current Web Build Version:** `BUILD_VER = "16"` in `anicraft-web/public/index.html`
 
 > **Important:** The user communicates in simple, friendly **Roman Hindi / Hinglish**. Be honest about feature scope (never claim all 48 missing + 57 partial Adobe Animate features can be built in one turn). Keep the GitHub repo **PUBLIC** and Cloud Run deployments **unauthenticated/public** so the user can access from other accounts.
 
@@ -266,3 +266,29 @@ CLOUDSDK_CORE_INTERACTIVE_UX_STYLE=OFF gcloud alpha run deploy anicraft-studio \
   - `cargo test -p anicraft-engine --lib -- --skip panic_hunt_every_command --skip analyse_reports_levels_and_mouths_without_changing_anything` → `1,204 passed; 0 failed; 11 ignored; 19 filtered out`; integration tests (`display_names` `4`, `example_plugins` `2`, `lottie_parity` `5 [1 ignored]`, `read_bounds` `2`, `svg_parity` `2`) → all passed
   - `cargo test --bin anicraft` targeted `v15` + guidelines + a11y + i18n suite (re-run after final code edit) → `71 passed; 0 failed`
   - `cargo clippy -p anicraft-doc -p anicraft-actions -p anicraft-engine -p anicraft --all-targets --no-deps -- -D warnings`, `cargo clippy -p anicraft-render --all-targets --no-deps -- -D warnings -A clippy::chunks_exact_to_as_chunks`, `cargo check -p anicraft --target wasm32-unknown-unknown` → `0 errors, 0 warnings`
+
+
+## Batch 12 (`v16`) — Unified `v15` Base + ActionScript `switch/case/default`, Transparent GIF, Animated SVG Export, Animated WebP & Image Sequence Import, SVG Match Stage Command & Pencil Stabilizer
+- **Live Revision:** `anicraft-studio-00016-8tq` (`https://anicraft-studio-603351717931.asia-south1.run.app/?r=16`, `Ready: True`, `--allow-unauthenticated`)
+- **`BUILD_VER`:** `"16"` in `anicraft-web/public/index.html` (`anicraft_bg.wasm` `24M` / `.wasm.gz` `7.8M`, `anicraft.js` `100K` / `.js.gz` `15K`)
+- **Features merged cleanly onto `origin/main` (`v15`):**
+  1. **ActionScript 3.0 `switch` / `case` / `default` (`P-031`):** Full parser, IR lowering (fall-through cases, `break`, `continue`, `default`), Rust VM execution, and HTML5 JS player parity (`anicraft/crates/actions/src/as3/{ir,parse,lower,run,tests}.rs`, `crates/render/src/html/player.js`, `crates/render/src/html_tests.rs`, `crates/engine/src/tests_script.rs`, `crates/doc/src/player_tests.rs`).
+  2. **Transparent Animated GIF Export (`P-036`, `#536`):** Optional `background` boolean (`GifSettings::background`) with `Disposal::Background` transparency support across `doc/publish.rs`, `engine/publish.rs`, `engine/cmds_file.rs` (`file.export_gif`), and `src/publish_panel.rs`.
+  3. **Single-File Self-Contained Animated SVG Export:** `file.export_animated_svg` (`to_animated_svg` in `crates/render/src/svg.rs`) generating CSS `@keyframes` animated SVGs with duplicate hold-frame coalescing, shared `<defs>`, optional background & looping (`crates/engine/src/{access,confirm,plugin_export,cmds_file}.rs`, `src/{dialogs,menus,platform,context_help,app}.rs`).
+  4. **Native Animated WebP Frame Import (`P-037`):** Enabled `craft-webp` `features = ["frames"]` (`Cargo.toml`) and `import_animated_webp` + shared `import_animated_rgba_frames` in `cmds_file.rs` to decode multi-frame WebPs directly onto sequential keyframes without ffmpeg.
+  5. **Naturally-Sorted Numbered Image Sequence Import & `Import SVG (Match Stage Size)…` (`file.import_sequence`, `file.import_svg_fit`):** Multi-file desktop (`rfd::FileDialog::pick_files`) and browser (`<input multiple>`) selection (`src/{platform,web,app,dialogs,menus}.rs`), natural alphanumeric sorting (`frame_1`, `frame_2`, `frame_10`), atomic failure rollback, and dedicated stage-fitting SVG import command alongside `v15`'s `Prefs::svg_match_stage`.
+  6. **Pencil Pulled-String Stabilizer & Code Hygiene (`P-028`):** Adjustable `0..=100%` pulled-string stabilizer slider on the Pencil tool (`app.pencil_stabilizer`, `app.stabilizer_cursor`, `pathtools.rs` leash guide & `stage.rs` / `tabs.rs` cleanup) alongside `v15`'s Fluid Brush stabilizer, plus fixing `i18n::tests::every_interface_string_goes_through_tr` annotations (`src/{file_info,info_panel,motion_presets,prefs,web}.rs`).
+- **Adobe Animate CC Parity (`anicraft/docs/parity.md`, 350 tracked items):**
+  - **Done (ours included):** `255` (`23/23` Drawing model, `11/11` Colour, `27/27` Timeline complete)
+  - **Partial:** `42`
+  - **Missing:** `26` (`68` remaining buildable `Partial + Missing`)
+  - **Won't do (retired Flash/AIR/Adobe cloud services):** `27`
+- **Verification:**
+  - `cargo test -p anicraft-actions --lib` → `38 passed; 0 failed`
+  - `cargo test -p anicraft-doc --lib` → `408 passed; 0 failed; 1 ignored`
+  - `cargo test -p anicraft-render --lib` → `167 passed; 0 failed; 2 ignored`
+  - `cargo test -p anicraft-engine --lib -- --skip panic_hunt` → `1,206 passed; 0 failed; 11 ignored; 20 filtered out`
+  - `cargo clippy --workspace --exclude anicraft --tests -- -D warnings` → `0 warnings, 0 errors`; `cargo clippy -p anicraft --no-default-features --bin anicraft` & `cargo check -p anicraft --bin anicraft --target wasm32-unknown-unknown` → `0 errors`
+  - Binary UI/guideline/i18n tests (`cargo test -p anicraft --no-default-features --bin anicraft` across `pathtools`, `brushtool`, `rulers`, `publish_panel`, `actions_panel`, `file_dialog_tests`, `context_help`, `platform::`, `guide_reference`, `guidelines_tests`, `i18n::tests::`) → `138 passed; 0 failed; 1 ignored` (`i18n::tests::extract`)
+  - Live Cloud Run verification on Desktop (`1280×800`) and Mobile (`390×844`) at `https://anicraft-studio-603351717931.asia-south1.run.app/?r=16` → HTTP `200`, `anicraft.js?v=16` HTTP `200`, `0` console/page errors.
+

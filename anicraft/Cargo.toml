@@ -40,7 +40,7 @@ craft-html = { version = "0.1.0", git = "https://github.com/storytold/craft-libs
 craft-audio = { git = "https://github.com/storytold/craft-libs", rev = "ab3f6a7693b1012044e97451f6c4ac07919c92d5", default-features = false, features = ["decode", "pcm-encode"] }
 craft-gif = { git = "https://github.com/storytold/craft-libs", rev = "ab3f6a7693b1012044e97451f6c4ac07919c92d5", features = ["frames"] }
 craft-image-codecs = { git = "https://github.com/storytold/craft-libs", rev = "ab3f6a7693b1012044e97451f6c4ac07919c92d5" }
-craft-webp = { git = "https://github.com/storytold/craft-libs", rev = "ab3f6a7693b1012044e97451f6c4ac07919c92d5" }
+craft-webp = { git = "https://github.com/storytold/craft-libs", rev = "ab3f6a7693b1012044e97451f6c4ac07919c92d5", features = ["frames"] }
 craft-xfl = { git = "https://github.com/storytold/craft-libs", rev = "504a120487ea5b5c39482df3093b2574227295a9" }
 # Delimited text (CSV, TSV) for data tables (ADR 0118): encoding and delimiter detection and a
 # bounded record parser. The same reviewed commit as craft-mime and craft-gif.

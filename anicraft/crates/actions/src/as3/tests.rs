@@ -326,7 +326,7 @@ fn every_problem_says_where_it_is() {
     let cases: &[(&str, u32, u32, &str)] = &[
         ("  for each (var v in list) {}", 1, 3, "`for each` loops aren't supported yet"),
         ("for (var k in o) {}", 1, 1, "`for in` loops aren't supported yet"),
-        ("switch (x) { case 1: stop(); }", 1, 1, "`switch` statements aren't supported yet"),
+        ("try {} catch (e:Error) {}", 1, 1, "`try` statements aren't supported yet"),
         ("var a:Array = [];", 1, 7, "variables of type `Array` aren't supported yet"),
         ("var x:int = 1;", 1, 5, "`x` is already a name of the timeline"),
         ("hero.width = 5;", 1, 1, "setting `width` isn't supported yet"),
@@ -358,7 +358,7 @@ fn every_problem_says_where_it_is() {
         ("trace(new Date());", 1, 7, "`new` isn't supported yet"),
         ("trace(1 & 2);", 1, 7, "the `&` operator isn't supported yet"),
         ("var n:int; n <<= 2;", 1, 12, "`<<=` isn't supported yet"),
-        ("break;", 1, 1, "`break` is only for loops here"),
+        ("break;", 1, 1, "`break` is only for loops and `switch`"),
         ("trace(stop());", 1, 7, "`stop()` gives no value"),
         ("trace(Math.sqrt(4));", 1, 7, "`Math.sqrt` isn't supported yet"),
         ("trace(Keyboard.WIGGLE);", 1, 7, "`Keyboard.WIGGLE` isn't a key"),
@@ -385,7 +385,7 @@ fn every_problem_says_where_it_is() {
 
 #[test]
 fn every_problem_is_listed_and_nothing_half_runs() {
-    let p = compile("stop();\nvar a:Array;\nswitch (a) {}\nplay();\nhero.width = 3;").unwrap_err();
+    let p = compile("stop();\nvar a:Array;\ntry {} catch (e:Error) {}\nplay();\nhero.width = 3;").unwrap_err();
     let at: Vec<(u32, u32)> = p.iter().map(|p| (p.line, p.column)).collect();
     assert_eq!(at, [(2, 7), (3, 1), (5, 1)]);
     let many: String = (0..200).map(|i| format!("hero.w{i} = {i};\n")).collect();
@@ -636,6 +636,66 @@ fn stop_all_sounds_and_sound_mixer_stop_all() {
     assert!(err("hero.stopAllSounds();").2.contains("directly"));
     assert!(err("stopAllSounds(1);").2.contains("no arguments"));
     assert!(err("SoundMixer.stopAll(1);").2.contains("no arguments"));
+}
+
+#[test]
+fn switch_runs_with_strict_matching_fallthrough_and_break() {
+    let a = lines(
+        r#"function classify(v):String {
+            var out:String = "";
+            switch (v) {
+                default:
+                    out += "D";
+                    break;
+                case 1:
+                case 2:
+                    var doubled:int = int(v) * 2;
+                    out += "low:" + doubled + ",";
+                case 3:
+                    out += "three";
+                    break;
+                case "1":
+                    out += "str1";
+                    break;
+                case 4:
+                    return "early";
+            }
+            return out;
+        }
+        var seen:int = 0;
+        function tick():int { seen++; return seen; }
+        switch (tick()) { case 99: trace("no"); }
+        trace(seen, classify(1), classify(2), classify(3), classify("1"), classify(4), classify(9));
+        var res:String = "";
+        for (var i:int = 0; i < 4; i++) {
+            switch (i) {
+                case 1:
+                    continue;
+                case 2:
+                    res += "two,";
+                    break;
+                default:
+                    res += i + ",";
+            }
+            res += "after" + i + ";";
+        }
+        trace(res);"#,
+    );
+    assert_eq!(a, ["1 low:2,three low:4,three three str1 early D", "0,after0;two,after2;3,after3;"]);
+    let compiled = ok("switch (x) { case 1: stop(); break; default: play(); }");
+    let json = serde_json::to_string(&compiled).unwrap();
+    let decoded: super::Compiled = serde_json::from_str(&json).unwrap();
+    assert_eq!(decoded.body, compiled.body);
+}
+
+#[test]
+fn switch_diagnostics_catch_bad_clauses() {
+    let dup = compile("switch (1) { default: break; default: break; }").unwrap_err();
+    assert!(dup.iter().any(|p| p.message.contains("default")), "{dup:?}");
+    let bare = compile("switch (1) { stop(); }").unwrap_err();
+    assert!(bare.iter().any(|p| p.message.contains("case")), "{bare:?}");
+    let cont = compile("switch (1) { case 1: continue; }").unwrap_err();
+    assert!(cont.iter().any(|p| p.message.contains("continue")), "{cont:?}");
 }
 
 

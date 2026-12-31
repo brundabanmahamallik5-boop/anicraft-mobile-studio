@@ -802,7 +802,7 @@ fn scripted() -> Document {
     let l1 = Arc::make_mut(&mut tl.layers[0]);
     as3(&mut l1.keyframes[0], main);
     as3(&mut l1.keyframes[1], "ghost.stop()\npanel.stop()");
-    as3(&mut l1.keyframes[2], "var n:int = 3; stop(); switch (n) { }");
+    as3(&mut l1.keyframes[2], "var n:int = 3; stop(); try {} catch (e:Error) {}");
     let l2 = Arc::make_mut(&mut tl.layers[1]);
     if let ElementKind::Symbol { events, .. } = &mut Arc::make_mut(&mut Arc::make_mut(&mut l2.keyframes[0]).elements[0]).kind {
         events.clear();
@@ -985,6 +985,38 @@ fn fields_doc() -> Document {
     d.timeline_mut(0).layers = vec![scripts, layer(2, vec![kf(0, 7, fields, vec![], ""), kf(7, 1, vec![], vec![], "")])];
     d.sanitize();
     d
+}
+
+#[test]
+fn the_js_player_runs_switch_like_the_rust_player() {
+    let mut d = Document::default();
+    let l = Arc::make_mut(&mut d.timeline_mut(0).layers[0]);
+    as3(
+        &mut l.keyframes[0],
+        r#"function tag(x):String {
+            switch (x) {
+                default: return "def";
+                case 1:
+                case 2: var s:String = "a"; s += x; return s;
+                case "1": return "str";
+            }
+        }
+        trace(tag(1), tag("1"), tag(2), tag(9));
+        var seq:String = "";
+        for (var i:int = 0; i < 4; i++) {
+            switch (i) {
+                case 1: continue;
+                case 2: seq += "two"; break;
+                default: seq += i;
+            }
+            seq += ";";
+        }
+        trace(seq);"#,
+    );
+    let m = movie(&d, &HtmlOptions::default());
+    assert_eq!(m.report.get(KEPT_SCRIPTS), None, "switch script links: {:?}", m.report);
+    let lines = compare(&d, &[(vec![], vec![])]);
+    assert_eq!(lines, ["a1 str a2 def", "0;two;3;"]);
 }
 
 #[test]

@@ -805,7 +805,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 Tool::Width => crate::widthtool::drag_start(app, press, xf),
                 Tool::GradientTransform => crate::gradient_tool::drag_start(app, press, xf),
                 Tool::Pencil => {
-                    app.pencil = vec![to_v(sp)];
+                    let v = to_v(sp);
+                    app.pencil = vec![v];
+                    app.stabilizer_cursor = Some(v);
                     Drag::Pencil
                 }
                 Tool::Brush | Tool::FluidBrush | Tool::PaintBrush => crate::brushtool::start(app, to_v(sp), pressure, now),
@@ -1138,6 +1140,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         app.move_ghost = None;
         app.snap_ring = None;
         app.snap_align.clear();
+        app.stabilizer_cursor = None;
     }
 
     // Attach to Path (ADR 0070) waits for a click on a shape; Escape gives up.

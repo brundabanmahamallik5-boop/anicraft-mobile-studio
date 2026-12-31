@@ -47,17 +47,17 @@ AniCraft is an independent, open-source project, and is not affiliated with or e
 | Video | 2 | 2 | 2 | 2 |
 | Interactivity and scripting | 8 | 4 | 3 | 3 |
 | Publishing and export | 13 | 2 | 1 | 7 |
-| Import formats | 9 | 4 | 3 | 2 |
+| Import formats | 10 | 3 | 3 | 2 |
 | Assets and sharing | 5 | 1 | 1 | 4 |
 | Accessibility | 4 | 3 | 0 | 0 |
 | Preferences and shortcuts | 6 | 2 | 0 | 1 |
 | Automation | 4 | 2 | 1 | 1 |
-| **All** | **254** | **43** | **26** | **27** |
+| **All** | **255** | **42** | **26** | **27** |
 
 The counts are of the rows below, so they weigh a small feature like a large one. The backlog,
 not this table, says what matters most.
 
-**Headless ([RFC-0052](https://github.com/storytold/craft-contrib/blob/main/rfcs/0052-headless-reach.md)): 19 yes, 1 no (window 1, os 0, engine-gap 0), 0 partial, 330 unknown.**
+**Headless ([RFC-0052](https://github.com/storytold/craft-contrib/blob/main/rfcs/0052-headless-reach.md)): 20 yes, 1 no (window 1, os 0, engine-gap 0), 0 partial, 329 unknown.**
 The **Headless** column at the end of each table says whether `anicraft-cli` and its MCP server (`anicraft-cli mcp`) can do the feature without the desktop window. An empty cell is `unknown`, the starting value. A row can be `yes` only when it cites a command id from the registry the CLI and the MCP server load (see the [command reference](guide/reference/commands.md)); the first rows are marked (a few more already cite ids, such as `align.match_width`, and can be checked next), and `yes` is never written without one. A checked row that isn't reachable says `no (<reach>)` or `partial (<reach>)`, where the reach is `window` (needs the desktop window, a dialog or the pointer), `os` (needs an OS or online service the engine doesn't wrap) or `engine-gap` (could be a command, isn't one yet). A `partial` row's notes also say which part a headless client can do. Update the counts here when you mark rows.
 
 ## Workspace and panels
@@ -117,7 +117,7 @@ The **Headless** column at the end of each table says whether `anicraft-cli` and
 | Rectangle and Oval | **done** | Corner radius. The oval's start and end angle and inner radius are the Oval Primitive's. |
 | Rectangle Primitive and Oval Primitive | **partial** | Tools with editable radius/angles, plus live handles on stage (`draw.rect_primitive`, `draw.oval_primitive`, `modify.primitive`; [#555](https://github.com/storytold/anicraft/issues/555), [#638](https://github.com/storytold/anicraft/issues/638), [ADR 0142](adr/0142-distort-primitives-and-the-magic-wand.md)). Missing: primitives read from Animate files open as ordinary shapes (P-020). | yes |
 | PolyStar | **done** | [ADR 0080](adr/0080-drawing-parity-leftovers.md). |
-| Pencil | **done** | Straighten, Smooth and Ink. |
+| Pencil | **done** | Straighten, Smooth and Ink modes, plus pulled-string Stabilizer (`0..=100%`, `v16`). |
 | Classic Brush | **done** | Tips, pressure, five paint modes ([ADR 0033](adr/0033-brush-tool.md), [ADR 0080](adr/0080-drawing-parity-leftovers.md)). |
 | Paint Brush (strokes with a brush look) | **partial** | [ADR 0068](adr/0068-brush-library-pressure-curves-and-the-paint-brush.md), [ADR 0093](adr/0093-tilt-textured-brushes-and-profiles-in-the-merge.md): width-profiled strokes, a brush library made of parameters. Missing: art and pattern brushes drawn from artwork (P-028). |
 | Fluid Brush | **done** | Dedicated `Fluid Brush` (`Shift+B`) tool with Live Stabilizer slider, pressure curves, velocity, and tapers in the Brush flyout (`v15`; [ADR 0068](adr/0068-brush-library-pressure-curves-and-the-paint-brush.md)). |
@@ -393,7 +393,7 @@ The **Headless** column at the end of each table says whether `anicraft-cli` and
 | Actions panel with a script editor, problems shown by line | **done** | [ADR 0024](adr/0024-frame-scripts-and-test-movie.md); [interactivity](guide/interactivity.md). |
 | Actions without writing code (a wizard) | **done** | The Actions panel's list of actions. |
 | Frame scripts: timeline control, events, properties, variables, functions, loops | **done** | [ADR 0052](adr/0052-actionscript-small-logic.md): a subset of ActionScript 3.0 that runs whole or not at all. |
-| ActionScript 3.0 beyond the subset: arrays, objects, `switch`, strings, classes | **partial** | P-031 ([#3](https://github.com/storytold/anicraft/issues/3)). Scripts are always kept with the document. |
+| ActionScript 3.0 beyond the subset: arrays, objects, `switch`, strings, classes | **partial** | `switch` / `case` / `default` run in both the Rust VM and HTML5 Canvas (`v16`); arrays, objects, strings, and classes remain kept with the document (P-031, [#3](https://github.com/storytold/anicraft/issues/3)). |
 | Event model: bubbling, stage listeners, event fields | **partial** | P-031. |
 | ActionScript 1.0 and 2.0; scripts on instances | **missing** | Kept and reported, not run. Low priority: P-031 ([#293](https://github.com/storytold/anicraft/issues/293)). |
 | JavaScript frame scripts for HTML canvas documents | **missing** | The HTML page runs the same script subset; hand-written JavaScript in frames is not run (P-031). |
@@ -417,10 +417,10 @@ The **Headless** column at the end of each table says whether `anicraft-cli` and
 | HTML canvas page | **done** | [ADR 0028](adr/0028-html-canvas-export.md): one self-contained page with 9-slice scaling (`v15`). Gaps: bent bitmaps, stream sounds after a go-to (P-035). |
 | HTML page options: responsive scaling, centre, loop, preloader, hosted libraries, separate assets | **partial** | Responsive scaling (`none`/`fit`/`width`/`height`/`stretch`), Center Stage, Loop Movie, and Preloader included (`v13`). Missing: hosted/separate asset files and custom templates (P-035). |
 | Video | **done** | MP4, WebM and others through ffmpeg. |
-| Animated GIF | **done** | |
+| Animated GIF | **done** | Looping and optional transparent background (`background: false`, `v16`). |
 | PNG sequence; a single PNG | **done** | |
 | JPEG image and sequence | **done** | JPEG image & JPEG sequence exports (`v12`). |
-| SVG image | **done** | And an SVG sequence ([#504](https://github.com/storytold/anicraft/issues/504)). |
+| SVG image | **done** | Single-frame SVG, SVG sequence ([#504](https://github.com/storytold/anicraft/issues/504)), and single-file self-contained Animated SVG with CSS `@keyframes` (`file.export_animated_svg`, `v16`). |
 | Sprite sheet with data | **done** | JSON, JSON Array, and Starling XML sprite sheets (`v12`). |
 | Texture atlas for game engines | **done** | Sprite sheet & game engine atlas presets (Phaser/PixiJS JSON Hash, Godot/Unity JSON Array, Starling/Sparrow XML) in Publish Settings (`v14`/`v15`). |
 | Animated PNG and WebP | **ours** | [ADR 0063](adr/0063-animated-png-and-webp-export.md). Lossy WebP is missing: no permissive encoder exists. |
@@ -445,10 +445,10 @@ The **Headless** column at the end of each table says whether `anicraft-cli` and
 | Binary `.fla` (Flash 8 to CS4) | **partial** | [ADR 0120](adr/0120-legacy-fla-compound-binary-import.md); [opening Animate files](guide/opening-animate-files.md). Scenes, layers and folders, keyframes, shapes with gradients and dashed and dotted strokes, groups, symbol instances, classic and shape tweens, text, bitmaps, sounds on frames, frame scripts (kept, not run) and library folders ([#163](https://github.com/storytold/anicraft/issues/163); outside PRs [#478](https://github.com/storytold/anicraft/issues/478) and [#481](https://github.com/storytold/anicraft/issues/481)). Missing: filters, movie clip component settings, bitmap fills; Flash MX 2004 and earlier (P-039; [#289](https://github.com/storytold/anicraft/issues/289)). |
 | Saving `.fla` or XFL | **missing** | AniCraft saves `.anicraft`. Not planned before import is complete (P-043). |
 | SWF artwork | **missing** | Needs a clean-room and licence decision first (P-048; [#172](https://github.com/storytold/anicraft/issues/172)). |
-| SVG | **done** | [ADR 0021](adr/0021-svg-clips-masks-text.md); includes **Match stage size to imported SVG** in Preferences & SVG import (`v15`, [#155](https://github.com/storytold/anicraft/issues/155)). |
+| SVG | **done** | [ADR 0021](adr/0021-svg-clips-masks-text.md); includes **Match stage size to imported SVG** in Preferences and `file.import_svg_fit` (`v15`/`v16`, [#155](https://github.com/storytold/anicraft/issues/155)). |
 | PNG, JPEG | **done** | |
-| GIF (animated, as frames), BMP, WebP, TIFF | **partial** | Animated GIF imports frames directly as keyframes (`v9`), plus BMP and WebP still bitmaps. Missing: animated WebP frames and TIFF (P-037). |
-| Image sequences as frames | **partial**? | Files dropped together are routed by type ([ADR 0059](adr/0059-files-from-the-desktop-recent-files-and-start-screen.md)); numbered files becoming successive keyframes was not verified (P-037). |
+| GIF (animated, as frames), BMP, WebP, TIFF | **partial** | Animated GIF (`v9`) and Animated WebP (`v16`) import frames directly as keyframes, plus BMP and still WebP. Missing: TIFF (P-037). |
+| Image sequences as frames | **done** | `file.import_sequence` imports numbered PNG, JPEG, BMP, WebP, GIF or SVG files in natural filename order (`frame_1`, `frame_2`, `frame_10`) onto sequential keyframes (`v16`; plus desktop drag-drop routing, [ADR 0059](adr/0059-files-from-the-desktop-recent-files-and-start-screen.md)). | yes (`file.import_sequence`) |
 | Illustrator files, with layers | **won't do** as such | A proprietary format. SVG and the vector clipboard (P-038) are the route. |
 | Photoshop files, with layers | **missing** | The layer format is documented publicly; a candidate through craft-libs (P-038). |
 | Sound: WAV, MP3, Ogg | **done** | |

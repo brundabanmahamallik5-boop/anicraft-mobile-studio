@@ -257,6 +257,32 @@ impl Vm<'_> {
                     }
                 }
             }
+            S::Switch { v, arms } => {
+                let val = self.expr(v, fr)?;
+                let mut start = None;
+                let mut def = None;
+                for (i, arm) in arms.iter().enumerate() {
+                    match &arm.test {
+                        Some(test) => {
+                            let tv = self.expr(test, fr)?;
+                            if strict_eq(&val, &tv) {
+                                start = Some(i);
+                                break;
+                            }
+                        }
+                        None => def = Some(i),
+                    }
+                }
+                if let Some(i) = start.or(def) {
+                    for arm in &arms[i..] {
+                        match self.block(&arm.body, fr)? {
+                            Flow::Normal => {}
+                            Flow::Break => break,
+                            other => return Ok(other),
+                        }
+                    }
+                }
+            }
             S::Break => return Ok(Flow::Break),
             S::Continue => return Ok(Flow::Continue),
             S::Return { v } => {

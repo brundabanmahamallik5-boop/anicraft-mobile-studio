@@ -504,16 +504,40 @@ impl PencilMode {
     }
 }
 
+/// Pulled-string stabilizer: holds anchor until pointer exceeds the leash radius,
+/// then drags the anchor smoothly along the string direction for steady strokes.
+pub fn pull_stabilizer(anchor: Vec2, target: Vec2, radius_stage: f32) -> Option<Vec2> {
+    if radius_stage <= 0.0 {
+        return Some(target);
+    }
+    let delta = target - anchor;
+    let dist = delta.length();
+    if dist <= radius_stage {
+        return None;
+    }
+    Some(target - delta * (radius_stage / dist))
+}
+
 /// Adds a pointer sample to the stroke (closer samples than half a screen point add nothing).
 pub fn pencil_sample(app: &mut App, p: Vec2, xf: Xf) {
-    if app.pencil.last().is_none_or(|l| l.distance(p) * xf.zoom >= 0.5) && app.pencil.len() < 100_000 {
-        app.pencil.push(p);
+    app.stabilizer_cursor = Some(p);
+    let radius_stage = (app.pencil_stabilizer / 100.0).clamp(0.0, 1.0) * 60.0 * xf.unit();
+    let sample = match app.pencil.last().copied() {
+        Some(prev) if radius_stage > 0.0 => match pull_stabilizer(prev, p, radius_stage) {
+            Some(next) => next,
+            None => return,
+        },
+        _ => p,
+    };
+    if app.pencil.last().is_none_or(|l| l.distance(sample) * xf.zoom >= 0.5) && app.pencil.len() < 100_000 {
+        app.pencil.push(sample);
     }
 }
 
 /// Sends the stroke to the engine; smoothing is relative to the screen, so a stroke looks the
 /// same at any zoom.
 pub fn commit_pencil(app: &mut App, xf: Xf) {
+    app.stabilizer_cursor = None;
     let pts = std::mem::take(&mut app.pencil);
     if pts.len() < 2 {
         return;
@@ -1303,6 +1327,19 @@ pub fn draw_overlay(app: &App, painter: &egui::Painter, xf: Xf, hover: Option<Po
         let pts: Vec<Pos2> = app.pencil.iter().map(|p| xf.to_screen(*p)).collect();
         painter.add(egui::Shape::line(pts, Stroke::new(w, crate::theme::to_color32(app.s.style.stroke))));
     }
+    if app.drag == Drag::Pencil
+        && app.pencil_stabilizer > 0.0
+        && let (Some(&nib), Some(cursor)) = (app.pencil.last(), app.stabilizer_cursor)
+    {
+        let nib_s = xf.to_screen(nib);
+        let cur_s = xf.to_screen(cursor);
+        let radius = (app.pencil_stabilizer / 100.0).clamp(0.0, 1.0) * 60.0;
+        painter.circle_stroke(nib_s, radius, Stroke::new(1.0, crate::theme::T.selection.gamma_multiply(0.45)));
+        if nib_s.distance(cur_s) >= 1.0 {
+            painter.line_segment([nib_s, cur_s], Stroke::new(1.25, crate::theme::T.selection));
+        }
+        painter.circle_filled(nib_s, 2.5, crate::theme::T.selection);
+    }
 }
 
 #[cfg(test)]
@@ -1863,5 +1900,20 @@ mod tests {
         assert!(p.make_smooth(1));
         let h = shown_handles(&p, [1usize].into_iter());
         assert_eq!(h, vec![(1, C2, 1), (2, C1, 1)]);
+    }
+
+    #[test]
+    fn pencil_stabilizer_holds_inside_leash_then_pulls() {
+        let ctx = egui::Context::default();
+        let mut app = App::with_context(&ctx, anicraft_engine::Session::new(anicraft_engine::doc::Document::default()), None);
+        app.pencil_stabilizer = 50.0; // 30 pt leash at zoom 1.0
+        let xf = Xf { origin: egui::Pos2::ZERO, zoom: 1.0 };
+        app.pencil = vec![Vec2::ZERO];
+        pencil_sample(&mut app, Vec2::new(15.0, 0.0), xf);
+        assert_eq!(app.pencil.len(), 1, "inside 30pt leash: nib stays put");
+        assert_eq!(app.stabilizer_cursor, Some(Vec2::new(15.0, 0.0)));
+        pencil_sample(&mut app, Vec2::new(50.0, 0.0), xf);
+        assert_eq!(app.pencil.len(), 2, "past 30pt leash: nib pulls to cursor - leash");
+        assert!((app.pencil[1].x - 20.0).abs() < 1e-3 && app.pencil[1].y.abs() < 1e-3, "{:?}", app.pencil);
     }
 }

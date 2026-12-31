@@ -21,16 +21,182 @@ use anicraft_doc::{ColorTransform, DisplayItem, DisplayList, Paint, Rgba, Stage}
 use anicraft_geom::{Affine, FillRule};
 use std::fmt::Write;
 
+/// Options controlling single-file animated SVG export.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AnimatedSvgOptions {
+    pub background: bool,
+    pub looping: bool,
+}
+
+impl Default for AnimatedSvgOptions {
+    fn default() -> Self {
+        Self { background: true, looping: true }
+    }
+}
+
 /// Writes `dl` as a standalone SVG document the size of `stage`, with its background.
 pub fn to_svg(dl: &DisplayList, stage: &Stage) -> String {
-    // Variable-width strokes are written as the filled outlines the renderer draws.
-    let dl = &*crate::stroke::outline_variable_strokes(dl);
     let (w, h) = (stage.width, stage.height);
     let mut defs = String::new();
     let mut body = String::new();
     let mut grad = 0usize;
+    let mut clip_base = 0usize;
     // Each bitmap is embedded once (by its pixels), then used by every fill that shows it.
     let mut images: Vec<(usize, bool, String)> = Vec::new();
+    frame_body(dl, stage, &mut defs, &mut body, &mut grad, &mut clip_base, &mut images);
+
+    let mut out = craft_svg::write::SvgWriter::fragment();
+    out.root().attr("width", w).attr("height", h).attr("viewBox", format_args!("0 0 {w} {h}")).open();
+    out.raw(&format!("<!-- AniCraft {} -->", env!("CARGO_PKG_VERSION")));
+    if !defs.is_empty() {
+        out.tag("defs").open();
+        out.raw(&defs);
+        out.close();
+    }
+    let bg = stage.background.sanitized();
+    if bg.a > 0.0 {
+        let mut rect = out.tag("rect").attr("width", w).attr("height", h).attr("fill", hex(bg));
+        if bg.a < 1.0 {
+            rect = rect.attr("fill-opacity", num(bg.a));
+        }
+        rect.empty();
+    }
+    out.raw(&body);
+    out.close();
+    let mut s = out.finish();
+    s.push('\n');
+    s
+}
+
+/// Writes frames `from..=to` of `doc` as a single self-contained animated SVG with CSS keyframe stepping.
+pub fn to_animated_svg(doc: &anicraft_doc::Document, from: u32, to: u32, opts: &AnimatedSvgOptions) -> String {
+    let max_frame = doc.frame_count().saturating_sub(1);
+    let start = from.min(max_frame);
+    let end = to.min(max_frame).max(start);
+    let total = (end - start + 1) as usize;
+    let (w, h) = (doc.stage.width, doc.stage.height);
+    let fps = if doc.stage.fps.is_finite() && doc.stage.fps > 0.0 { f64::from(doc.stage.fps) } else { 24.0 };
+    let mut defs = String::new();
+    let mut grad = 0usize;
+    let mut clip_base = 0usize;
+    let mut images: Vec<(usize, bool, String)> = Vec::new();
+    let mut runs: Vec<(usize, usize, String)> = Vec::new();
+    let mut prev: Option<DisplayList> = None;
+
+    for (offset, frame) in (start..=end).enumerate() {
+        let dl = anicraft_doc::evaluate(doc, frame);
+        if let Some(p) = &prev
+            && same_frame(p, &dl)
+            && let Some(last) = runs.last_mut()
+        {
+            last.1 += 1;
+            continue;
+        }
+        let mut body = String::new();
+        frame_body(&dl, &doc.stage, &mut defs, &mut body, &mut grad, &mut clip_base, &mut images);
+        runs.push((offset, 1, body));
+        prev = Some(dl);
+    }
+
+    let mut out = craft_svg::write::SvgWriter::fragment();
+    out.root().attr("width", w).attr("height", h).attr("viewBox", format_args!("0 0 {w} {h}")).open();
+    out.raw(&format!("<!-- AniCraft {} -->", env!("CARGO_PKG_VERSION")));
+    if !defs.is_empty() {
+        out.tag("defs").open();
+        out.raw(&defs);
+        out.close();
+    }
+    if runs.len() > 1 {
+        let dur = total as f64 / fps;
+        let repeat = if opts.looping { "infinite" } else { "1 forwards" };
+        let pct = |f: usize| format!("{:.4}", (f as f64 / total as f64) * 100.0);
+        let mut css = String::from(".af{opacity:0}");
+        let n_runs = runs.len();
+        for (idx, (run_start, count, _)) in runs.iter().enumerate() {
+            let run_end = run_start + count;
+            let is_last = idx + 1 == n_runs;
+            let _ = write!(css, "@keyframes af{idx}{{");
+            if *run_start == 0 {
+                css.push_str("0%{opacity:1}");
+                if run_end < total {
+                    let _ = write!(css, "{}%{{opacity:0}}100%{{opacity:0}}", pct(run_end));
+                } else {
+                    css.push_str("100%{opacity:1}");
+                }
+            } else {
+                css.push_str("0%{opacity:0}");
+                let _ = write!(css, "{}%{{opacity:1}}", pct(*run_start));
+                if run_end < total {
+                    let _ = write!(css, "{}%{{opacity:0}}100%{{opacity:0}}", pct(run_end));
+                } else if !opts.looping && is_last {
+                    css.push_str("100%{opacity:1}");
+                } else {
+                    css.push_str("100%{opacity:0}");
+                }
+            }
+            let _ = write!(css, "}}.af{idx}{{animation:af{idx} {dur:.4}s steps(1,end) {repeat}}}");
+        }
+        out.tag("style").open();
+        out.raw(&css);
+        out.close();
+    }
+    if opts.background {
+        let bg = doc.stage.background.sanitized();
+        if bg.a > 0.0 {
+            let mut rect = out.tag("rect").attr("width", w).attr("height", h).attr("fill", hex(bg));
+            if bg.a < 1.0 {
+                rect = rect.attr("fill-opacity", num(bg.a));
+            }
+            rect.empty();
+        }
+    }
+    if runs.len() <= 1 {
+        if let Some((_, _, body)) = runs.first() {
+            out.raw(body);
+        }
+    } else {
+        for (idx, (_, _, body)) in runs.iter().enumerate() {
+            out.raw(&format!("<g class=\"af af{idx}\">{body}</g>"));
+        }
+    }
+    out.close();
+    let mut s = out.finish();
+    s.push('\n');
+    s
+}
+
+fn same_frame(a: &DisplayList, b: &DisplayList) -> bool {
+    a.clip_modes == b.clip_modes
+        && a.clip_parents == b.clip_parents
+        && a.groups == b.groups
+        && a.links == b.links
+        && a.items.len() == b.items.len()
+        && a.items.iter().zip(&b.items).all(|(x, y)| {
+            x.clip == y.clip
+                && x.masks == y.masks
+                && x.guide == y.guide
+                && x.group == y.group
+                && x.smooth == y.smooth
+                && x.joins == y.joins
+                && x.fill_rule == y.fill_rule
+                && x.transform == y.transform
+                && x.color == y.color
+                && x.fill == y.fill
+                && x.stroke == y.stroke
+                && x.outline == y.outline
+                && x.warp == y.warp
+                && x.image.as_ref().map(std::sync::Arc::as_ptr) == y.image.as_ref().map(std::sync::Arc::as_ptr)
+                && x.stroke_image.as_ref().map(|(p, sm)| (std::sync::Arc::as_ptr(p), *sm)) == y.stroke_image.as_ref().map(|(p, sm)| (std::sync::Arc::as_ptr(p), *sm))
+                && (std::sync::Arc::ptr_eq(&x.path, &y.path) || x.path == y.path)
+        })
+}
+
+fn frame_body(dl: &DisplayList, stage: &Stage, defs: &mut String, body: &mut String, grad: &mut usize, clip_next: &mut usize, images: &mut Vec<(usize, bool, String)>) {
+    // Variable-width strokes are written as the filled outlines the renderer draws.
+    let dl = &*crate::stroke::outline_variable_strokes(dl);
+    let (w, h) = (stage.width, stage.height);
+    let clip_base = *clip_next;
+    *clip_next += dl.clip_parents.len();
 
     // Clips, in order (a parent always precedes its children; anything else clips all). A
     // coverage clip is a `clipPath`; a soft one (ADR 0070) a `mask` with its `mask-type`, its
@@ -39,31 +205,32 @@ pub fn to_svg(dl: &DisplayList, stage: &Stage) -> String {
         let parent = parent.filter(|&p| (p as usize) < i);
         let malformed = dl.clip_parents.get(i).copied().flatten().is_some() && parent.is_none();
         let mode = dl.clip_mode(i as u32);
+        let cid = clip_base + i;
         if mode.is_soft() {
             let kind = if mode == anicraft_doc::MaskMode::Alpha { " mask-type=\"alpha\"" } else { "" };
             let mut art = String::new();
             if !malformed {
                 for item in dl.items.iter().filter(|it| it.masks == Some(i as u32) && !it.guide) {
                     if let Some(d) = stage_path(item) {
-                        draw(item, &d, "", &mut art, &mut defs, &mut grad, &mut images);
+                        draw(item, &d, "", &mut art, defs, grad, images);
                     }
                 }
             }
-            let _ = write!(defs, "<mask id=\"c{i}\" maskUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"{w}\" height=\"{h}\"{kind}>");
+            let _ = write!(defs, "<mask id=\"c{cid}\" maskUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"{w}\" height=\"{h}\"{kind}>");
             match parent {
                 Some(p) => {
-                    let _ = write!(defs, "<g{}>{art}</g>", clip_attrs(dl, p));
+                    let _ = write!(defs, "<g{}>{art}</g>", clip_attrs(dl, p, clip_base));
                 }
                 None => defs.push_str(&art),
             }
             defs.push_str("</mask>");
             continue;
         }
-        let _ = write!(defs, "<clipPath id=\"c{i}\" clipPathUnits=\"userSpaceOnUse\"");
+        let _ = write!(defs, "<clipPath id=\"c{cid}\" clipPathUnits=\"userSpaceOnUse\"");
         // A clip path can only be clipped by another clip path; a soft parent is applied
         // where the clip is used ([`clip_attrs`]).
         if let Some(p) = parent.filter(|&p| !dl.clip_mode(p).is_soft()) {
-            let _ = write!(defs, " clip-path=\"url(#c{p})\"");
+            let _ = write!(defs, " clip-path=\"url(#c{})\"", clip_base + p as usize);
         }
         defs.push('>');
         if !malformed {
@@ -99,18 +266,18 @@ pub fn to_svg(dl: &DisplayList, stage: &Stage) -> String {
                 Some(anicraft_doc::BlendMode::Add) => " style=\"mix-blend-mode:plus-lighter\"".to_string(),
                 _ => String::new(),
             };
-            let filter = dl.groups.get(g as usize).and_then(|x| svg_filter(&x.filters, (w, h), &mut defs, &mut grad)).map_or_else(String::new, |id| format!(" filter=\"url(#{id})\""));
+            let filter = dl.groups.get(g as usize).and_then(|x| svg_filter(&x.filters, (w, h), defs, grad)).map_or_else(String::new, |id| format!(" filter=\"url(#{id})\""));
             let _ = write!(body, "<g opacity=\"{}\"{style}{filter}>", num(a));
             open.push(g);
         }
-        let clip = item.clip.filter(|&c| (c as usize) < dl.clip_parents.len()).map(|c| clip_attrs(dl, c)).unwrap_or_default();
+        let clip = item.clip.filter(|&c| (c as usize) < dl.clip_parents.len()).map(|c| clip_attrs(dl, c, clip_base)).unwrap_or_default();
         // Characters with a link (ADR 0085) are a link in the SVG.
         if let Some(url) = &link {
             let mut a = craft_svg::write::SvgWriter::fragment();
             a.tag("a").attr("href", url).open();
             body.push_str(a.as_str());
         }
-        draw(item, &d, &clip, &mut body, &mut defs, &mut grad, &mut images);
+        draw(item, &d, &clip, body, defs, grad, images);
         if link.is_some() {
             body.push_str("</a>");
         }
@@ -118,48 +285,68 @@ pub fn to_svg(dl: &DisplayList, stage: &Stage) -> String {
     for _ in open {
         body.push_str("</g>");
     }
-
-    let mut out = craft_svg::write::SvgWriter::fragment();
-    out.root().attr("width", w).attr("height", h).attr("viewBox", format_args!("0 0 {w} {h}")).open();
-    out.raw(&format!("<!-- AniCraft {} -->", env!("CARGO_PKG_VERSION")));
-    if !defs.is_empty() {
-        out.tag("defs").open();
-        out.raw(&defs);
-        out.close();
-    }
-    let bg = stage.background.sanitized();
-    if bg.a > 0.0 {
-        let mut rect = out.tag("rect").attr("width", w).attr("height", h).attr("fill", hex(bg));
-        if bg.a < 1.0 {
-            rect = rect.attr("fill-opacity", num(bg.a));
-        }
-        rect.empty();
-    }
-    out.raw(&body);
-    out.close();
-    let mut s = out.finish();
-    s.push('\n');
-    s
 }
 
 /// What clips something drawn in clip `c`: `clip-path` for a coverage clip (its coverage
 /// parents chained in the `clipPath`s) and `mask` for the first soft clip on the way out (which
 /// carries every clip around it), or `mask` alone when `c` is soft.
-fn clip_attrs(dl: &DisplayList, c: u32) -> String {
+fn clip_attrs(dl: &DisplayList, c: u32, clip_base: usize) -> String {
     if dl.clip_mode(c).is_soft() {
-        return format!(" mask=\"url(#c{c})\"");
+        return format!(" mask=\"url(#c{})\"", clip_base + c as usize);
     }
-    let mut out = format!(" clip-path=\"url(#c{c})\"");
+    let mut out = format!(" clip-path=\"url(#c{})\"", clip_base + c as usize);
     let mut at = c;
     for _ in 0..dl.clip_parents.len() {
         let Some(p) = dl.clip_parents.get(at as usize).copied().flatten().filter(|&p| p < at) else { break };
         if dl.clip_mode(p).is_soft() {
-            let _ = write!(out, " mask=\"url(#c{p})\"");
+            let _ = write!(out, " mask=\"url(#c{})\"", clip_base + p as usize);
             break;
         }
         at = p;
     }
     out
+}
+
+#[cfg(test)]
+mod animated_tests {
+    use super::*;
+    use anicraft_doc::{Element, ElementId, ElementKind, Keyframe, Layer, LayerId, Rgba, Shape, Timeline};
+    use anicraft_geom::Path;
+    use std::sync::Arc;
+
+    #[test]
+    fn to_animated_svg_emits_keyframes_deduplicates_holds_and_respects_flags() {
+        let mut doc = anicraft_doc::Document::default();
+        doc.stage.width = 120;
+        doc.stage.height = 80;
+        doc.stage.fps = 12.0;
+        doc.stage.background = Rgba::hex(0x112233);
+        let mk = |start, n, x| {
+            let mut k = Keyframe::new(start, n);
+            k.elements.push(Arc::new(Element {
+                id: ElementId(start as u64 + 1),
+                name: String::new(),
+                transform: Affine::IDENTITY,
+                color: Default::default(),
+                kind: ElementKind::Shape(Shape::filled(Path::rect(x, 10.0, 20.0, 20.0), Paint::Solid(Rgba::hex(0xff0000)))),
+            }));
+            Arc::new(k)
+        };
+        let mut layer = Layer::new(LayerId(1), "L1");
+        layer.keyframes = vec![mk(0, 2, 0.0), mk(2, 1, 40.0)];
+        Arc::make_mut(&mut doc.scenes[0]).timeline = Timeline { layers: vec![Arc::new(layer)] };
+
+        let svg = to_animated_svg(&doc, 0, 2, &AnimatedSvgOptions { background: true, looping: true });
+        assert!(svg.contains("<rect width=\"120\" height=\"80\" fill=\"#112233\"/>"), "{svg}");
+        assert!(svg.contains("@keyframes af0") && svg.contains("@keyframes af1"), "two unique runs for 3 frames: {svg}");
+        assert!(!svg.contains("@keyframes af2"), "held frame 0..2 deduplicates: {svg}");
+        assert!(svg.contains("steps(1,end) infinite"), "{svg}");
+
+        let trans_once = to_animated_svg(&doc, 0, 2, &AnimatedSvgOptions { background: false, looping: false });
+        assert!(!trans_once.contains("<rect width=\"120\""), "transparent omits stage bg: {trans_once}");
+        assert!(trans_once.contains("steps(1,end) 1 forwards"), "{trans_once}");
+        assert!(trans_once.contains("100%{opacity:1}"), "last frame holds visible when loop=false: {trans_once}");
+    }
 }
 
 /// One item's fill and stroke (or its outline-mode hairline), clipped by `clip`'s attributes.

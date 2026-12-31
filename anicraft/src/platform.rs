@@ -1137,9 +1137,12 @@ pub fn filters(cmd: &str) -> (&'static str, &'static [&'static str]) {
         "file.export_apng" => (tr_noop!("Animated PNG"), &["png", "apng"]),
         "file.export_webp" => (tr_noop!("Animated WebP"), &["webp"]),
         "file.export_svg" => (tr_noop!("SVG image"), &["svg"]),
+        "file.export_animated_svg" => (tr_noop!("Animated SVG"), &["svg"]),
         "file.export_lottie" => (tr_noop!("Lottie animation"), &["json"]),
         "file.export_html" => (tr_noop!("Web page"), &["html", "htm"]),
         "file.import" => (tr_noop!("Drawing, image or sound"), &["svg", "png", "jpg", "jpeg", "bmp", "webp", "gif", "psd", "wav", "wave", "ogg", "oga", "mp3", "aif", "aiff", "aifc", "flac", "aac", "m4a"]),
+        "file.import_svg_fit" => (tr_noop!("SVG drawing"), &["svg"]),
+        "file.import_sequence" => (tr_noop!("Image sequence (SVG, PNG, JPEG, BMP, WebP, GIF)"), &["svg", "png", "jpg", "jpeg", "bmp", "webp", "gif"]),
         "file.import_audio" => (tr_noop!("Audio file"), &["mp3", "wav", "wave", "ogg", "oga", "m4a", "aac", "flac", "aif", "aiff", "aifc"]),
         "file.import_to_library" => (tr_noop!("Sound, image or drawing"), &["wav", "wave", "ogg", "oga", "mp3", "aif", "aiff", "aifc", "flac", "aac", "m4a", "png", "jpg", "jpeg", "bmp", "webp", "gif", "svg"]),
         "file.export_audio" => (tr_noop!("WAV sound"), &["wav"]),
@@ -1162,7 +1165,7 @@ pub fn filters(cmd: &str) -> (&'static str, &'static [&'static str]) {
 
 /// Commands that read a file the user picks (the others write one, or a folder of them).
 pub fn reads_file(cmd: &str) -> bool {
-    matches!(cmd, "file.open" | "plugin.install" | "file.import" | "file.import_audio" | "file.import_video" | "layer.set_video" | "file.import_to_library" | "brush.preset_import" | "filter.preset_import" | "swatch.import" | "data.import_table" | "macro.run" | "macro.import")
+    matches!(cmd, "file.open" | "plugin.install" | "file.import" | "file.import_svg_fit" | "file.import_sequence" | "file.import_audio" | "file.import_video" | "layer.set_video" | "file.import_to_library" | "brush.preset_import" | "filter.preset_import" | "swatch.import" | "data.import_table" | "macro.run" | "macro.import")
 }
 
 /// A save dialog's suggestion split into the folder it opens in and the name in its field: a
@@ -1177,15 +1180,14 @@ pub(crate) fn split_suggestion(default_name: &str) -> (Option<PathBuf>, String) 
     (dir, name)
 }
 
-/// Shows the platform's own dialog (Windows common dialog, macOS panel, Linux XDG portal), with
-/// `title` already in the interface language. `None` when cancelled.
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "macos")))]
-pub fn file_dialog(cmd: &str, title: &str, default_name: &str) -> Option<PathBuf> {
+fn file_dialog_paths(cmd: &str, title: &str, default_name: &str) -> Option<Vec<PathBuf>> {
     let (label, exts) = filters(cmd);
     let (label, d) = (crate::i18n::t(label), rfd::FileDialog::new().set_title(title));
     match cmd {
-        c if reads_file(c) => d.add_filter(label, exts).pick_file(),
-        "file.export_png_sequence" | "file.export_jpeg_sequence" | "file.export_svg_sequence" => d.pick_folder(),
+        "file.import_sequence" => d.add_filter(label, exts).pick_files().filter(|v| !v.is_empty()),
+        c if reads_file(c) => d.add_filter(label, exts).pick_file().map(|p| vec![p]),
+        "file.export_png_sequence" | "file.export_jpeg_sequence" | "file.export_svg_sequence" => d.pick_folder().map(|p| vec![p]),
         _ => {
             let (dir, name) = split_suggestion(default_name);
             let d = d.add_filter(label, exts).set_file_name(name);
@@ -1194,13 +1196,14 @@ pub fn file_dialog(cmd: &str, title: &str, default_name: &str) -> Option<PathBuf
                 None => d,
             }
             .save_file()
+            .map(|p| vec![p])
         }
     }
 }
 
-/// The answer of a file dialog to come: the path picked, `None` when cancelled.
+/// The answer of a file dialog to come: one or more paths picked, `None` when cancelled.
 #[cfg(not(target_arch = "wasm32"))]
-pub type FileAnswer = std::sync::mpsc::Receiver<Option<PathBuf>>;
+pub type FileAnswer = std::sync::mpsc::Receiver<Option<Vec<PathBuf>>>;
 
 /// Shows the file dialog for `cmd` on `window`; the answer arrives on the receiver and wakes `ui`. `None`
 /// when the dialog could not be shown. Elsewhere the dialog blocks and has answered on return.
@@ -1212,19 +1215,26 @@ pub fn start_file_dialog(cmd: &str, title: &str, default_name: &str, window: &ef
     #[cfg(not(target_os = "macos"))]
     {
         let _ = window;
-        let _ = tx.send(file_dialog(cmd, title, default_name));
+        let _ = tx.send(file_dialog_paths(cmd, title, default_name));
         ui.request_repaint();
     }
     #[cfg(target_os = "macos")]
     {
-        type Answer = std::pin::Pin<Box<dyn std::future::Future<Output = Option<rfd::FileHandle>> + Send>>;
-        let (sheet_tx, sheet_rx) = std::sync::mpsc::channel::<Answer>();
+        enum MacAnswer {
+            One(std::pin::Pin<Box<dyn std::future::Future<Output = Option<rfd::FileHandle>> + Send>>),
+            Many(std::pin::Pin<Box<dyn std::future::Future<Output = Option<Vec<rfd::FileHandle>>> + Send>>),
+        }
+        let (sheet_tx, sheet_rx) = std::sync::mpsc::channel::<MacAnswer>();
         // The thread first, so a sheet once shown always has somewhere to answer.
         std::thread::Builder::new()
             .name("file-dialog".into())
             .spawn(move || {
                 if let Ok(answer) = sheet_rx.recv() {
-                    let _ = tx.send(pollster::block_on(answer).map(|f| f.path().to_path_buf()));
+                    let picked = match answer {
+                        MacAnswer::One(fut) => pollster::block_on(fut).map(|f| vec![f.path().to_path_buf()]),
+                        MacAnswer::Many(fut) => pollster::block_on(fut).map(|v| v.into_iter().map(|f| f.path().to_path_buf()).collect::<Vec<_>>()).filter(|v| !v.is_empty()),
+                    };
+                    let _ = tx.send(picked);
                     ui.request_repaint();
                 }
             })
@@ -1232,17 +1242,18 @@ pub fn start_file_dialog(cmd: &str, title: &str, default_name: &str, window: &ef
         let (label, exts) = filters(cmd);
         let (label, d) = (crate::i18n::t(label), rfd::AsyncFileDialog::new().set_title(title).set_parent(window));
         // rfd begins the sheet here, on the main thread, as AppKit needs.
-        let answer: Answer = match cmd {
-            c if reads_file(c) => Box::pin(d.add_filter(label, exts).pick_file()),
-            "file.export_png_sequence" | "file.export_jpeg_sequence" | "file.export_svg_sequence" => Box::pin(d.pick_folder()),
+        let answer: MacAnswer = match cmd {
+            "file.import_sequence" => MacAnswer::Many(Box::pin(d.add_filter(label, exts).pick_files())),
+            c if reads_file(c) => MacAnswer::One(Box::pin(d.add_filter(label, exts).pick_file())),
+            "file.export_png_sequence" | "file.export_jpeg_sequence" | "file.export_svg_sequence" => MacAnswer::One(Box::pin(d.pick_folder())),
             _ => {
                 let (dir, name) = split_suggestion(default_name);
                 let d = d.add_filter(label, exts).set_file_name(name);
-                Box::pin(match dir {
+                MacAnswer::One(Box::pin(match dir {
                     Some(dir) => d.set_directory(dir),
                     None => d,
                 }
-                .save_file())
+                .save_file()))
             }
         };
         let _ = sheet_tx.send(answer);
@@ -1271,7 +1282,7 @@ pub fn start_save_dialog(
     default_name: &str,
     window: &eframe::Frame,
     ui: eframe::egui::Context,
-) -> Option<FileAnswer> {
+) -> Option<std::sync::mpsc::Receiver<Option<PathBuf>>> {
     let (tx, rx) = std::sync::mpsc::channel();
     #[cfg(not(target_os = "macos"))]
     {
@@ -1302,19 +1313,18 @@ pub fn start_save_dialog(
 }
 
 /// In a browser: asks for a file with the browser's file picker. It arrives later through
-/// [`picked_file`]; nothing arrives if the user cancels. The desktop has [`file_dialog`].
+/// [`picked_file`]; nothing arrives if the user cancels. The desktop has `file_dialog_paths`.
 #[cfg_attr(not(target_arch = "wasm32"), allow(unused_variables, dead_code))]
 pub fn pick_file(cmd: &'static str) {
     #[cfg(target_arch = "wasm32")]
     crate::web::pick_file(cmd, filters(cmd).1);
 }
 
-/// A file the user picked in the browser: the command that asked for it, its name, and its
+/// Files the user picked in the browser: the command that asked for them, and each file's name and
 /// bytes (or why the browser couldn't read them).
 pub struct Picked {
     pub cmd: &'static str,
-    pub name: String,
-    pub data: Result<Vec<u8>, String>,
+    pub files: Vec<(String, Result<Vec<u8>, String>)>,
 }
 
 /// The next file the browser handed over, if one arrived.

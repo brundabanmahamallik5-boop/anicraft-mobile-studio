@@ -80,7 +80,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 ui.strong(tr!("Document Stats"));
                 egui::Grid::new("file_info_stats").num_columns(2).spacing([14.0, 4.0]).show(ui, |ui| {
                     ui.label(tr!("Stage"));
-                    ui.label(format!("{} × {} px", st.width, st.height));
+                    ui.label(tr!("{w} × {h} px", w = st.width, h = st.height));
                     ui.end_row();
                     ui.label(tr!("Frame rate"));
                     ui.label(format!("{:.2} fps", st.fps));
@@ -92,10 +92,11 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     ui.label(layers.to_string());
                     ui.end_row();
                     ui.label(tr!("Total frames"));
-                    ui.label(format!("{frames} ({secs:.2} s)"));
+                    let secs_s = format!("{secs:.2}");
+                    ui.label(tr!("{frames} ({secs} s)", frames = frames, secs = secs_s));
                     ui.end_row();
                     ui.label(tr!("Library"));
-                    ui.label(format!("{symbols} symbols · {bitmaps} bitmaps · {sounds} sounds"));
+                    ui.label(tr!("{symbols} symbols · {bitmaps} bitmaps · {sounds} sounds", symbols = symbols, bitmaps = bitmaps, sounds = sounds));
                     ui.end_row();
                     if !doc_class.is_empty() {
                         ui.label(tr!("Document class"));

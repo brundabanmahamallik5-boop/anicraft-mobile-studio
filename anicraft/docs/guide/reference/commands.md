@@ -1,6 +1,6 @@
 # Command reference
 
-Everything you can do in AniCraft is a command: the menus, the shortcuts, the command palette (**Ctrl+K**, macOS **⌘K**), `anicraft-cli` and AI assistants over MCP all run the same 462 commands, listed here by menu. The id is what scripts and [working headless](../working-headless.md) use; the parameters are what a command takes as JSON. Commands that change the document are one undo step each. Your own shortcuts (**Edit › Keyboard Shortcuts**) replace the defaults shown here; see the [shortcut reference](shortcuts.md).
+Everything you can do in AniCraft is a command: the menus, the shortcuts, the command palette (**Ctrl+K**, macOS **⌘K**), `anicraft-cli` and AI assistants over MCP all run the same 465 commands, listed here by menu. The id is what scripts and [working headless](../working-headless.md) use; the parameters are what a command takes as JSON. Commands that change the document are one undo step each. Your own shortcuts (**Edit › Keyboard Shortcuts**) replace the defaults shown here; see the [shortcut reference](shortcuts.md).
 
 This page is generated from the command registry, so it always matches the version of AniCraft it came with.
 
@@ -26,6 +26,10 @@ This page is generated from the command registry, so it always matches the versi
   Parameters: `{path, frame? (in the current scene), scale?, quality? (1..=100, default 90)}`
 - **Import to Stage…** `file.import` · File › Import · **Ctrl+R** (macOS **⌘R**) · changes the document
   Parameters: `{path (.svg, .png, .jpg, .bmp, .webp, .gif, .psd; or a .mp3, .wav, .ogg, .flac, .aiff or .m4a sound: onto a new layer at the playhead), x?, y? (top-left on the stage; default: centred), cx?, cy? (centred on that point instead), layer? (new (default) | active: a one-layer drawing goes into the active layer's keyframe at the playhead), match_stage?: false (SVG only: set the stage to the SVG size rounded up to whole pixels, and place it at the origin unless coordinates are given)}`
+- **Import SVG (Match Stage Size)…** `file.import_svg_fit` · File › Import · changes the document
+  Parameters: `{path (.svg), x?, y?, cx?, cy?, layer?: new (default) | active} imports an SVG drawing and resizes the stage to match its dimensions`
+- **Import Image Sequence…** `file.import_sequence` · File › Import · changes the document
+  Parameters: `{paths ([path1, path2, ...]: SVG, PNG, JPEG, BMP, WebP or GIF images sorted naturally by filename into sequential keyframes), start? (default: playhead), step? (frames per image, default 1), layer?: new (default) | active, x?, y?, cx?, cy?, match_stage?: false}`
 - **Export Frame as SVG…** `file.export_svg` · File › Export
   Parameters: `{path, frame? (in the current scene), confirm?}`
 - **Export Video…** `file.export_video` · File › Export
@@ -38,8 +42,10 @@ This page is generated from the command registry, so it always matches the versi
   Parameters: `{dir, from?, to? (movie frames: every scene in order), scale?, quality? (1..=100, default 90), background? (default true: the stage colour), confirm?} → one frame_00001.jpg per frame`
 - **Export SVG Sequence…** `file.export_svg_sequence` · File › Export
   Parameters: `{dir, from?, to? (movie frames: every scene in order), confirm?} → one frame_00001.svg per frame (vectors, gradients and masks kept)`
+- **Export Animated SVG…** `file.export_animated_svg` · File › Export
+  Parameters: `{path (.svg: one self-contained animated vector file), from?, to? (movie frames: every scene in order), loop? (default true), background? (default true: stage colour; false: transparent), confirm?}`
 - **Export Animated GIF…** `file.export_gif` · File › Export
-  Parameters: `{path, from?, to? (movie frames: every scene in order), scale?, loop?, confirm?}`
+  Parameters: `{path, from?, to? (movie frames: every scene in order), scale?, loop?, background? (default true: the stage colour; false: transparent), confirm?}`
 - **Export Animated PNG…** `file.export_apng` · File › Export
   Parameters: `{path (.png or .apng), from?, to? (movie frames: every scene in order), scale?, loop? (true (default): forever; false: once; or how many times it plays), background? (default false: transparent), confirm?}`
 - **Export Animated WebP…** `file.export_webp` · File › Export

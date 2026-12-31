@@ -368,6 +368,7 @@ fn settle(app: &mut App) {
     app.cursor_stage = None;
     app.pencil.clear();
     app.brush_samples.clear();
+    app.stabilizer_cursor = None;
     app.raw_points = Value::Null;
     app.raw_touched.clear();
     app.raw_with.clear();

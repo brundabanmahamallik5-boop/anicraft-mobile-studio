@@ -45,6 +45,7 @@ pub fn specs() -> Vec<CommandSpec> {
 pub const BUILT_IN: &[(&str, &str, &str, &[&str], &str)] = &[
     ("png", "file.export_png", "PNG image (one frame)", &["png"], "path"),
     ("svg", "file.export_svg", "SVG image (one frame)", &["svg"], "path"),
+    ("animated_svg", "file.export_animated_svg", "Animated SVG", &["svg"], "path"),
     ("png-sequence", "file.export_png_sequence", "PNG sequence", &[], "dir"),
     ("jpeg-sequence", "file.export_jpeg_sequence", "JPEG sequence", &[], "dir"),
     ("svg-sequence", "file.export_svg_sequence", "SVG sequence", &[], "dir"),

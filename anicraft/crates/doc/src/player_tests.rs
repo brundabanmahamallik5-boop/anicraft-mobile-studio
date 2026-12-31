@@ -494,7 +494,7 @@ fn actionscript_and_hand_made_actions_play_the_same_movie() {
 
 #[test]
 fn a_script_outside_the_subset_does_not_run_at_all() {
-    let d = doc(vec![layer(1, vec![as3(kf(0, 10, vec![], vec![], ""), "stop();\ntrace(\"half\");\nswitch (1) { }")])], vec![]);
+    let d = doc(vec![layer(1, vec![as3(kf(0, 10, vec![], vec![], ""), "stop();\ntrace(\"half\");\ntry {} catch (e:Error) {}")])], vec![]);
     let s = run(&d, 3);
     assert!(s.state.root.playing && s.output.is_empty(), "nothing of it ran: {:?}", s.output);
     assert_eq!(s.state.root.frame, 3);

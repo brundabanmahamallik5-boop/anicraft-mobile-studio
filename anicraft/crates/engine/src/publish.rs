@@ -207,6 +207,7 @@ pub fn plan(doc: &Document, path: Option<&Path>, only: Option<&[PublishFormat]>)
                 let n = range_params(&mut p, g.range, last);
                 p.insert("scale".into(), json!(g.scale));
                 p.insert("loop".into(), json!(g.looping));
+                p.insert("background".into(), json!(g.background));
                 ("file.export_gif", n, vec![out])
             }
             PublishFormat::Apng | PublishFormat::Webp => {
@@ -566,7 +567,7 @@ pub fn settings_json(doc: &Document, path: Option<&Path>) -> Value {
 fn option_keys(f: PublishFormat) -> &'static [&'static str] {
     match f {
         PublishFormat::Html => &["title", "sound", "fit", "scale", "center", "loop", "preloader"],
-        PublishFormat::Gif => &["from", "to", "scale", "loop"],
+        PublishFormat::Gif => &["from", "to", "scale", "loop", "background"],
         PublishFormat::Apng | PublishFormat::Webp => &["from", "to", "scale", "loop", "background"],
         PublishFormat::Video => &["from", "to", "scale", "audio"],
         PublishFormat::Lottie => &["from", "to", "background"],
@@ -663,6 +664,7 @@ fn apply(prof: &mut PublishProfile, f: PublishFormat, p: &Value) -> Result<()> {
             set_range(&mut g.range, p)?;
             set_scale(&mut g.scale, p)?;
             set_bool(&mut g.looping, p, "loop")?;
+            set_bool(&mut g.background, p, "background")?;
         }
         PublishFormat::Apng | PublishFormat::Webp => {
             let (range, scale, plays, background) = match f {

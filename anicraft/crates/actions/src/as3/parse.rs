@@ -78,6 +78,14 @@ pub struct Stmt {
     pub kind: S,
 }
 
+/// One `case` or `default` clause of a `switch` statement.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SwitchCase {
+    /// `None` for `default:`.
+    pub test: Option<Expr>,
+    pub body: Vec<Stmt>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum S {
     Expr(Expr),
@@ -90,6 +98,7 @@ pub enum S {
     For(Option<Box<Stmt>>, Option<Expr>, Option<Expr>, Vec<Stmt>),
     While(Expr, Vec<Stmt>),
     DoWhile(Vec<Stmt>, Expr),
+    Switch(Expr, Vec<SwitchCase>),
     /// `break` and `continue` (without a label).
     Break,
     Continue,
@@ -97,7 +106,7 @@ pub enum S {
     Block(Vec<Stmt>),
     Empty,
     /// A statement the parser reads but lowering never runs, by its keyword (`for`, `while`,
-    /// `switch`, …), with the statements inside it.
+    /// `try`, …), with the statements inside it.
     Other(&'static str, Vec<Stmt>),
 }
 
@@ -467,9 +476,44 @@ impl<'a> Parser<'a> {
                 }
                 "switch" => {
                     self.i += 1;
-                    self.skip_group()?;
-                    self.skip_group()?;
-                    S::Other("switch", Vec::new())
+                    self.expect("(", "after `switch`")?;
+                    let disc = self.expr()?;
+                    self.expect(")", "after `switch` value")?;
+                    self.expect("{", "to open `switch`")?;
+                    self.deeper()?;
+                    let out = (|| {
+                        let mut cases = Vec::new();
+                        let mut has_default = false;
+                        while !self.is("}") {
+                            if matches!(self.tok(), Tok::Eof) {
+                                return Err(self.unexpected("`}` to close `switch`"));
+                            }
+                            let kw_pos = self.pos();
+                            let test = if self.eat_word("case") {
+                                let e = self.expr()?;
+                                self.expect(":", "after `case` value")?;
+                                Some(e)
+                            } else if self.eat_word("default") {
+                                if has_default {
+                                    return Err(Problem::at(kw_pos, "more than one `default` in `switch`"));
+                                }
+                                has_default = true;
+                                self.expect(":", "after `default`")?;
+                                None
+                            } else {
+                                return Err(Problem::at(kw_pos, "expected `case` or `default` inside `switch`"));
+                            };
+                            let mut body = Vec::new();
+                            while !self.is("}") && !matches!(self.tok(), Tok::Eof) && !self.is_word("case") && !self.is_word("default") {
+                                body.push(self.statement()?);
+                            }
+                            cases.push(SwitchCase { test, body });
+                        }
+                        self.expect("}", "to close `switch`")?;
+                        Ok(S::Switch(disc, cases))
+                    })();
+                    self.depth -= 1;
+                    out?
                 }
                 "try" => {
                     self.i += 1;

@@ -1048,6 +1048,30 @@ var AniCraft = (function () {
         }
         return NORMAL;
       }
+      case "switch": {
+        const val = this.expr(st.v, fr);
+        let start = -1, def = -1;
+        for (let i = 0; i < st.arms.length; i++) {
+          const arm = st.arms[i];
+          if (arm.test !== undefined && arm.test !== null) {
+            if (val === this.expr(arm.test, fr)) {
+              start = i;
+              break;
+            }
+          } else {
+            def = i;
+          }
+        }
+        const from = start >= 0 ? start : def;
+        if (from >= 0) {
+          for (let i = from; i < st.arms.length; i++) {
+            const f = this.block(st.arms[i].body, fr);
+            if (f.k === 1) break;
+            if (f.k !== 0) return f;
+          }
+        }
+        return NORMAL;
+      }
       case "break":
         return BREAK;
       case "continue":

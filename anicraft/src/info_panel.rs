@@ -89,8 +89,8 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
             if unit == anicraft_engine::doc::RulerUnit::Px {
                 ui.label(text(Type::Data, tr!("{w} × {h} · {fps} fps", w = stage.width, h = stage.height, fps = fps_s)));
             } else {
-                let dims = format!("{} × {}{} · {fps_s} fps", unit.format_value(stage.width as f32), unit.format_value(stage.height as f32), unit.suffix());
                 // i18n-exempt: physical stage dimensions and fps readout
+                let dims = format!("{} × {}{} · {fps_s} fps", unit.format_value(stage.width as f32), unit.format_value(stage.height as f32), unit.suffix());
                 ui.label(text(Type::Data, dims));
             }
         });

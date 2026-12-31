@@ -5,7 +5,7 @@
 //! as [`Free`] names, which the timeline must have for the script to run), and instances become
 //! name paths from a base.
 
-use super::ir::{self, Base, BinOp, Expr as X, FuncRef, Function, LValue, ListenEvent, MathFn, Method, Param as IrParam, Place, Prop, S as IS, Stmt as IStmt, Ty, UnOp, Value};
+use super::ir::{self, Base, BinOp, Expr as X, FuncRef, Function, LValue, ListenEvent, MathFn, Method, Param as IrParam, Place, Prop, S as IS, Stmt as IStmt, SwitchArm, Ty, UnOp, Value};
 use super::parse::{E, Expr, Func, S, Stmt, VarDecl};
 use super::{Compiled, Free, MAX_LISTENERS, MAX_PROBLEMS, Pos, Problem};
 use crate::{MAX_FRAME, MAX_LABEL_CHARS, Target, valid_instance_name};
@@ -43,13 +43,15 @@ struct Unit {
     in_function: bool,
     /// Loops it is inside (for `break` and `continue`).
     loops: usize,
+    /// `switch` blocks it is inside (for `break`).
+    switches: usize,
     /// Functions written in place inside it.
     inner: Vec<Arc<Function>>,
 }
 
 impl Unit {
     fn top() -> Unit {
-        Unit { locals: BTreeMap::new(), types: Vec::new(), events: BTreeSet::new(), in_function: false, loops: 0, inner: Vec::new() }
+        Unit { locals: BTreeMap::new(), types: Vec::new(), events: BTreeSet::new(), in_function: false, loops: 0, switches: 0, inner: Vec::new() }
     }
 }
 
@@ -138,12 +140,44 @@ impl<'a> Lower<'a> {
                 u.loops -= 1;
                 push(out, IS::Loop { c, body, next: None, first });
             }
-            S::Break | S::Continue => {
-                if u.loops == 0 {
-                    let w = if matches!(s.kind, S::Break) { "break" } else { "continue" };
-                    return self.problem(s.pos, format!("`{w}` is only for loops here"));
+            S::Break => {
+                if u.loops == 0 && u.switches == 0 {
+                    return self.problem(s.pos, "`break` is only for loops and `switch`");
                 }
-                push(out, if matches!(s.kind, S::Break) { IS::Break } else { IS::Continue });
+                push(out, IS::Break);
+            }
+            S::Continue => {
+                if u.loops == 0 {
+                    return self.problem(s.pos, "`continue` is only for loops here");
+                }
+                push(out, IS::Continue);
+            }
+            S::Switch(disc, cases) => {
+                let v = self.expr(disc, u);
+                u.switches += 1;
+                let mut ok = v.is_some();
+                let mut arms = Vec::with_capacity(cases.len());
+                for c in cases {
+                    let test = match &c.test {
+                        Some(t) => match self.expr(t, u) {
+                            Some(x) => Some(x),
+                            None => {
+                                ok = false;
+                                None
+                            }
+                        },
+                        None => None,
+                    };
+                    let mut body = Vec::new();
+                    for st in &c.body {
+                        self.stmt(st, u, &mut body);
+                    }
+                    arms.push(SwitchArm { test, body });
+                }
+                u.switches -= 1;
+                if let (true, Some(v)) = (ok, v) {
+                    push(out, IS::Switch { v, arms });
+                }
             }
             S::Other(w, _) => {
                 let what = match *w {
@@ -1013,6 +1047,11 @@ fn collect_vars<'a>(list: &'a [Stmt], out: &mut Vec<&'a VarDecl>) {
         match &s.kind {
             S::Var(_, l) => out.extend(l.iter()),
             S::Block(b) | S::While(_, b) | S::DoWhile(b, _) | S::Other(_, b) => collect_vars(b, out),
+            S::Switch(_, cases) => {
+                for c in cases {
+                    collect_vars(&c.body, out);
+                }
+            }
             S::If(_, a, b) => {
                 collect_vars(a, out);
                 collect_vars(b, out);
@@ -1054,6 +1093,7 @@ fn count(list: &[IStmt]) -> usize {
             1 + match &s.s {
                 IS::If { a, b, .. } => count(a) + count(b),
                 IS::Loop { body, .. } => count(body),
+                IS::Switch { arms, .. } => arms.iter().map(|arm| count(&arm.body)).sum(),
                 _ => 0,
             }
         })

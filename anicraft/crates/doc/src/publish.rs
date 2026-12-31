@@ -227,6 +227,8 @@ format_settings!(
         scale: f32 = 1.0,
         #[serde(rename = "loop")]
         looping: bool = true,
+        /// The stage colour behind it; off: transparent.
+        background: bool = true,
     }
 );
 format_settings!(

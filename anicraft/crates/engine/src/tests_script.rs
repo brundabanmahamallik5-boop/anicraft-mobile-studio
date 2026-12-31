@@ -146,13 +146,16 @@ fn scripts_in_the_subset_run_and_the_rest_are_kept_and_said_so() {
     // The HTML export runs it too, as the same actions.
     let out = anicraft_render::html::to_html(&s.doc, &anicraft_render::html::HtmlOptions::default()).unwrap();
     assert!(out.html.contains("xyzzy-") && !out.report.keys().any(|k| k.starts_with("kept frame scripts")), "{:?}", out.report);
+    // switch statements now run as part of the supported ActionScript subset.
+    let sw = s.execute("script.set", &json!({"layer": layer, "frame": 1, "text": "var n:int = 2; switch (n) { case 2: trace(\"sw-ok\"); break; default: trace(\"sw-no\"); } stop();"})).unwrap();
+    assert_eq!((sw["runs"].as_bool(), sw["problems"].as_array().map(Vec::len)), (Some(true), Some(0)), "{sw}");
     // One outside the subset doesn't run at all, and Test Movie says where and why.
     let v = s.execute("script.set", &json!({"layer": layer, "frame": 1, "text": "stop();
-var n:int = 1; switch (n) { }"})).unwrap();
+var n:int = 1; try {} catch (e:Error) {}"})).unwrap();
     assert_eq!(v["runs"], false);
-    assert_eq!(v["problems"][0], json!({"line": 2, "column": 16, "message": "`switch` statements aren't supported yet"}));
+    assert_eq!(v["problems"][0], json!({"line": 2, "column": 16, "message": "`try` statements aren't supported yet"}));
     let v = s.execute("control.test_movie", &json!({"frames": 20, "events": [{"tick": 2, "type": "click", "x": 640, "y": 400}]})).unwrap();
-    assert_eq!(v["output"][0]["line"], "Frame script not run: Scene 1 › Actions, frame 2: line 2, column 16: `switch` statements aren't supported yet");
+    assert_eq!(v["output"][0]["line"], "Frame script not run: Scene 1 › Actions, frame 2: line 2, column 16: `try` statements aren't supported yet");
     assert!(v["state"]["frame"].as_u64().unwrap() > 10, "it played on: {}", v["state"]);
     let out = anicraft_render::html::to_html(&s.doc, &anicraft_render::html::HtmlOptions::default()).unwrap();
     assert!(out.report.keys().any(|k| k.starts_with("kept frame scripts")), "{:?}", out.report);

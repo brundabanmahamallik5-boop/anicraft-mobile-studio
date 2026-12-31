@@ -595,6 +595,8 @@ pub struct App {
     /// Edit Grid, Edit Guides, and Edit Snapping, while open.
     pub aids_dialogs: crate::aids_dialog::AidsDialogs,
     pub pencil_mode: pathtools::PencilMode,
+    /// Pulled-string smoothing strength for the Pencil tool (0..=100 %).
+    pub pencil_stabilizer: f32,
     /// Brush tool options, the samples of the stroke in progress (stage space, pen pressure
     /// when there is one) and the pen's last pressure (ADR 0033).
     pub brush: crate::brushtool::BrushOptions,
@@ -616,6 +618,8 @@ pub struct App {
     /// The Frame Picker panel's view state (P-026).
     pub frame_picker: crate::frame_picker::FramePicker,
     pub brush_samples: Vec<(anicraft_engine::geom::Vec2, Option<f32>)>,
+    /// Live pointer position in stage coordinates while a stabilized Pencil stroke is dragged.
+    pub stabilizer_cursor: Option<anicraft_engine::geom::Vec2>,
     /// Brush strokes drawn but not yet painted: their outlines are being traced on another
     /// thread (ADR 0129). Oldest first.
     pub ink: Vec<crate::ink::Pending>,
@@ -1059,6 +1063,7 @@ impl App {
             ruler_origin_drag: None,
             aids_dialogs: Default::default(),
             pencil_mode: pathtools::PencilMode::default(),
+            pencil_stabilizer: 0.0,
             brush: crate::brushtool::BrushOptions::default(),
             paint_brush: crate::brushtool::BrushOptions::paint_brush(),
             fluid_brush: crate::brushtool::BrushOptions::fluid_brush(),
@@ -1069,6 +1074,7 @@ impl App {
             props_tab: Default::default(),
             frame_picker: Default::default(),
             brush_samples: Vec::new(),
+            stabilizer_cursor: None,
             ink: Vec::new(),
             pen_pressure: None,
             pen_tilt_seen: false,
@@ -1370,10 +1376,31 @@ impl App {
     /// A file the browser handed over: it goes where the command reads it, and the command runs
     /// (through `request`, so opening over unsaved work asks first).
     fn open_picked(&mut self, p: platform::Picked) {
+        if p.cmd == "file.import_sequence" {
+            let mut paths = Vec::with_capacity(p.files.len());
+            for (raw_name, data) in p.files {
+                let name: String = std::path::Path::new(&raw_name)
+                    .file_name()
+                    .map_or_else(|| "file".into(), |n| n.to_string_lossy().chars().take(128).collect());
+                let path = std::path::PathBuf::from(&name);
+                match data.and_then(|bytes| anicraft_engine::vfs::put(&path, bytes).map_err(|e| e.to_string())) {
+                    Ok(()) => paths.push(name),
+                    Err(e) => {
+                        self.status_err(tr!("Could not open {name}: {e}", name = name, e = e));
+                        return;
+                    }
+                }
+            }
+            if !paths.is_empty() {
+                self.request(p.cmd, json!({"paths": paths}));
+            }
+            return;
+        }
+        let Some((raw_name, data)) = p.files.into_iter().next() else { return };
         // Only the name: the browser never says which folder it came from.
-        let name: String = std::path::Path::new(&p.name).file_name().map_or_else(|| "file".into(), |n| n.to_string_lossy().chars().take(128).collect());
+        let name: String = std::path::Path::new(&raw_name).file_name().map_or_else(|| "file".into(), |n| n.to_string_lossy().chars().take(128).collect());
         let path = std::path::PathBuf::from(&name);
-        match p.data.and_then(|data| anicraft_engine::vfs::put(&path, data).map_err(|e| e.to_string())) {
+        match data.and_then(|data| anicraft_engine::vfs::put(&path, data).map_err(|e| e.to_string())) {
             Ok(()) => {
                 let params = import_params(&self.prefs, p.cmd, "path", &name);
                 self.request(p.cmd, params);
@@ -4188,7 +4215,7 @@ impl App {
                 self.video_failed = None;
                 self.status_ok(if v["video"].is_null() { tr!("Removed the reference video — {undo} to undo", undo = self.undo_key()) } else { tr!("The reference video is relinked — {undo} to undo", undo = self.undo_key()) });
             }
-            "file.import" => {
+            "file.import" | "file.import_svg_fit" => {
                 if let Some(b) = self.s.doc.bitmaps.last().filter(|b| v["bitmap"].as_u64() == Some(b.id.0)) {
                     self.library_sel = Some(LibraryItem::Bitmap(b.id));
                 }
@@ -4204,6 +4231,18 @@ impl App {
                 };
                 // Three sentences: what came in, the importer's report, how to undo.
                 self.status_ok(format!("{placed} {report} {undo}"));
+            }
+            "file.import_sequence" => {
+                if let Some(b) = self.s.doc.bitmaps.last().filter(|b| v["bitmap"].as_u64() == Some(b.id.0)) {
+                    self.library_sel = Some(LibraryItem::Bitmap(b.id));
+                }
+                let n = v["frames"].as_u64().unwrap_or(0);
+                let undo = tr!("{undo} to undo.", undo = self.undo_key());
+                let placed = match v["layers"].as_u64().unwrap_or(1) {
+                    0 => trn!("Imported {n} sequence frame onto the active layer.", "Imported {n} sequence frames onto the active layer.", n),
+                    _ => trn!("Imported {n} sequence frame onto a new layer.", "Imported {n} sequence frames onto a new layer.", n),
+                };
+                self.status_ok(format!("{placed} {undo}"));
             }
             "file.export_sprite_sheet" => self.status_ok(trn!(
                 "Exported {n} frame to {path} ({columns}×{rows} grid) and its frame map {map}",
@@ -4238,7 +4277,7 @@ impl App {
             }
             // In a browser a sequence's frames arrive as one archive named after the folder.
             "file.export_png_sequence" | "file.export_jpeg_sequence" | "file.export_svg_sequence" if self.web_archive.is_some() => self.status_ok(tr!("Exported {path} to your downloads", path = self.web_archive.as_deref().unwrap_or(""))),
-            "file.export_png" | "file.export_jpeg" | "file.export_png_sequence" | "file.export_jpeg_sequence" | "file.export_svg_sequence" | "file.export_gif" | "file.export_svg" | "file.export_video" => self.status_ok(tr!("Exported {path}", path = v.get("written").or_else(|| v.get("dir")).and_then(Value::as_str).unwrap_or(""))),
+            "file.export_png" | "file.export_jpeg" | "file.export_png_sequence" | "file.export_jpeg_sequence" | "file.export_svg_sequence" | "file.export_gif" | "file.export_svg" | "file.export_animated_svg" | "file.export_video" => self.status_ok(tr!("Exported {path}", path = v.get("written").or_else(|| v.get("dir")).and_then(Value::as_str).unwrap_or(""))),
             // Undo labels are the engine's English, translated when a catalog has them.
             "edit.undo" => self.status_ok(tr!("Undid {action}", action = crate::i18n::t_dyn(v["undone"].as_str().unwrap_or("")))),
             "edit.redo" => self.status_ok(tr!("Redid {action}", action = crate::i18n::t_dyn(v["redone"].as_str().unwrap_or("")))),
@@ -4364,7 +4403,7 @@ impl App {
         if self.stagger.is_some() || crate::array_panel::blocked_command(self, id) {
             return;
         }
-        if id == "file.import" && !crate::menus::enabled(self, id) {
+        if matches!(id, "file.import" | "file.import_svg_fit" | "file.import_sequence") && !crate::menus::enabled(self, id) {
             return;
         }
         // Ctrl+X/C/V act on frames when the timeline was used last and has frames to act on
@@ -4611,6 +4650,7 @@ impl App {
             "file.export_apng" => Some((tr_noop!("Export animated PNG (full colour, transparent)"), "path", "animation.png".to_string())),
             "file.export_webp" => Some((tr_noop!("Export animated WebP (lossless, transparent)"), "path", "animation.webp".to_string())),
             "file.export_svg" => Some((tr_noop!("Export frame as SVG"), "path", format!("frame_{:04}.svg", self.s.frame + 1))),
+            "file.export_animated_svg" => Some((tr_noop!("Export animated SVG"), "path", "animation.svg".to_string())),
             "file.export_sprite_sheet" => Some((tr_noop!("Export sprite sheet (PNG + JSON/XML frame map)"), "path", "sprites.png".to_string())),
             "file.export_video" => Some((tr_noop!("Export video (.webm or .mp4, made with your ffmpeg)"), "path", "animation.webm".to_string())),
             "file.export_lottie" => Some((tr_noop!("Export Lottie animation (JSON, for web and apps)"), "path", "animation.json".to_string())),
@@ -4619,6 +4659,8 @@ impl App {
             "file.import_audio" => Some((tr_noop!("Import audio (MP3, WAV, OGG, FLAC, AIFF or M4A onto a new layer)"), "path", "sound.mp3".to_string())),
             "file.import_to_library" => Some((tr_noop!("Import to library (MP3, WAV, OGG, FLAC, AIFF or M4A sound; PNG, JPEG, BMP, WebP or GIF image)"), "path", "sound.wav".to_string())),
             "file.import" => Some((tr_noop!("Import to stage (SVG, PNG, JPEG, BMP, WebP, GIF or PSD; MP3, WAV, OGG, FLAC, AIFF or M4A onto a new layer)"), "path", "drawing.svg".to_string())),
+            "file.import_svg_fit" => Some((tr_noop!("Import SVG and match stage size to the drawing"), "path", "drawing.svg".to_string())),
+            "file.import_sequence" => Some((tr_noop!("Import image sequence (SVG, PNG, JPEG, BMP, WebP or GIF files in order)"), "paths", "frame_0001.png, frame_0002.png".to_string())), // i18n-exempt: example filenames
             // A video, read by the ffmpeg on this computer (ADR 0116); or another file for the
             // active layer's reference video.
             "file.import_video" => Some((tr_noop!("Import video (frames in the document, or a reference layer for tracing)"), "path", "video.mp4".to_string())),
@@ -4641,7 +4683,7 @@ impl App {
             _ => None,
         };
         if let Some((title, key, text)) = prompt {
-            let is_file = matches!(key, "path" | "dir") && (id.starts_with("file.") || matches!(id, "layer.set_video" | "plugin.install" | "macro.run" | "macro.import" | "brush.preset_export" | "brush.preset_import" | "filter.preset_export" | "filter.preset_import" | "swatch.export" | "swatch.import" | "data.import_table"));
+            let is_file = matches!(key, "path" | "paths" | "dir") && (id.starts_with("file.") || matches!(id, "layer.set_video" | "plugin.install" | "macro.run" | "macro.import" | "brush.preset_export" | "brush.preset_import" | "filter.preset_export" | "filter.preset_import" | "swatch.export" | "swatch.import" | "data.import_table"));
             if is_file && platform::WEB && platform::reads_file(id) {
                 // The browser's file picker (ADR 0036). The file arrives on a later frame
                 // (`open_picked`); a save or export asks for the download's name below.
@@ -5694,11 +5736,18 @@ impl App {
         if let Some((id, key, answer)) = &self.file_dialog {
             match answer.try_recv() {
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
-                Ok(Some(path)) => {
+                Ok(Some(paths)) => {
                     let (id, key) = (*id, *key);
                     self.file_dialog = None;
-                    let params = import_params(&self.prefs, id, key, &path.to_string_lossy());
-                    self.request(id, params);
+                    if key == "paths" {
+                        let list: Vec<String> = paths.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+                        if !list.is_empty() {
+                            self.request(id, json!({"paths": list}));
+                        }
+                    } else if let Some(path) = paths.into_iter().next() {
+                        let params = import_params(&self.prefs, id, key, &path.to_string_lossy());
+                        self.request(id, params);
+                    }
                 }
                 Ok(None) | Err(std::sync::mpsc::TryRecvError::Disconnected) => self.file_dialog = None,
             }
@@ -6337,6 +6386,11 @@ mod prompt_enter_tests {
 fn picker_params(cmd: &str, key: &str, value: &str) -> Value {
     if cmd == "file.import" && key == "path" && anicraft_engine::is_image(std::path::Path::new(value)) {
         json!({"path": value, "layer": "active"})
+    } else if cmd == "file.import_svg_fit" && key == "path" {
+        json!({"path": value, "match_stage": true})
+    } else if cmd == "file.import_sequence" && key == "paths" {
+        let paths: Vec<String> = value.split([',', ';', '\n']).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect();
+        json!({"paths": paths})
     } else {
         json!({key: value})
     }
@@ -6401,6 +6455,11 @@ mod file_dialog_tests {
             assert_eq!(picker_params("file.import_to_library", "path", &path), json!({"path": path}));
             assert_eq!(picker_params("file.import_audio", "path", &path), json!({"path": path}));
         }
+        assert_eq!(picker_params("file.import_svg_fit", "path", "panel.svg"), json!({"path": "panel.svg", "match_stage": true}));
+        assert_eq!(
+            picker_params("file.import_sequence", "paths", "f_1.png, f_2.png"),
+            json!({"paths": ["f_1.png", "f_2.png"]})
+        );
     }
 
     #[test]
@@ -6424,7 +6483,7 @@ mod file_dialog_tests {
             let pick = |app: &mut App| {
                 let (tx, rx) = std::sync::mpsc::channel();
                 app.file_dialog = Some(("file.import", "path", rx));
-                tx.send(Some(path.clone())).unwrap();
+                tx.send(Some(vec![path.clone()])).unwrap();
                 app.poll_file_dialog();
             };
             pick(&mut app);
@@ -6447,6 +6506,36 @@ mod file_dialog_tests {
             assert!(app.status.as_ref().is_some_and(|status| status.error && status.text.contains("locked")));
         }
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn picked_sequence_and_svg_fit_work_via_file_dialog_and_web_picker() {
+        let dir = std::env::temp_dir().join(format!("anicraft-seq-dialog-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p2 = dir.join("walk_10.png");
+        let p1 = dir.join("walk_2.png");
+        let png = anicraft_render::encode_png(4, 4, &[255; 64]).unwrap();
+        std::fs::write(&p1, &png).unwrap();
+        std::fs::write(&p2, &png).unwrap();
+        let svg_path = dir.join("fit.svg");
+        std::fs::write(&svg_path, br##"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200"><rect width="40" height="40" fill="#ff0000"/></svg>"##).unwrap();
+        let ctx = egui::Context::default();
+        let mut app = App::with_context(&ctx, anicraft_engine::Session::default(), Some("unused.png".into()));
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.file_dialog = Some(("file.import_sequence", "paths", rx));
+        tx.send(Some(vec![p2.clone(), p1.clone()])).unwrap();
+        app.poll_file_dialog();
+        assert_eq!(app.s.doc.bitmaps.len(), 2);
+        let layer = app.s.active_layer().unwrap();
+        assert_eq!(layer.keyframes.len(), 2);
+        assert_eq!(layer.keyframes[0].elements[0].name, "walk_2.png");
+        assert_eq!(layer.keyframes[1].elements[0].name, "walk_10.png");
+        let (tx2, rx2) = std::sync::mpsc::channel();
+        app.file_dialog = Some(("file.import_svg_fit", "path", rx2));
+        tx2.send(Some(vec![svg_path])).unwrap();
+        app.poll_file_dialog();
+        assert_eq!((app.s.doc.stage.width, app.s.doc.stage.height), (300, 200));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A document the system hands over while a file dialog is up waits for its answer and the
@@ -6473,7 +6562,7 @@ mod file_dialog_tests {
         frame(&mut app);
         assert_eq!(app.s.path, None, "nothing opens while the dialog is up");
         // The answer is a file that exists: Replace? is asked, and the open still waits.
-        answer.send(Some(existing.clone())).unwrap();
+        answer.send(Some(vec![existing.clone()])).unwrap();
         app.poll_file_dialog();
         frame(&mut app);
         assert_eq!(app.s.path, None, "nothing opens while the overwrite question is open");

@@ -130,7 +130,7 @@ pub fn viewport_css_size() -> Option<(f32, f32)> {
 fn is_mobile_viewport() -> bool {
     let Some(win) = web_sys::window() else { return false };
     let (w, h) = viewport_css_size().unwrap_or((1920.0, 1080.0));
-    let coarse = win.match_media("(pointer: coarse)").ok().flatten().is_some_and(|m| m.matches());
+    let coarse = win.match_media("(pointer: coarse)").ok().flatten().is_some_and(|m| m.matches()); // i18n-exempt: CSS media query
     w <= 960.0 || h <= 540.0 || coarse
 }
 
@@ -190,13 +190,20 @@ pub fn pick_file(cmd: &'static str, exts: &[&str]) {
     } else {
         input.set_accept(&exts.iter().map(|e| format!(".{e}")).collect::<Vec<_>>().join(","));
     }
+    if cmd == "file.import_sequence" {
+        input.set_multiple(true);
+    }
     let _ = input.style().set_property("display", "none");
     let picker = input.clone();
     let on_change = Closure::once_into_js(move || {
-        let file = picker.files().and_then(|l| l.get(0));
+        let files: Vec<web_sys::File> = picker.files().map(|l| (0..l.length()).filter_map(|i| l.get(i)).collect()).unwrap_or_default();
         picker.remove();
-        if let Some(file) = file {
-            wasm_bindgen_futures::spawn_local(read_picked(cmd, file));
+        if !files.is_empty() {
+            if cmd == "file.import_sequence" {
+                wasm_bindgen_futures::spawn_local(read_picked_batch(cmd, files));
+            } else if let Some(file) = files.into_iter().next() {
+                wasm_bindgen_futures::spawn_local(read_picked(cmd, file));
+            }
         }
     });
     input.set_onchange(Some(on_change.unchecked_ref()));
@@ -206,7 +213,7 @@ pub fn pick_file(cmd: &'static str, exts: &[&str]) {
     }
 }
 
-async fn read_picked(cmd: &'static str, file: web_sys::File) {
+async fn read_picked_file(file: web_sys::File) -> (String, Result<Vec<u8>, String>) {
     let name = file.name();
     let data = if file.size() > MAX_PICK_BYTES {
         // Shown in the status bar: "Could not open {name}: {e}".
@@ -217,7 +224,21 @@ async fn read_picked(cmd: &'static str, file: web_sys::File) {
             Err(_) => Err(tr!("the browser could not read it").to_string()),
         }
     };
-    PICKED.with(|p| p.borrow_mut().push(Picked { cmd, name, data }));
+    (name, data)
+}
+
+async fn read_picked(cmd: &'static str, file: web_sys::File) {
+    let file = read_picked_file(file).await;
+    PICKED.with(|p| p.borrow_mut().push(Picked { cmd, files: vec![file] }));
+    repaint();
+}
+
+async fn read_picked_batch(cmd: &'static str, files: Vec<web_sys::File>) {
+    let mut out = Vec::with_capacity(files.len());
+    for file in files {
+        out.push(read_picked_file(file).await);
+    }
+    PICKED.with(|p| p.borrow_mut().push(Picked { cmd, files: out }));
     repaint();
 }
 

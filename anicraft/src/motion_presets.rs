@@ -94,76 +94,76 @@ fn builtin_presets() -> Vec<Preset> {
             name: tr!("Bounce In").into(),
             desc: tr!("Drops in & bounces to rest").into(),
             keys: vec![
-                k("y", 0.0, -160.0, true, "BounceOut"),
-                k("y", 1.0, 0.0, true, "Linear"),
-                k("scale_y", 0.0, 90.0, false, "QuadOut"),
-                k("scale_y", 1.0, 100.0, false, "Linear"),
+                k("y", 0.0, -160.0, true, "BounceOut"), // i18n-exempt: ease key
+                k("y", 1.0, 0.0, true, "Linear"), // i18n-exempt: ease key
+                k("scale_y", 0.0, 90.0, false, "QuadOut"), // i18n-exempt: ease key
+                k("scale_y", 1.0, 100.0, false, "Linear"), // i18n-exempt: ease key
             ],
         },
         Preset {
             name: tr!("Fade In").into(),
             desc: tr!("Smoothly appears (0% → 100%)").into(),
             keys: vec![
-                k("alpha", 0.0, 0.0, false, "QuadOut"),
-                k("alpha", 1.0, 100.0, false, "Linear"),
+                k("alpha", 0.0, 0.0, false, "QuadOut"), // i18n-exempt: ease key
+                k("alpha", 1.0, 100.0, false, "Linear"), // i18n-exempt: ease key
             ],
         },
         Preset {
             name: tr!("Fade Out").into(),
             desc: tr!("Smoothly fades away (100% → 0%)").into(),
             keys: vec![
-                k("alpha", 0.0, 100.0, false, "QuadIn"),
-                k("alpha", 1.0, 0.0, false, "Linear"),
+                k("alpha", 0.0, 100.0, false, "QuadIn"), // i18n-exempt: ease key
+                k("alpha", 1.0, 0.0, false, "Linear"), // i18n-exempt: ease key
             ],
         },
         Preset {
             name: tr!("Slide Left").into(),
             desc: tr!("Enters smoothly from left").into(),
             keys: vec![
-                k("x", 0.0, -240.0, true, "CubicOut"),
-                k("x", 1.0, 0.0, true, "Linear"),
+                k("x", 0.0, -240.0, true, "CubicOut"), // i18n-exempt: ease key
+                k("x", 1.0, 0.0, true, "Linear"), // i18n-exempt: ease key
             ],
         },
         Preset {
             name: tr!("Slide Right").into(),
             desc: tr!("Enters smoothly from right").into(),
             keys: vec![
-                k("x", 0.0, 240.0, true, "CubicOut"),
-                k("x", 1.0, 0.0, true, "Linear"),
+                k("x", 0.0, 240.0, true, "CubicOut"), // i18n-exempt: ease key
+                k("x", 1.0, 0.0, true, "Linear"), // i18n-exempt: ease key
             ],
         },
         Preset {
             name: tr!("Pulse Pop").into(),
             desc: tr!("Snappy scale pop & settle").into(),
             keys: vec![
-                k("scale_x", 0.0, 100.0, false, "BackOut"),
-                k("scale_y", 0.0, 100.0, false, "BackOut"),
-                k("scale_x", 0.45, 125.0, false, "QuadInOut"),
-                k("scale_y", 0.45, 125.0, false, "QuadInOut"),
-                k("scale_x", 0.78, 92.0, false, "QuadOut"),
-                k("scale_y", 0.78, 92.0, false, "QuadOut"),
-                k("scale_x", 1.0, 100.0, false, "Linear"),
-                k("scale_y", 1.0, 100.0, false, "Linear"),
+                k("scale_x", 0.0, 100.0, false, "BackOut"), // i18n-exempt: ease key
+                k("scale_y", 0.0, 100.0, false, "BackOut"), // i18n-exempt: ease key
+                k("scale_x", 0.45, 125.0, false, "QuadInOut"), // i18n-exempt: ease key
+                k("scale_y", 0.45, 125.0, false, "QuadInOut"), // i18n-exempt: ease key
+                k("scale_x", 0.78, 92.0, false, "QuadOut"), // i18n-exempt: ease key
+                k("scale_y", 0.78, 92.0, false, "QuadOut"), // i18n-exempt: ease key
+                k("scale_x", 1.0, 100.0, false, "Linear"), // i18n-exempt: ease key
+                k("scale_y", 1.0, 100.0, false, "Linear"), // i18n-exempt: ease key
             ],
         },
         Preset {
             name: tr!("Spin 360°").into(),
             desc: tr!("Smooth full rotation").into(),
             keys: vec![
-                k("rotation", 0.0, 0.0, true, "QuadInOut"),
-                k("rotation", 1.0, 360.0, true, "Linear"),
+                k("rotation", 0.0, 0.0, true, "QuadInOut"), // i18n-exempt: ease key
+                k("rotation", 1.0, 360.0, true, "Linear"), // i18n-exempt: ease key
             ],
         },
         Preset {
             name: tr!("Zoom In").into(),
             desc: tr!("Scales up from 25% with fade").into(),
             keys: vec![
-                k("scale_x", 0.0, 25.0, false, "BackOut"),
-                k("scale_y", 0.0, 25.0, false, "BackOut"),
-                k("scale_x", 1.0, 100.0, false, "Linear"),
-                k("scale_y", 1.0, 100.0, false, "Linear"),
-                k("alpha", 0.0, 0.0, false, "QuadOut"),
-                k("alpha", 1.0, 100.0, false, "Linear"),
+                k("scale_x", 0.0, 25.0, false, "BackOut"), // i18n-exempt: ease key
+                k("scale_y", 0.0, 25.0, false, "BackOut"), // i18n-exempt: ease key
+                k("scale_x", 1.0, 100.0, false, "Linear"), // i18n-exempt: ease key
+                k("scale_y", 1.0, 100.0, false, "Linear"), // i18n-exempt: ease key
+                k("alpha", 0.0, 0.0, false, "QuadOut"), // i18n-exempt: ease key
+                k("alpha", 1.0, 100.0, false, "Linear"), // i18n-exempt: ease key
             ],
         },
     ]
@@ -246,7 +246,7 @@ pub fn capture_current(app: &mut App, name: String) -> Option<Preset> {
             let Some(frame) = k.get("frame").and_then(Value::as_u64).map(|v| v as u32) else { continue };
             let Some(value) = k.get("value").and_then(Value::as_f64).map(|v| v as f32) else { continue };
             let t = ((frame.saturating_sub(start)) as f32 / span).clamp(0.0, 1.0);
-            let ease = k.get("ease").and_then(Value::as_str).unwrap_or("Linear").to_string();
+            let ease = k.get("ease").and_then(Value::as_str).unwrap_or("Linear").to_string(); // i18n-exempt: ease key
             let stored = if relative { value - origin } else { value };
             keys.push(TrackKey { property: prop.to_string(), t, value: stored, relative, ease });
         }

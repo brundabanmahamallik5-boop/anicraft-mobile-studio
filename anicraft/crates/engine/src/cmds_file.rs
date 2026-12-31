@@ -40,6 +40,24 @@ pub fn specs() -> Vec<CommandSpec> {
             run: import_to_stage,
         },
         CommandSpec {
+            id: "file.import_svg_fit",
+            label: "Import SVG (Match Stage Size)…",
+            menu: "File/Import",
+            shortcut: None,
+            params: "{path (.svg), x?, y?, cx?, cy?, layer?: new (default) | active} imports an SVG drawing and resizes the stage to match its dimensions",
+            mutates: true,
+            run: import_svg_fit,
+        },
+        CommandSpec {
+            id: "file.import_sequence",
+            label: "Import Image Sequence…",
+            menu: "File/Import",
+            shortcut: None,
+            params: "{paths ([path1, path2, ...]: SVG, PNG, JPEG, BMP, WebP or GIF images sorted naturally by filename into sequential keyframes), start? (default: playhead), step? (frames per image, default 1), layer?: new (default) | active, x?, y?, cx?, cy?, match_stage?: false}",
+            mutates: true,
+            run: import_sequence,
+        },
+        CommandSpec {
             id: "edit.paste_svg",
             label: "Paste SVG",
             menu: "",
@@ -95,11 +113,20 @@ pub fn specs() -> Vec<CommandSpec> {
             run: export_svg_sequence,
         },
         CommandSpec {
+            id: "file.export_animated_svg",
+            label: "Export Animated SVG…",
+            menu: "File/Export",
+            shortcut: None,
+            params: "{path (.svg: one self-contained animated vector file), from?, to? (movie frames: every scene in order), loop? (default true), background? (default true: stage colour; false: transparent), confirm?}",
+            mutates: false,
+            run: export_animated_svg,
+        },
+        CommandSpec {
             id: "file.export_gif",
             label: "Export Animated GIF…",
             menu: "File/Export",
             shortcut: None,
-            params: "{path, from?, to? (movie frames: every scene in order), scale?, loop?, confirm?}",
+            params: "{path, from?, to? (movie frames: every scene in order), scale?, loop?, background? (default true: the stage colour; false: transparent), confirm?}",
             mutates: false,
             run: export_gif,
         },
@@ -537,6 +564,11 @@ pub(crate) fn import_to_stage(s: &mut Session, p: &Value) -> Result<Value> {
         && let Some(gif_res) = import_animated_gif(s, &path, &bytes, onto_active, match_stage, p)?
     {
         return Ok(gif_res);
+    } else if craft_webp::is_webp(&bytes)
+        && craft_webp::scan(&bytes, 301).is_some_and(|info| info.is_animation())
+        && let Some(webp_res) = import_animated_webp(s, &path, &bytes, onto_active, match_stage, p)?
+    {
+        return Ok(webp_res);
     } else {
         let drawing = import_image(s, &path, bytes)?;
         if drawing.is_empty() {
@@ -881,7 +913,6 @@ fn import_image(s: &mut Session, path: &std::path::Path, bytes: Vec<u8>) -> Resu
 /// Decodes a multi-frame GIF natively via `craft_gif::frames` and imports every frame as sequential
 /// keyframes (`P-037`, no external ffmpeg needed). Uses stored compressed PNG bitmaps so mobile RAM stays low.
 fn import_animated_gif(s: &mut Session, path: &std::path::Path, bytes: &[u8], onto_active: bool, match_stage: bool, p: &Value) -> Result<Option<Value>> {
-    use anicraft_doc::{Bitmap, BitmapId, ColorEffect, Element, ElementId, ElementKind, Keyframe, Paint, Shape};
     let mut limits = craft_gif::frames::FrameLimits::default();
     limits.max_frames = 300;
     limits.max_canvas_bytes = 64 << 20;
@@ -892,10 +923,48 @@ fn import_animated_gif(s: &mut Session, path: &std::path::Path, bytes: &[u8], on
     if anim.frames.len() <= 1 {
         return Ok(None);
     }
-    if anim.width == 0 || anim.height == 0 || anim.width > anicraft_doc::MAX_BITMAP_EDGE || anim.height > anicraft_doc::MAX_BITMAP_EDGE {
-        return Err(EngineError::Format(format!("{}: image dimensions {}×{} exceed supported limits", path.display(), anim.width, anim.height)));
+    let frames = anim.frames.into_iter().map(|f| (f.rgba, f.delay_ms)).collect();
+    import_animated_rgba_frames(s, path, "GIF", "animated_gif", anim.width, anim.height, frames, onto_active, match_stage, p)
+}
+
+/// Decodes a multi-frame animated WebP natively via `craft_webp::frames` and imports every frame as
+/// sequential keyframes.
+fn import_animated_webp(s: &mut Session, path: &std::path::Path, bytes: &[u8], onto_active: bool, match_stage: bool, p: &Value) -> Result<Option<Value>> {
+    let mut limits = craft_webp::frames::FrameLimits::default();
+    limits.max_frames = 300;
+    limits.max_canvas_bytes = 64 << 20;
+    limits.max_bytes = 128 << 20;
+    limits.merge_identical = true;
+    let anim = craft_webp::frames::read_frames(bytes, &limits)
+        .map_err(|e| EngineError::Format(format!("{}: {e}", path.display())))?;
+    if anim.frames.len() <= 1 {
+        return Ok(None);
     }
-    let (w, h) = (anim.width as f32, anim.height as f32);
+    let frames = anim.frames.into_iter().map(|f| (f.rgba, f.delay_ms)).collect();
+    import_animated_rgba_frames(s, path, "WebP", "animated_webp", anim.width, anim.height, frames, onto_active, match_stage, p)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn import_animated_rgba_frames(
+    s: &mut Session,
+    path: &std::path::Path,
+    kind_label: &str,
+    flag_key: &str,
+    width: u32,
+    height: u32,
+    frames: Vec<(Vec<u8>, u32)>,
+    onto_active: bool,
+    match_stage: bool,
+    p: &Value,
+) -> Result<Option<Value>> {
+    use anicraft_doc::{Bitmap, BitmapId, ColorEffect, Element, ElementId, ElementKind, Keyframe, Paint, Shape};
+    if frames.len() <= 1 {
+        return Ok(None);
+    }
+    if width == 0 || height == 0 || width > anicraft_doc::MAX_BITMAP_EDGE || height > anicraft_doc::MAX_BITMAP_EDGE {
+        return Err(EngineError::Format(format!("{}: image dimensions {width}×{height} exceed supported limits", path.display())));
+    }
+    let (w, h) = (width as f32, height as f32);
     let mut stage = s.doc.stage;
     let (default_x, default_y) = if match_stage {
         stage.width = svg_stage_edge(w)?;
@@ -916,10 +985,10 @@ fn import_animated_gif(s: &mut Session, path: &std::path::Path, bytes: &[u8], on
         return Err(EngineError::Param("'x' and 'y' must be numbers".into()));
     }
     let place = anicraft_geom::Affine::translate(x, y);
-    let stem: String = path.file_stem().map_or_else(|| "GIF".into(), |n| n.to_string_lossy().chars().take(120).collect());
+    let stem: String = path.file_stem().map_or_else(|| kind_label.into(), |n| n.to_string_lossy().chars().take(120).collect());
     let fps = s.doc.stage.fps.clamp(1.0, 240.0);
 
-    let mut keyframes: Vec<Arc<Keyframe>> = Vec::with_capacity(anim.frames.len() + 1);
+    let mut keyframes: Vec<Arc<Keyframe>> = Vec::with_capacity(frames.len() + 1);
     let start_frame = s.frame;
     if start_frame > 0 {
         keyframes.push(Arc::new(Keyframe::new(0, start_frame)));
@@ -927,16 +996,16 @@ fn import_animated_gif(s: &mut Session, path: &std::path::Path, bytes: &[u8], on
     let mut cursor = start_frame;
     let mut first_bitmap = None;
     let mut first_el = None;
-    let frame_count = anim.frames.len();
-    for (idx, fr) in anim.frames.iter().enumerate() {
-        let dur = ((fr.delay_ms.max(20) as f32 / 1000.0) * fps).round().clamp(1.0, 1000.0) as u32;
+    let frame_count = frames.len();
+    for (idx, (rgba, delay_ms)) in frames.into_iter().enumerate() {
+        let dur = ((delay_ms.max(20) as f32 / 1000.0) * fps).round().clamp(1.0, 1000.0) as u32;
         if u64::from(cursor) + u64::from(dur) > u64::from(crate::MAX_FRAME) {
             break;
         }
         let bid = BitmapId(s.doc.alloc_id());
         let bname = format!("{stem}_{}", idx + 1);
-        let bmp = Bitmap::from_rgba_stored(bid, bname.clone(), anim.width, anim.height, &fr.rgba)
-            .ok_or_else(|| EngineError::Format(format!("{}: could not store GIF frame {}", path.display(), idx + 1)))?;
+        let bmp = Bitmap::from_rgba_stored(bid, bname.clone(), width, height, &rgba)
+            .ok_or_else(|| EngineError::Format(format!("{}: could not store {kind_label} frame {}", path.display(), idx + 1)))?;
         if first_bitmap.is_none() {
             first_bitmap = Some(bid.0);
         }
@@ -980,7 +1049,7 @@ fn import_animated_gif(s: &mut Session, path: &std::path::Path, bytes: &[u8], on
         s.doc.stage = stage;
     }
     s.select_only(first_el);
-    Ok(Some(json!({
+    let mut out = json!({
         "layer": layer_id.0,
         "folder": serde_json::Value::Null,
         "layers": made_layers,
@@ -988,14 +1057,265 @@ fn import_animated_gif(s: &mut Session, path: &std::path::Path, bytes: &[u8], on
         "texts": 0,
         "elements": frame_count,
         "frames": frame_count,
-        "animated_gif": true,
         "bitmap": first_bitmap,
         "width": w,
         "height": h,
-        "report": format!("{frame_count} GIF frames"),
+        "report": format!("{frame_count} {kind_label} frames"),
         "skipped": {},
         "missing_fonts": [],
-    })))
+    });
+    if let Some(obj) = out.as_object_mut() {
+        obj.insert(flag_key.into(), Value::Bool(true));
+    }
+    Ok(Some(out))
+}
+
+fn import_svg_fit(s: &mut Session, p: &Value) -> Result<Value> {
+    let mut params = p.clone();
+    let obj = params.as_object_mut().ok_or_else(|| EngineError::Param("parameters must be a JSON object".into()))?;
+    obj.insert("match_stage".into(), Value::Bool(true));
+    import_to_stage(s, &params)
+}
+
+fn natural_cmp_names(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    let (mut ia, mut ib) = (0usize, 0usize);
+    while ia < ab.len() && ib < bb.len() {
+        if ab[ia].is_ascii_digit() && bb[ib].is_ascii_digit() {
+            let ea = ab[ia..].iter().position(|c| !c.is_ascii_digit()).map_or(ab.len(), |n| ia + n);
+            let eb = bb[ib..].iter().position(|c| !c.is_ascii_digit()).map_or(bb.len(), |n| ib + n);
+            let da = &ab[ia..ea];
+            let db = &bb[ib..eb];
+            let ta = da.iter().position(|&c| c != b'0').map_or(&da[..0], |pos| &da[pos..]);
+            let tb = db.iter().position(|&c| c != b'0').map_or(&db[..0], |pos| &db[pos..]);
+            let ord = ta.len().cmp(&tb.len()).then_with(|| ta.cmp(tb)).then_with(|| da.len().cmp(&db.len()));
+            if ord != Ordering::Equal {
+                return ord;
+            }
+            ia = ea;
+            ib = eb;
+        } else {
+            let ord = ab[ia].to_ascii_lowercase().cmp(&bb[ib].to_ascii_lowercase());
+            if ord != Ordering::Equal {
+                return ord;
+            }
+            ia += 1;
+            ib += 1;
+        }
+    }
+    ab.len().cmp(&bb.len()).then_with(|| a.cmp(b))
+}
+
+fn path_list_req(p: &Value, key: &str) -> Result<Vec<PathBuf>> {
+    let arr = p.get(key).and_then(Value::as_array).ok_or_else(|| EngineError::Param(format!("param '{key}' must be a non-empty list of file paths")))?;
+    let mut out = Vec::with_capacity(arr.len());
+    for item in arr {
+        let raw = item.as_str().ok_or_else(|| EngineError::Param(format!("every entry in '{key}' must be a file path string")))?;
+        if !raw.trim().is_empty() {
+            out.push(PathBuf::from(raw));
+        }
+    }
+    if out.is_empty() {
+        return Err(EngineError::Param("choose at least one image file".into()));
+    }
+    if out.len() > 500 {
+        return Err(EngineError::Param("a sequence can import at most 500 images at once".into()));
+    }
+    Ok(out)
+}
+
+fn import_sequence(s: &mut Session, p: &Value) -> Result<Value> {
+    use anicraft_doc::{ColorEffect, Element, ElementId, ElementKind, Keyframe};
+    let mut paths = path_list_req(p, "paths")?;
+    let onto_active = match opt_str(p, "layer")? {
+        None | Some("new") => false,
+        Some("active") => true,
+        Some(other) => return Err(EngineError::Param(format!("param 'layer' must be new or active, not '{other}'"))),
+    };
+    if onto_active && inside_motion_tween(s) {
+        return Err(inside_tween_refusal());
+    }
+    let start_frame = opt_u32(p, "start")?.unwrap_or(s.frame).min(crate::MAX_FRAME);
+    let step = opt_u32(p, "step")?.unwrap_or(1);
+    if !(1..=1000).contains(&step) {
+        return Err(EngineError::Param("param 'step' must be between 1 and 1000".into()));
+    }
+    let match_stage = opt_bool(p, "match_stage")?.unwrap_or(false);
+    let x_opt = opt_f32(p, "x")?;
+    let y_opt = opt_f32(p, "y")?;
+    let cx_opt = opt_f32(p, "cx")?;
+    let cy_opt = opt_f32(p, "cy")?;
+    if [x_opt, y_opt, cx_opt, cy_opt].into_iter().flatten().any(|v| !v.is_finite()) {
+        return Err(EngineError::Param("'x' and 'y' must be numbers".into()));
+    }
+
+    paths.sort_by(|a, b| {
+        let an = a.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let bn = b.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        natural_cmp_names(&an, &bn).then_with(|| a.cmp(b))
+    });
+
+    let saved_doc = s.doc.clone();
+    let decode = (|| -> Result<_> {
+        let mut decoded = Vec::with_capacity(paths.len());
+        let mut first_bitmap = None;
+        let mut texts = 0usize;
+        let mut names = Vec::with_capacity(paths.len());
+        for path in &paths {
+            let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
+            let is_svg = ext.as_deref() == Some("svg");
+            if !is_svg && !is_image(path) {
+                return Err(EngineError::Param(format!("{}: Import Image Sequence reads SVG, PNG, JPEG, BMP, WebP or GIF images", path.display())));
+            }
+            if crate::vfs::len(path)? > MAX_IMPORT_BYTES {
+                return Err(EngineError::Format(format!("{} is too large to import", path.display())));
+            }
+            let bytes = crate::vfs::read(path)?;
+            let drawing = if is_svg {
+                anicraft_svg::import(&bytes).map_err(|e| EngineError::Format(format!("{}: {e}", path.display())))?
+            } else {
+                let d = import_image(s, path, bytes)?;
+                if first_bitmap.is_none() {
+                    first_bitmap = s.doc.bitmaps.last().map(|b| b.id.0);
+                }
+                d
+            };
+            if drawing.is_empty() {
+                return Err(EngineError::State(format!("{} has no shapes AniCraft can import yet. {}", path.display(), drawing.report.summary())));
+            }
+            let els: Vec<_> = drawing.layers.into_iter().flat_map(|l| l.elements).collect();
+            texts += els.iter().filter(|e| matches!(e.kind, ElementKind::Text(_))).count();
+            names.push(path.file_name().map_or_else(|| "frame".into(), |n| n.to_string_lossy().into_owned()));
+            decoded.push((drawing.width, drawing.height, els));
+        }
+        Ok((decoded, first_bitmap, texts, names))
+    })();
+    let (decoded, first_bitmap, texts, names) = match decode {
+        Ok(res) => res,
+        Err(err) => {
+            s.doc = saved_doc;
+            return Err(err);
+        }
+    };
+
+    let (max_w, max_h) = decoded.iter().fold((0.0f32, 0.0f32), |(mw, mh), (w, h, _)| (mw.max(*w), mh.max(*h)));
+    let mut stage = s.doc.stage;
+    if match_stage {
+        stage.width = match svg_stage_edge(max_w.max(1.0)) {
+            Ok(edge) => edge,
+            Err(err) => {
+                s.doc = saved_doc;
+                return Err(err);
+            }
+        };
+        stage.height = match svg_stage_edge(max_h.max(1.0)) {
+            Ok(edge) => edge,
+            Err(err) => {
+                s.doc = saved_doc;
+                return Err(err);
+            }
+        };
+    }
+
+    let mut keyframes: Vec<Arc<Keyframe>> = Vec::with_capacity(decoded.len() + 1);
+    if !onto_active && start_frame > 0 {
+        keyframes.push(Arc::new(Keyframe::new(0, start_frame)));
+    }
+    let mut cursor = start_frame;
+    let mut first_el = None;
+    let mut total_elements = 0usize;
+    let mut imported_frames = 0usize;
+    for (w, h, imported) in decoded {
+        if u64::from(cursor) + u64::from(step) > u64::from(crate::MAX_FRAME) {
+            break;
+        }
+        let px = match (cx_opt, x_opt) {
+            (Some(c), _) => c - w * 0.5,
+            (None, Some(v)) => v,
+            (None, None) => if match_stage { 0.0 } else { (stage.width as f32 - w) * 0.5 },
+        };
+        let py = match (cy_opt, y_opt) {
+            (Some(c), _) => c - h * 0.5,
+            (None, Some(v)) => v,
+            (None, None) => if match_stage { 0.0 } else { (stage.height as f32 - h) * 0.5 },
+        };
+        let place = anicraft_geom::Affine::translate(px, py);
+        let els: Vec<Arc<Element>> = imported
+            .into_iter()
+            .map(|e| {
+                let eid = ElementId(s.doc.alloc_id());
+                if first_el.is_none() {
+                    first_el = Some(eid);
+                }
+                Arc::new(Element { id: eid, name: e.name, transform: place.mul(&e.transform), color: ColorEffect::opacity(e.alpha), kind: e.kind })
+            })
+            .collect();
+        total_elements += els.len();
+        let mut kf = Keyframe::new(cursor, step);
+        kf.elements = els;
+        keyframes.push(Arc::new(kf));
+        cursor = cursor.saturating_add(step);
+        imported_frames += 1;
+    }
+    if imported_frames == 0 {
+        s.doc = saved_doc;
+        return Err(EngineError::Param("start frame exceeds timeline length".into()));
+    }
+
+    let stem: String = paths[0].file_stem().map_or_else(|| "Sequence".into(), |n| n.to_string_lossy().chars().take(120).collect());
+    let (layer_id, made_layers) = if onto_active {
+        let layer = s.layer_mut(None)?;
+        let end_frame = cursor;
+        let mut kept: Vec<Arc<Keyframe>> = layer
+            .keyframes
+            .iter()
+            .filter_map(|k| {
+                if k.start >= end_frame || k.end() <= start_frame {
+                    Some(k.clone())
+                } else if k.start < start_frame {
+                    let mut trimmed = (**k).clone();
+                    trimmed.duration = start_frame - k.start;
+                    Some(Arc::new(trimmed))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        kept.extend(keyframes);
+        kept.sort_by_key(|k| k.start);
+        layer.keyframes = kept;
+        layer.normalize();
+        (layer.id, 0usize)
+    } else {
+        crate::cmds_timeline::new_layer(s, &json!({"name": stem}))?;
+        let layer = s.layer_mut(None)?;
+        layer.keyframes = keyframes;
+        layer.normalize();
+        (layer.id, 1usize)
+    };
+    if match_stage {
+        s.doc.stage = stage;
+    }
+    s.select_only(first_el);
+    Ok(json!({
+        "layer": layer_id.0,
+        "folder": serde_json::Value::Null,
+        "layers": made_layers,
+        "masks": 0,
+        "texts": texts,
+        "elements": total_elements,
+        "frames": imported_frames,
+        "sequence": true,
+        "bitmap": first_bitmap,
+        "width": max_w,
+        "height": max_h,
+        "names": names,
+        "report": format!("{imported_frames} sequence frames"),
+        "skipped": {},
+        "missing_fonts": [],
+    }))
 }
 
 /// [`frame_svg_noting`] for a frame known to be whole: what tests compare a written file with.
@@ -1561,7 +1881,11 @@ fn export_gif(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let scale = scale_param(p)?;
     let looping = opt_bool(p, "loop")?.unwrap_or(true);
-    let view = View::stage(&s.doc, scale);
+    let background = opt_bool(p, "background")?.unwrap_or(true);
+    let mut view = View::stage(&s.doc, scale);
+    if !background {
+        view.background = None;
+    }
     let (w, h) = (u16::try_from(view.width), u16::try_from(view.height));
     let (Ok(w), Ok(h)) = (w, h) else { return Err(EngineError::Param("GIF frames are limited to 65535 px per side".into())) };
     let n = (to - from + 1) as u64;
@@ -1587,7 +1911,11 @@ fn export_gif(s: &mut Session, p: &Value) -> Result<Value> {
         .collect::<Result<Vec<_>>>()?;
     let mut bytes = Vec::new();
     {
-        let opts = craft_gif::write::Options { loop_forever: looping, ..Default::default() };
+        let opts = craft_gif::write::Options {
+            loop_forever: looping,
+            disposal: if background { craft_gif::write::Disposal::Keep } else { craft_gif::write::Disposal::Background },
+            ..Default::default()
+        };
         let mut enc = craft_gif::write::AnimationWriter::new(&mut bytes, u32::from(w), u32::from(h), opts)
             .map_err(|e| EngineError::Format(e.to_string()))?;
         for (fr, delay) in frames {
@@ -1595,7 +1923,25 @@ fn export_gif(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
     crate::vfs::write(&path, &bytes)?;
-    Ok(cut.noted(json!({"written": path.display().to_string(), "frames": n, "bytes": bytes.len(), "width": w, "height": h})))
+    Ok(cut.noted(json!({"written": path.display().to_string(), "frames": n, "bytes": bytes.len(), "width": w, "height": h, "background": background})))
+}
+
+/// Export Animated SVG: single self-contained SVG with CSS `@keyframes` stepping frame layers.
+fn export_animated_svg(s: &mut Session, p: &Value) -> Result<Value> {
+    let path = PathBuf::from(str_req(p, "path")?);
+    let last = s.doc.frame_count().saturating_sub(1);
+    let from = opt_u32(p, "from")?.unwrap_or(0).min(last);
+    let to = opt_u32(p, "to")?.unwrap_or(last).min(last);
+    if to < from {
+        return Err(EngineError::Param("'to' must not be before 'from'".into()));
+    }
+    let looping = opt_bool(p, "loop")?.unwrap_or(true);
+    let background = opt_bool(p, "background")?.unwrap_or(true);
+    let opts = anicraft_render::svg::AnimatedSvgOptions { background, looping };
+    let svg = anicraft_render::svg::to_animated_svg(&s.doc, from, to, &opts);
+    crate::vfs::write(&path, svg.as_bytes())?;
+    let n = (to - from + 1) as u64;
+    Ok(json!({"written": path.display().to_string(), "frames": n, "bytes": svg.len(), "background": background, "loop": looping}))
 }
 
 fn set_stage(s: &mut Session, p: &Value) -> Result<Value> {
@@ -1790,6 +2136,124 @@ mod tests {
             // Starling overwrite confirmation checks .xml rather than .json.
             assert!(s.confirmation("file.export_sprite_sheet", &json!({"path": "hero_xml.png", "format": "starling"})).is_some_and(|c| c.irreversible));
             assert!(s.execute("file.export_sprite_sheet", &json!({"path": "bad.png", "format": "plist"})).is_err());
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    fn gif_transparent_background_and_animated_svg_export_work() {
+        let mut doc = Document::default();
+        doc.stage.width = 120;
+        doc.stage.height = 80;
+        doc.stage.fps = 12.0;
+        let shape = Arc::new(anicraft_doc::Element {
+            id: anicraft_doc::ElementId(10),
+            name: String::new(),
+            transform: anicraft_geom::Affine::IDENTITY,
+            color: Default::default(),
+            kind: anicraft_doc::ElementKind::Shape(anicraft_doc::Shape::filled(
+                anicraft_geom::Path::rect(10.0, 10.0, 20.0, 20.0),
+                anicraft_doc::Paint::Solid(anicraft_doc::Rgba::hex(0xff0000)),
+            )),
+        });
+        let tl = doc.timeline_mut(0);
+        let l0 = Arc::make_mut(&mut tl.layers[0]);
+        l0.keyframes = vec![Arc::new({
+            let mut k = anicraft_doc::Keyframe::new(0, 3);
+            k.elements.push(shape);
+            k
+        })];
+        let mut s = Session::new(doc);
+        let dir = std::env::temp_dir().join(format!("anicraft-batch9-exports-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let gif_path = dir.join("transparent.gif");
+        let v = s.execute("file.export_gif", &json!({"path": gif_path.display().to_string(), "to": 2, "scale": 1.0, "background": false, "loop": false})).unwrap();
+        assert_eq!(v["background"], false);
+        let gif_bytes = std::fs::read(&gif_path).unwrap();
+        let parsed = craft_gif::scan(&gif_bytes, 16).unwrap();
+        assert_eq!(parsed.frames.len(), 3);
+        assert!(parsed.frames.iter().all(|f| f.disposal == 2 && f.transparent.is_some()), "transparent frames use Disposal::Background: {:?}", parsed.frames);
+
+        let svg_path = dir.join("anim.svg");
+        let sv = s.execute("file.export_animated_svg", &json!({"path": svg_path.display().to_string(), "to": 2, "background": false, "loop": true})).unwrap();
+        assert_eq!(sv["frames"], 3);
+        let svg_text = std::fs::read_to_string(&svg_path).unwrap();
+        assert!(svg_text.contains("<svg") && !svg_text.contains("<rect width="), "transparent animated SVG: {svg_text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn animated_webp_imports_multiple_frames_as_sequential_keyframes() {
+        std::thread::spawn(|| {
+            crate::vfs::use_memory();
+            let mut src = Session::new(sample::demo());
+            src.execute("file.export_webp", &json!({"path": "walk.webp", "from": 0, "to": 2, "scale": 0.1})).unwrap();
+            let mut s = Session::default();
+            let out = s.execute("file.import", &json!({"path": "walk.webp"})).unwrap();
+            assert_eq!(out["animated_webp"], true);
+            assert_eq!(out["frames"], 3);
+            assert_eq!(out["elements"], 3);
+            assert_eq!(s.doc.bitmaps.len(), 3);
+            let lid = anicraft_doc::LayerId(out["layer"].as_u64().unwrap());
+            let layer = s.timeline().layer(lid).unwrap();
+            assert_eq!(layer.keyframes.len(), 3);
+            assert_eq!(layer.keyframes[0].start, 0);
+            assert!(layer.keyframes[1].start > 0);
+            assert!(layer.keyframes[2].start > layer.keyframes[1].start);
+            s.undo().unwrap();
+            assert!(s.doc.bitmaps.is_empty(), "animated WebP import is undoable");
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    fn import_sequence_sorts_naturally_and_import_svg_fit_resizes_stage() {
+        std::thread::spawn(|| {
+            crate::vfs::use_memory();
+            let px = |r: u8| anicraft_render::encode_png(6, 4, &[r, 20, 30, 255].repeat(24)).unwrap();
+            for (name, r) in [("frame_10.png", 10), ("frame_2.png", 20), ("frame_1.png", 30)] {
+                crate::vfs::put(std::path::Path::new(name), px(r)).unwrap();
+            }
+            let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect x="10" y="10" width="100" height="50" fill="#ff0000"/></svg>"##;
+            crate::vfs::put(std::path::Path::new("panel.svg"), svg.to_vec()).unwrap();
+
+            let mut s = Session::default();
+            let seq = s
+                .execute(
+                    "file.import_sequence",
+                    &json!({"paths": ["frame_10.png", "frame_2.png", "frame_1.png"], "start": 2, "step": 3}),
+                )
+                .unwrap();
+            assert_eq!(seq["sequence"], true);
+            assert_eq!(seq["frames"], 3);
+            assert_eq!(seq["names"], json!(["frame_1.png", "frame_2.png", "frame_10.png"]));
+            let lid = anicraft_doc::LayerId(seq["layer"].as_u64().unwrap());
+            let layer = s.timeline().layer(lid).unwrap();
+            assert_eq!(layer.keyframes.len(), 4);
+            assert_eq!((layer.keyframes[0].start, layer.keyframes[0].duration), (0, 2));
+            assert!(layer.keyframes[0].elements.is_empty());
+            assert_eq!((layer.keyframes[1].start, layer.keyframes[1].duration), (2, 3));
+            assert_eq!((layer.keyframes[2].start, layer.keyframes[2].duration), (5, 3));
+            assert_eq!((layer.keyframes[3].start, layer.keyframes[3].duration), (8, 3));
+            assert_eq!(layer.keyframes[1].elements[0].name, "frame_1.png");
+            assert_eq!(layer.keyframes[3].elements[0].name, "frame_10.png");
+
+            // Failure partway through must not leave orphaned bitmaps behind.
+            let bitmaps_before = s.doc.bitmaps.len();
+            assert!(s.execute("file.import_sequence", &json!({"paths": ["frame_1.png", "missing.png"]})).is_err());
+            assert_eq!(s.doc.bitmaps.len(), bitmaps_before);
+
+            // file.import_svg_fit resizes stage and rejects non-SVG files.
+            assert!(s.execute("file.import_svg_fit", &json!({"path": "frame_1.png"})).is_err());
+            let fit = s.execute("file.import_svg_fit", &json!({"path": "panel.svg"})).unwrap();
+            assert_eq!((s.doc.stage.width, s.doc.stage.height), (320, 180));
+            assert!(fit["elements"].as_u64().unwrap_or(0) >= 1);
+            s.undo().unwrap();
+            assert_eq!((s.doc.stage.width, s.doc.stage.height), (1280, 720));
         })
         .join()
         .unwrap();

@@ -4144,12 +4144,19 @@ fn tool_props(app: &mut App, ui: &mut egui::Ui) {
             .response
             .set_name(tr!("Gap size"));
         }),
-        Tool::Pencil => row(ui, tr!("Mode"), |ui| {
-            use crate::pathtools::PencilMode;
-            for m in [PencilMode::Smooth, PencilMode::Straighten, PencilMode::Ink] {
-                ui.selectable_value(&mut app.pencil_mode, m, crate::i18n::t(m.label())).on_hover_text(crate::i18n::t(m.hint()));
-            }
-        }),
+        Tool::Pencil => {
+            row(ui, tr!("Mode"), |ui| {
+                use crate::pathtools::PencilMode;
+                for m in [PencilMode::Smooth, PencilMode::Straighten, PencilMode::Ink] {
+                    ui.selectable_value(&mut app.pencil_mode, m, crate::i18n::t(m.label())).on_hover_text(crate::i18n::t(m.hint()));
+                }
+            });
+            row_prose(ui, tr!("Stabilizer"), |ui| {
+                ui.add(egui::DragValue::new(&mut app.pencil_stabilizer).suffix(" %").speed(0.5).range(0.0..=100.0).max_decimals(0))
+                    .on_hover_text(tr!("Pulled-string smoothing that steadies shaky finger or mouse strokes"))
+                    .set_name(tr!("Pencil stabilizer"));
+            });
+        }
         Tool::Brush | Tool::FluidBrush | Tool::PaintBrush => brush_props(app, ui),
         _ => {}
     }
